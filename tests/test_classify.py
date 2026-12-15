@@ -91,6 +91,9 @@ NOT_PLACED = {
     "Disk i fortë serverik Dell YGY9G, 600GB, 2.5\" SAS 15K": (IGNORED, "hard drive"),
     "Disk i brendshëm Seagate IronWolf, 3.5\", 8TB, SATA": (IGNORED, "hard drive"),
     "Kartë SDXC Lexar 800x Blue Series, 256GB, UHS I V30, blu": (IGNORED, "memory card"),
+    # "printer" anywhere, with no category claiming the name: a printer part.
+    "Set mirëmbajtjeje printeri Lexmark 41X1229, origjinal": (IGNORED, "printer part"),
+    "Ngrohës i tonerit për printer HP Fuser Assy, 220V": (IGNORED, "printer part"),
     # Names no type we know: kept for a reviewer, never guessed at.
     "Modul kamere Dell 5MP MIPI, 30fps, i zi": (UNCLASSIFIED, "does not say"),
     # 2.5" and SATA, but no SSD word and no rpm: an SSD or a laptop hard drive.

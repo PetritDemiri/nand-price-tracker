@@ -214,6 +214,7 @@
       "a cable or adapter": "^(kabllo\\w*|kab[eë]ll\\w*|set\\s+kabllor|adapter|adaptor\\w*|p[eë]rshtat[eë]s|konvert(or|ues))\\b",
       "a laptop, printer or household part": "^(tastier[eë]|bateri\\w*|ekran\\w*|korniz[eë]|karikues\\w*|kapak\\w*|pjes[eë]|mbules[eë]|ventilator\\w*|mentesh[eë]\\w*|touchpad|logo|poster|radio|bazament\\w*|furnizues\\w*|drum|kok[eë]|shirit\\w*|rul|fuser\\w*|komponent\\w*|aksesor\\w*|kufje|lavatri[cç]e|drit[eë])\\b",
       "a whole computer": "^kompjuter\\b",
+      "a printer part": "\\bprinter\\w*\\b|\\bfuser\\b",
       "a GPU holder or bracket": "^(mbajt\\w*|kllapa)\\b|\\bbracket\\b",
       "cooling or thermal": "^(ftoh[eë]s|past[eë]\\s+termale|garnitur[eë])\\b",
       "another PC component": "^(procesor|motherboard|pllak[eë]\\s+am[eë])\\b",
