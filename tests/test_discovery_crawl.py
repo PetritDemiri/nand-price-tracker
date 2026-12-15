@@ -1,0 +1,468 @@
+"""The crawl runner: two passes, resumable, and delisting only on proof.
+
+Offline: a fake shop serves listing pages built the way Gjirafa50's are, and a
+fake clock stands in for time. Run from the project root:
+    python -m unittest discover -s tests -t .
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+
+from nandtrack import discovery, scrape  # noqa: E402
+from nandtrack.db import DELISTED, LISTED, Database  # noqa: E402
+from nandtrack.discovery import DAILY, WEEKLY, Crawler  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES = Path(os.environ.get("NANDTRACK_SAMPLES", ROOT / "samples")) / "discovery"
+RULES = scrape.load_rules("gjirafa50")
+T0 = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)
+PER_PAGE = 3
+
+
+def ram(i: int) -> str:
+    return f"Memorie RAM Kingston FURY Beast, 16GB DDR5 5600MT/s, nr {i}"
+
+
+def gpu(i: int) -> str:
+    return f"Kartelë grafike Palit GeForce RTX 5070 nr {i}, 12GB GDDR7"
+
+
+class FakeShop:
+    """feed path -> products; serves `?pagenumber=N&is=true` like the real site."""
+
+    def __init__(self) -> None:
+        self.feeds = {
+            "memorie-operative-per-kompjuter": [
+                self.item(100 + i, ram(i), 80 + i, in_stock=i % 2 == 0) for i in range(7)]
+                + [self.item(190, "Lavatriçe Electrolux 600, 7kg, 1200rpm", 400, True),
+                   self.item(191, "Kartë memorie SanDisk microSDXC 128GB", 15, True)],
+            "kartela-grafike-per-kompjuter": [
+                self.item(200 + i, gpu(i), 600 + i, in_stock=i < 2) for i in range(4)]
+                + [self.item(290, "Kartelë grafike e panjohur 8GB", 99, True)],
+            "per-kompjuter-disk": [
+                self.item(300, "SSD Samsung 9100 PRO, 1TB, PCIe 5.0 NVMe M.2", 249.5, True,
+                          old=269.5, slug="ssd-samsung-9100-pro-1tb-pcie-50-nvme-m2"),
+                self.item(301, 'Disk HDD WD Blue, 2TB, 3.5" SATA III', 60, True)],
+        }
+        self.requests = []
+        self.fail = {}            # url -> remaining failures
+        self.broken = False       # tiles lose their price markup
+        self.on_get = None
+
+    @staticmethod
+    def item(pid, name, price, in_stock, old=None, slug=None):
+        return {"id": str(pid), "name": name, "price": price, "in_stock": in_stock,
+                "old": old, "slug": slug or f"p-{pid}"}
+
+    def page(self, items, number, pages) -> bytes:
+        tiles = []
+        for it in items:
+            price = "" if self.broken else f'<span class="price main">{it["price"]:.2f} €</span>'
+            old = f'<span class="price old-price">{it["old"]:.2f} €</span>' if it["old"] else ""
+            tiles.append(
+                f'<div class="product-item" data-productid="{it["id"]}">'
+                f'<h3 class="product-title"><a href="/{it["slug"]}">{it["name"]}</a></h3>'
+                f'<section class="prices">{price}{old}</section></div>')
+        return (f"<html><script>var totalPages = '{pages}';</script>"
+                + "".join(tiles) + "</html>").encode("utf-8")
+
+    def get(self, url: str) -> bytes:
+        self.requests.append(url)
+        if self.on_get:
+            self.on_get(url)
+        if self.fail.get(url, 0) > 0:
+            self.fail[url] -= 1
+            raise ConnectionError("connection reset")
+        u = urlparse(url)
+        q = parse_qs(u.query)
+        items = self.feeds[u.path.strip("/")]
+        if q.get("is") == ["true"]:
+            items = [i for i in items if i["in_stock"]]
+        pages = max(1, -(-len(items) // PER_PAGE))
+        number = int(q.get("pagenumber", ["1"])[0])
+        return self.page(items[(number - 1) * PER_PAGE:number * PER_PAGE], number, pages)
+
+
+class CrawlTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.path = Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"
+        self.db = Database(str(self.path))
+        self.shop = FakeShop()
+        self.t = 0.0
+        self.when = T0
+        self.links = {}
+
+    def tearDown(self) -> None:
+        self.db.close()
+
+    def crawler(self, rules=None) -> Crawler:
+        def wait(seconds, cancel):
+            if cancel is not None and cancel.is_set():
+                return False
+            self.t += seconds
+            return True
+
+        def get(url):
+            self.t += 1.0
+            return self.shop.get(url)
+
+        return Crawler(self.db, rules or RULES, get=get, wait=wait, clock=lambda: self.t,
+                       now=lambda: self.when, links=self.links)
+
+    def crawl(self, kind: str, **run):
+        c = self.crawler()
+        c.start(kind)
+        return c.run(**run)
+
+    def rows(self, sku: str):
+        return [tuple(r) for r in self.db.conn.execute(
+            "SELECT pr.ts, pr.price, pr.in_stock, pr.old_price FROM prices pr "
+            "JOIN products p ON p.id=pr.product_id WHERE p.sku=? ORDER BY pr.ts", (sku,))]
+
+    def product(self, shop_id: str):
+        return self.db.shop_product("gjirafa50", shop_id)
+
+    def stamp(self) -> str:
+        return self.when.isoformat()
+
+
+class PassTests(CrawlTest):
+    def test_daily_records_only_what_is_in_stock(self) -> None:
+        result = self.crawl(DAILY)
+        self.assertTrue(result.finished and result.complete)
+        self.assertEqual(self.rows("gjirafa50:100"), [(self.stamp(), 80.0, 1, None)])
+        self.assertIsNone(self.product("101"), "out of stock: a daily pass can't see it")
+        self.assertEqual(self.rows("gjirafa50:300"), [(self.stamp(), 249.5, 1, 269.5)])
+
+    def test_classification_decides_what_is_kept(self) -> None:
+        result = self.crawl(WEEKLY)
+        self.assertEqual(self.product("100")["category"], "ram")
+        self.assertEqual(self.product("200")["category"], "gpu")
+        self.assertEqual(self.product("300")["category"], "nvme_ssd")
+        unknown = self.product("290")
+        self.assertEqual(unknown["category"], "unclassified")
+        self.assertIn("GPU chip", unknown["review_reason"])
+        # The washing machine claims nothing: kept, for a reviewer, out of every average.
+        self.assertEqual(self.product("190")["category"], "unclassified")
+        for ignored in ("191", "301"):          # memory card, hard drive
+            self.assertIsNone(self.product(ignored))
+        ram = result.report["all/ram"]
+        self.assertEqual(ram["unique"], 9)
+        self.assertEqual(ram["classified"], {"ram": 7})
+        self.assertEqual(ram["unclassified"], 1)
+        self.assertEqual(sum(ram["ignored"].values()), 1)
+        self.assertTrue(any("Lavatri" in n for names in ram["examples"].values() for n in names))
+
+    def test_weekly_marks_what_only_the_full_pass_saw_as_out_of_stock(self) -> None:
+        result = self.crawl(WEEKLY)
+        self.assertTrue(result.complete)
+        self.assertEqual(self.rows("gjirafa50:100"), [(self.stamp(), 80.0, 1, None)])
+        self.assertEqual(self.rows("gjirafa50:101"), [(self.stamp(), 81.0, 0, None)])
+        self.assertEqual(self.rows("gjirafa50:203"), [(self.stamp(), 603.0, 0, None)])
+
+    def test_stock_is_unknown_where_the_in_stock_pass_was_incomplete(self) -> None:
+        bad = "https://gjirafa50.com/kartela-grafike-per-kompjuter?is=true"
+        self.shop.fail[bad] = 99
+        c = self.crawler()
+        c.start(WEEKLY)
+        result = None
+        for _ in range(5):                 # each failed attempt ends a run; then it gives up
+            result = c.run()
+            if result.finished:
+                break
+        self.assertTrue(result.finished)
+        self.assertFalse(result.complete)
+        self.assertEqual(self.shop.requests.count(bad), 3)
+        self.assertEqual(self.rows("gjirafa50:200"), [(self.stamp(), 600.0, None, None)])
+        self.assertEqual(self.rows("gjirafa50:101"), [(self.stamp(), 81.0, 0, None)],
+                         "the RAM feed's in-stock pass was complete, so its stock is known")
+
+    def test_a_tile_that_moves_pages_mid_crawl_is_counted_once(self) -> None:
+        items = self.shop.feeds["per-kompjuter-disk"]
+        items.extend(self.shop.item(310 + i, f"SSD Lexar NM790 {i}TB, PCIe 4.0 NVMe", 90, True)
+                     for i in range(2))                 # 4 tiles in stock: two pages
+        added = []
+
+        def new_arrival(url):
+            if "per-kompjuter-disk" in url and "pagenumber=2" in url and not added:
+                added.append(self.shop.item(320, "SSD Lexar NM990 4TB, PCIe 5.0 NVMe", 300, True))
+                items.insert(0, added[0])               # pushes 310 from page 1 onto page 2
+        self.shop.on_get = new_arrival
+        entry = self.crawl(DAILY).report["in_stock/disk"]
+        self.assertEqual((entry["tiles"], entry["unique"]), (5, 4))
+        self.assertEqual(len(self.rows("gjirafa50:310")), 1)
+
+
+class ResumeTests(CrawlTest):
+    def test_budget_stops_a_run_and_a_restart_carries_on(self) -> None:
+        c = self.crawler()
+        c.start(WEEKLY)
+        first = c.run(budget_seconds=8)
+        self.assertFalse(first.finished)
+        self.assertIn("budget", first.stopped)
+        made = len(self.shop.requests)
+        again = self.crawler()                          # as after a restart
+        second = again.run()
+        self.assertTrue(second.finished and second.complete)
+
+        reference = FakeShop()
+        self.assertEqual(len(self.shop.requests),
+                         len(set(self.shop.requests)), "no page was fetched twice")
+        self.assertGreater(made, 0)
+        expected = sum(max(1, -(-len([i for i in items if i["in_stock"]]) // PER_PAGE))
+                       + max(1, -(-len(items) // PER_PAGE))
+                       for items in reference.feeds.values())
+        self.assertEqual(len(self.shop.requests), expected)
+
+    def test_cancel_keeps_the_work_done(self) -> None:
+        cancel = threading.Event()
+        self.shop.on_get = lambda url: cancel.set() if len(self.shop.requests) == 2 else None
+        c = self.crawler()
+        c.start(DAILY)
+        result = c.run(cancel=cancel)
+        self.assertEqual(result.stopped, "crawling was stopped")
+        self.assertIsNotNone(self.product("100"))
+        self.assertTrue(self.crawler().run().finished)
+
+    def test_a_failed_fetch_is_retried_on_the_next_run_not_skipped(self) -> None:
+        url = "https://gjirafa50.com/memorie-operative-per-kompjuter?pagenumber=2&is=true"
+        self.shop.fail[url] = 1
+        c = self.crawler()
+        c.start(DAILY)
+        first = c.run()
+        self.assertFalse(first.finished)
+        self.assertIn("could not be fetched", first.stopped)
+        second = c.run()
+        self.assertTrue(second.complete)
+
+    def test_a_crawl_too_old_to_finish_is_abandoned(self) -> None:
+        c = self.crawler()
+        c.start(WEEKLY)
+        c.run(budget_seconds=3)
+        self.when += timedelta(hours=7)
+        result = c.run()
+        self.assertTrue(result.finished)
+        self.assertFalse(result.complete)
+        self.assertEqual(self.db.crawls("gjirafa50", limit=1)[0]["state"], "abandoned")
+
+    def test_only_one_crawl_runs_at_a_time(self) -> None:
+        c = self.crawler()
+        c.start(DAILY)
+        with self.assertRaises(RuntimeError):
+            c.start(WEEKLY)
+
+    def test_the_listing_shrinking_mid_read_is_not_a_failure(self) -> None:
+        items = self.shop.feeds["memorie-operative-per-kompjuter"]
+
+        def sell_out(url):
+            if "memorie" in url and "is=true" in url and "pagenumber" not in url:
+                for i in items[:4]:
+                    i["in_stock"] = False                # 6 in stock -> 2: two pages -> one
+        self.shop.on_get = sell_out
+        result = self.crawl(DAILY)
+        self.assertTrue(result.report["in_stock/ram"]["complete"])
+
+
+class DueTests(CrawlTest):
+    def test_schedule(self) -> None:
+        self.assertEqual(discovery.due(self.db, "gjirafa50", self.when), WEEKLY)
+        self.crawl(WEEKLY)
+        self.assertIsNone(discovery.due(self.db, "gjirafa50", self.when + timedelta(hours=19)))
+        self.assertEqual(discovery.due(self.db, "gjirafa50", self.when + timedelta(hours=21)),
+                         DAILY)
+        self.assertEqual(discovery.due(self.db, "gjirafa50", self.when + timedelta(days=7)),
+                         WEEKLY)
+
+    def test_nothing_is_due_while_a_crawl_runs(self) -> None:
+        self.crawler().start(DAILY)
+        self.assertIsNone(discovery.due(self.db, "gjirafa50", self.when + timedelta(days=9)))
+
+
+class DelistingTests(CrawlTest):
+    def weekly(self, days: int = 7):
+        result = self.crawl(WEEKLY)
+        self.when += timedelta(days=days)
+        return result
+
+    def drop(self, shop_id: str) -> dict:
+        for items in self.shop.feeds.values():
+            for i in items:
+                if i["id"] == shop_id:
+                    items.remove(i)
+                    return i
+        raise KeyError(shop_id)
+
+    def test_three_complete_weekly_crawls_without_it(self) -> None:
+        self.weekly()
+        gone = self.drop("201")
+        self.weekly()
+        self.weekly()
+        self.assertEqual(self.product("201")["status"], LISTED)
+        self.assertEqual(self.product("201")["missed_crawls"], 2)
+        self.weekly()
+        self.assertEqual(self.product("201")["status"], DELISTED)
+        before = self.product("201")["id"]
+
+        self.shop.feeds["kartela-grafike-per-kompjuter"].append(gone)
+        self.weekly()
+        back = self.product("201")
+        self.assertEqual((back["id"], back["status"], back["missed_crawls"]),
+                         (before, LISTED, 0))
+        self.assertEqual(len(self.rows("gjirafa50:201")), 2, "history kept across the gap")
+
+    def test_daily_crawls_never_count_an_absence(self) -> None:
+        self.weekly(days=1)
+        self.drop("201")
+        for _ in range(5):
+            self.crawl(DAILY)
+            self.when += timedelta(days=1)
+        self.assertEqual(self.product("201")["missed_crawls"], 0)
+
+    def test_a_broken_selector_delists_nothing(self) -> None:
+        self.weekly()
+        self.shop.broken = True
+        for _ in range(4):
+            result = self.weekly()
+            self.assertFalse(result.complete)
+            self.assertIsNone(result.report["absent"])
+        self.assertEqual(self.product("200")["missed_crawls"], 0)
+        self.assertEqual(self.product("200")["status"], LISTED)
+
+    def test_a_listing_far_shorter_is_doubted_once_then_believed(self) -> None:
+        self.weekly()
+        del self.shop.feeds["memorie-operative-per-kompjuter"][:5]     # 9 -> 4 products
+        doubted = self.weekly()
+        self.assertFalse(doubted.report["all/ram"]["complete"])
+        self.assertIsNone(doubted.report["absent"])
+        self.assertEqual(self.product("100")["missed_crawls"], 0)
+        for _ in range(3):                      # the next crawls agree: it really shrank
+            believed = self.weekly()
+            self.assertTrue(believed.report["all/ram"]["complete"])
+        self.assertEqual(self.product("100")["status"], DELISTED)
+        self.assertEqual(self.product("105")["status"], LISTED)
+
+    def test_a_volatile_in_stock_list_never_blocks_delisting(self) -> None:
+        self.weekly()
+        for i in self.shop.feeds["kartela-grafike-per-kompjuter"]:
+            i["in_stock"] = False               # everything sells out at once
+        self.drop("203")
+        for _ in range(3):
+            self.weekly()
+        self.assertEqual(self.product("203")["status"], DELISTED)
+
+
+class IdentityTests(CrawlTest):
+    def test_your_product_is_linked_by_url_and_keeps_its_row(self) -> None:
+        pid = self.db.upsert_product({
+            "sku": "nvme-9100pro-1tb", "name": "My Samsung 9100 PRO", "category": "nvme_ssd",
+            "brand": "Samsung", "capacity_gb": 1000, "form_factor": "M.2",
+            "interface": "PCIe 5.0", "baseline": 250, "surge_scale": 1.0, "custom": 1})
+        self.db.insert_prices([(pid, "2026-12-15T05:55:00+00:00", 249.5, "gjirafa50", True)])
+        self.links = {"/ssd-samsung-9100-pro-1tb-pcie-50-nvme-m2": "nvme-9100pro-1tb"}
+        result = self.crawl(DAILY)
+        linked = self.product("300")
+        self.assertEqual(linked["id"], pid)
+        self.assertEqual(linked["name"], "My Samsung 9100 PRO")
+        self.assertEqual(len(self.rows("nvme-9100pro-1tb")), 2)
+        self.assertEqual(result.report["in_stock/disk"]["linked"], 1)
+        self.assertEqual(self.db.conn.execute(
+            "SELECT COUNT(*) FROM products WHERE shop_id='300'").fetchone()[0], 1)
+
+    def test_a_category_once_given_never_flips(self) -> None:
+        self.crawl(DAILY)
+        self.shop.feeds["kartela-grafike-per-kompjuter"][0]["name"] = \
+            "Memorie RAM Kingston 16GB DDR5"
+        self.when += timedelta(days=1)
+        self.crawl(DAILY)
+        row = self.product("200")
+        self.assertEqual(row["category"], "gpu")
+        self.assertEqual(row["name"], "Memorie RAM Kingston 16GB DDR5")
+
+    def test_an_unclassified_product_is_placed_once_its_name_settles_it(self) -> None:
+        self.crawl(DAILY)
+        self.assertEqual(self.product("290")["category"], "unclassified")
+        self.shop.feeds["kartela-grafike-per-kompjuter"][-1]["name"] = \
+            "Kartelë grafike e panjohur RTX 3050 8GB"
+        self.when += timedelta(days=1)
+        self.crawl(DAILY)
+        row = self.product("290")
+        self.assertEqual((row["category"], row["review_reason"]), ("gpu", None))
+
+
+class RulesTests(unittest.TestCase):
+    def test_bad_discovery_rules_are_rejected(self) -> None:
+        for patch in ({"feeds": []}, {"total_pages": "no group"}, {"sane_share": 3},
+                      {"feeds": [{"name": "a", "path": "x"}, {"name": "a", "path": "y"}]}):
+            rules = copy.deepcopy(RULES)
+            rules["discovery"].update(patch)
+            with self.subTest(patch=patch), self.assertRaises(scrape.RulesError):
+                scrape.validate(rules)
+
+    def test_page_urls(self) -> None:
+        cfg = discovery.config(RULES)
+        feed = cfg.feeds[0]
+        self.assertEqual(discovery.page_url(cfg, feed, 1, False),
+                         "https://gjirafa50.com/memorie-operative-per-kompjuter")
+        self.assertEqual(discovery.page_url(cfg, feed, 3, True),
+                         "https://gjirafa50.com/memorie-operative-per-kompjuter"
+                         "?pagenumber=3&is=true")
+
+
+@unittest.skipUnless((SAMPLES / "ram-p1.html").exists(), "saved listing pages not present")
+class SamplePageTests(unittest.TestCase):
+    def test_page_counts_read_from_real_pages(self) -> None:
+        cfg = discovery.config(RULES)
+        expect = {"ram-p1": 142, "ram-instock-p1": 45, "gpu-all-p26": 26,
+                  "gpu-instock-p9": 9, "disk-all-p1": 33}
+        for name, pages in expect.items():
+            html = (SAMPLES / f"{name}.html").read_bytes()
+            self.assertEqual(discovery.read_total_pages(cfg, html), pages, name)
+
+
+    def test_a_weekly_gpu_crawl_over_the_saved_pages(self) -> None:
+        """Real markup through the whole runner: the 26 full and 9 in-stock pages."""
+        if not (SAMPLES / "gpu-all-p26.html").exists():
+            self.skipTest("saved GPU pages not present")
+        rules = copy.deepcopy(RULES)
+        rules["discovery"]["feeds"] = [{"name": "gpu", "path": "kartela-grafike-per-kompjuter"}]
+
+        def get(url):
+            q = parse_qs(urlparse(url).query)
+            kind = "instock" if q.get("is") == ["true"] else "all"
+            return (SAMPLES / f"gpu-{kind}-p{q.get('pagenumber', ['1'])[0]}.html").read_bytes()
+
+        path = Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"
+        db = Database(str(path))
+        try:
+            c = Crawler(db, rules, get=get, wait=lambda s, c: True, links={})
+            c.start(WEEKLY)
+            result = c.run()
+            self.assertTrue(result.complete, discovery.summary(result.report))
+            self.assertEqual(result.report["in_stock/gpu"]["unique"], 213)
+            self.assertEqual(result.report["all/gpu"]["unique"], 564)
+            self.assertEqual(result.report["all/gpu"]["classified"].get("gpu"), 501)
+            stock = {r[0]: r[1] for r in db.conn.execute(
+                "SELECT p.shop_id, pr.in_stock FROM prices pr "
+                "JOIN products p ON p.id = pr.product_id")}
+            self.assertEqual(stock["496608"], 0, "the Palit: listed, not in stock")
+            self.assertEqual(stock["496731"], 1)
+            # Everything kept from the in-stock pass is in stock; nothing else is.
+            ignored_in_stock = sum(result.report["in_stock/gpu"]["ignored"].values())
+            self.assertEqual(sum(stock.values()), 213 - ignored_in_stock)
+        finally:
+            db.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

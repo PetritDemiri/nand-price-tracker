@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS {name} (
     last_seen     TEXT,
     missed_crawls INTEGER NOT NULL DEFAULT 0,
     gtin          TEXT,
+    review_reason TEXT,                 -- why it is 'unclassified', for the reviewer
     UNIQUE (shop, shop_id)
 );
 """
@@ -107,6 +108,21 @@ CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
 );
+
+-- One row per crawl of a shop's listings. Every price a crawl records carries
+-- its `stamp`, so two crawls can be compared product by product.
+CREATE TABLE IF NOT EXISTS crawls (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    shop      TEXT NOT NULL,
+    kind      TEXT NOT NULL,            -- daily (in stock only) | weekly (everything)
+    stamp     TEXT NOT NULL,            -- ISO-8601 UTC; the ts of its prices
+    finished  TEXT,
+    state     TEXT NOT NULL DEFAULT 'running',   -- running | done | abandoned
+    complete  INTEGER NOT NULL DEFAULT 0,        -- every feed read in full, and sane
+    cursor    TEXT,                     -- JSON: where a running crawl resumes
+    report    TEXT                      -- JSON: per feed and pass, what was found
+);
+CREATE INDEX IF NOT EXISTS ix_crawls_shop ON crawls(shop, id);
 """
 
 
@@ -169,6 +185,9 @@ class Database:
         self._split_out_modelled()
         if self._rebuild_products():
             self._retire_builtins()
+            columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(products)")}
+            if "review_reason" not in columns:
+                self.conn.execute("ALTER TABLE products ADD COLUMN review_reason TEXT")
 
     def _meta_done(self, key: str) -> bool:
         row = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
@@ -387,24 +406,130 @@ class Database:
     def product_count(self) -> int:
         return int(self.conn.execute("SELECT COUNT(*) c FROM products").fetchone()["c"])
 
+    # -- discovered products ----------------------------------------------
+    def shop_product(self, shop: str, shop_id: str) -> Optional[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM products WHERE shop=? AND shop_id=?",
+                                 (shop, shop_id)).fetchone()
+
+    def add_discovered(self, p: dict) -> int:
+        """Insert a product first seen in a shop's listing; returns its id.
+
+        p: shop, shop_id, sku, name, url, category, brand, capacity_gb,
+        form_factor, interface, review_reason, seen (ISO stamp).
+        """
+        with self._write_lock:
+            cur = self.conn.execute(
+                """INSERT INTO products
+                   (sku, name, category, brand, capacity_gb, form_factor, interface,
+                    shop, shop_id, url, status, first_seen, last_seen, review_reason)
+                   VALUES(:sku, :name, :category, :brand, :capacity_gb, :form_factor,
+                          :interface, :shop, :shop_id, :url, 'listed', :seen, :seen,
+                          :review_reason)""", p)
+            self.conn.commit()
+        return int(cur.lastrowid)
+
+    def update_discovered(self, product_id: int, fields: dict) -> None:
+        """Set the given columns on one product. Only discovery's own columns."""
+        allowed = {"name", "url", "category", "brand", "capacity_gb", "form_factor",
+                   "interface", "status", "last_seen", "missed_crawls", "review_reason",
+                   "shop", "shop_id", "first_seen"}
+        bad = set(fields) - allowed
+        if bad:
+            raise ValueError(f"not a discovery column: {sorted(bad)}")
+        if not fields:
+            return
+        assignments = ", ".join(f"{k}=:{k}" for k in fields)
+        with self._write_lock:
+            self.conn.execute(f"UPDATE products SET {assignments} WHERE id=:_id",
+                              {**fields, "_id": product_id})
+            self.conn.commit()
+
+    def count_absences(self, shop: str, stamp: str, delist_after: int
+                       ) -> Tuple[int, List[int]]:
+        """After a crawl that saw everything the shop lists: every listed product
+        of that shop not seen at `stamp` has missed one more crawl, and those that
+        have now missed `delist_after` in a row become delisted. History is kept.
+
+        Returns (products that missed this crawl, ids delisted now).
+        """
+        with self._write_lock:
+            missed = self.conn.execute(
+                "UPDATE products SET missed_crawls = missed_crawls + 1 "
+                "WHERE shop=? AND status=? AND (last_seen IS NULL OR last_seen < ?)",
+                (shop, LISTED, stamp)).rowcount
+            ids = [int(r["id"]) for r in self.conn.execute(
+                "SELECT id FROM products WHERE shop=? AND status=? AND missed_crawls >= ?",
+                (shop, LISTED, delist_after))]
+            if ids:
+                marks = ",".join("?" * len(ids))
+                self.conn.execute(f"UPDATE products SET status=? WHERE id IN ({marks})",
+                                  [DELISTED, *ids])
+            self.conn.commit()
+        return missed, ids
+
+    # -- crawls -----------------------------------------------------------
+    def start_crawl(self, shop: str, kind: str, stamp: str, cursor: str) -> int:
+        with self._write_lock:
+            cur = self.conn.execute(
+                "INSERT INTO crawls(shop, kind, stamp, cursor, report) VALUES(?,?,?,?, '{}')",
+                (shop, kind, stamp, cursor))
+            self.conn.commit()
+        return int(cur.lastrowid)
+
+    def running_crawl(self, shop: str) -> Optional[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM crawls WHERE shop=? AND state='running' ORDER BY id DESC LIMIT 1",
+            (shop,)).fetchone()
+
+    def save_crawl(self, crawl_id: int, cursor: str, report: str) -> None:
+        with self._write_lock:
+            self.conn.execute("UPDATE crawls SET cursor=?, report=? WHERE id=?",
+                              (cursor, report, crawl_id))
+            self.conn.commit()
+
+    def end_crawl(self, crawl_id: int, state: str, complete: bool, finished: str,
+                  report: str) -> None:
+        with self._write_lock:
+            self.conn.execute(
+                "UPDATE crawls SET state=?, complete=?, finished=?, report=?, cursor=NULL "
+                "WHERE id=?", (state, 1 if complete else 0, finished, report, crawl_id))
+            self.conn.commit()
+
+    def crawls(self, shop: str, kind: Optional[str] = None, state: Optional[str] = None,
+               limit: int = 50) -> List[sqlite3.Row]:
+        """Newest first."""
+        sql = "SELECT * FROM crawls WHERE shop=?"
+        args: list = [shop]
+        if kind:
+            sql += " AND kind=?"
+            args.append(kind)
+        if state:
+            sql += " AND state=?"
+            args.append(state)
+        sql += " ORDER BY id DESC LIMIT ?"
+        args.append(limit)
+        return list(self.conn.execute(sql, args))
+
     # -- prices -----------------------------------------------------------
     def insert_prices(self, rows: Iterable[Sequence]) -> int:
-        """Rows are (product_id, ts, price, source[, in_stock]).
+        """Rows are (product_id, ts, price, source[, in_stock[, old_price]]).
 
         in_stock is True, False or None (unknown); a four-field row is unknown.
         Out-of-stock prices are stored like any other - they are flagged, not
-        dropped, so history keeps them.
+        dropped, so history keeps them. A row whose (product, ts, source) is
+        already stored is skipped: the first reading at a moment wins.
         """
         prepared = [
-            (r[0], r[1], r[2], r[3], _stock_flag(r[4] if len(r) > 4 else None))
+            (r[0], r[1], r[2], r[3], _stock_flag(r[4] if len(r) > 4 else None),
+             r[5] if len(r) > 5 else None)
             for r in rows
         ]
         if not prepared:
             return 0
         with self._write_lock:
             cur = self.conn.executemany(
-                "INSERT OR IGNORE INTO prices(product_id, ts, price, source, in_stock) "
-                "VALUES(?,?,?,?,?)",
+                "INSERT OR IGNORE INTO prices(product_id, ts, price, source, in_stock, "
+                "old_price) VALUES(?,?,?,?,?,?)",
                 prepared,
             )
             self.conn.commit()

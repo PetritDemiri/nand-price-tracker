@@ -1,0 +1,586 @@
+"""Crawling a shop's category listings to find what it sells, and at what price.
+
+Feeds are data: the `discovery` section of the retailer's rules file names the
+category paths, the page and in-stock URL parameters, and how to read a page's
+page count. Which of the app's categories a tile belongs to is decided by
+classify.py from its name alone - never from the feed it came from.
+
+Two kinds of crawl, both stamped with their start time on every price they
+record, so any two crawls can be compared product by product:
+
+* daily  - the in-stock pass: each feed with the in-stock filter. A product
+           seen there is in stock. Absence means nothing: it may only be out
+           of stock, and that is learnt on the weekly crawl.
+* weekly - the in-stock pass, then the full pass over every page. A product in
+           the full pass but not the in-stock one is out of stock - recorded
+           as such only if that feed's in-stock pass was read in full, unknown
+           otherwise. Only a weekly crawl counts towards delisting.
+
+A crawl is resumable: its cursor is saved after every page, so a run that hits
+its time budget, is cancelled, or dies with the app carries on where it
+stopped. A crawl that cannot finish within `abandon_after_hours` of its stamp
+is abandoned rather than mixing day-old and fresh prices under one stamp.
+
+Delisting is the only destructive thing a crawl can do, so it is guarded: a
+product's absence counts only when every feed's full pass in a weekly crawl
+was clean and sane - every page read, no page with more than `max_bad_tiles`
+unreadable tiles, and at least `sane_share` of the products the last clean
+read of that feed found. A broken selector or a half crawl therefore delists
+nothing. A real shrink beyond that share is doubted once, then accepted when
+the next crawl finds the same. The in-stock pass never decides presence.
+After `delist_after` counted absences in a row a product is delisted; its
+history stays, and seeing it again lists it again under the same row.
+
+Products you had added by hand (sources.json, adapter pages) are linked to
+their tile by URL path the first time it is seen, so their row, history, star
+and alerts carry over.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import random
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Callable, Dict, List, Optional, Pattern, Tuple
+from urllib.parse import urlencode, urlparse
+
+from . import classify, scrape
+from .catalog import CATEGORIES
+from .db import DELISTED, LISTED, Database, iso, parse_iso, utcnow
+
+log = logging.getLogger("nandtrack.discovery")
+
+DAILY, WEEKLY = "daily", "weekly"
+IN_STOCK, ALL = "in_stock", "all"
+PASSES = {DAILY: (IN_STOCK,), WEEKLY: (IN_STOCK, ALL)}
+
+DAILY_SPACING = timedelta(hours=20)
+WEEKLY_SPACING = timedelta(days=7)
+
+_EXAMPLES = 8            # names kept per reason in a report, for a reviewer
+
+
+class DiscoveryRulesError(ValueError):
+    """The `discovery` section of a rules file is malformed."""
+
+
+# -- configuration ---------------------------------------------------------
+@dataclass(frozen=True)
+class Feed:
+    name: str
+    path: str
+
+
+@dataclass(frozen=True)
+class Config:
+    shop: str
+    base_url: str
+    page_param: str
+    in_stock_param: Tuple[str, str]
+    total_pages: Pattern
+    max_pages: int
+    feeds: Tuple[Feed, ...]
+    sane_share: float
+    max_bad_tiles: float
+    delist_after: int
+    page_attempts: int
+    abandon_after: timedelta
+    delay: Tuple[float, float]
+
+
+def config(rules: Dict) -> Config:
+    """Read and check a retailer's `discovery` section."""
+    d = rules.get("discovery")
+    if not isinstance(d, dict):
+        raise DiscoveryRulesError("the rules have no 'discovery' section")
+
+    def number(key, low, high, kind=float):
+        value = d.get(key)
+        try:
+            value = kind(value)
+        except (TypeError, ValueError):
+            raise DiscoveryRulesError(f"discovery.{key}: must be a number") from None
+        if not low <= value <= high:
+            raise DiscoveryRulesError(f"discovery.{key}: must be between {low} and {high}")
+        return value
+
+    feeds = d.get("feeds")
+    if not isinstance(feeds, list) or not feeds:
+        raise DiscoveryRulesError("discovery.feeds: needs at least one feed")
+    parsed = []
+    for i, f in enumerate(feeds):
+        if not (isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"]
+                and isinstance(f.get("path"), str) and f["path"].strip("/")):
+            raise DiscoveryRulesError(f"discovery.feeds[{i}]: needs a 'name' and a 'path'")
+        parsed.append(Feed(f["name"], f["path"].strip("/")))
+    if len({f.name for f in parsed}) != len(parsed):
+        raise DiscoveryRulesError("discovery.feeds: feed names must be unique")
+    stock = d.get("in_stock_param")
+    if not (isinstance(stock, list) and len(stock) == 2 and all(isinstance(s, str) for s in stock)):
+        raise DiscoveryRulesError("discovery.in_stock_param: must be [name, value]")
+    if not isinstance(d.get("page_param"), str) or not d["page_param"]:
+        raise DiscoveryRulesError("discovery.page_param: must be a parameter name")
+    try:
+        pages = re.compile(d.get("total_pages") or "")
+        if pages.groups != 1:
+            raise re.error("needs exactly one group: the page count")
+    except re.error as exc:
+        raise DiscoveryRulesError(f"discovery.total_pages: bad regex: {exc}") from None
+    delay = rules.get("delay_seconds", 0)
+    low, high = (delay if isinstance(delay, list) and len(delay) == 2 else (delay, delay))
+    return Config(
+        shop=rules["retailer"],
+        base_url=rules.get("base_url", ""),
+        page_param=d["page_param"],
+        in_stock_param=(stock[0], stock[1]),
+        total_pages=pages,
+        max_pages=number("max_pages", 1, 10000, int),
+        feeds=tuple(parsed),
+        sane_share=number("sane_share", 0.0, 1.0),
+        max_bad_tiles=number("max_bad_tiles", 0.0, 1.0),
+        delist_after=number("delist_after", 1, 100, int),
+        page_attempts=number("page_attempts", 1, 20, int),
+        abandon_after=timedelta(hours=number("abandon_after_hours", 1, 72)),
+        delay=(max(0.0, float(low)), max(float(low), float(high))),
+    )
+
+
+def page_url(cfg: Config, feed: Feed, page: int, in_stock: bool) -> str:
+    params = []
+    if page > 1:
+        params.append((cfg.page_param, str(page)))
+    if in_stock:
+        params.append(cfg.in_stock_param)
+    url = cfg.base_url.rstrip("/") + "/" + feed.path
+    return url + ("?" + urlencode(params) if params else "")
+
+
+def read_total_pages(cfg: Config, html: bytes) -> Optional[int]:
+    text = html.decode("utf-8", "replace") if isinstance(html, bytes) else html
+    m = cfg.total_pages.search(text)
+    return int(m.group(1)) if m else None
+
+
+def url_path(url: str) -> str:
+    return urlparse(url).path.rstrip("/").lower()
+
+
+def links_from_sources(cfg: Config) -> Dict[str, str]:
+    """URL path -> sku for the shop's pages you listed in sources.json."""
+    from .paths import sources_path
+    path = sources_path()
+    if not path.exists():
+        return {}
+    try:
+        products = json.loads(path.read_text(encoding="utf-8")).get("products", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    host = (urlparse(cfg.base_url).hostname or "").lower()
+    found = {}
+    for sku, rule in products.items():
+        url = (rule or {}).get("url", "") if isinstance(rule, dict) else ""
+        h = (urlparse(url).hostname or "").lower()
+        if host and (h == host or h.endswith("." + host)):
+            found[url_path(url)] = sku
+    return found
+
+
+def due(db: Database, shop: str, now: Optional[datetime] = None) -> Optional[str]:
+    """Which crawl to start now, if any: WEEKLY, DAILY or None."""
+    now = now or utcnow()
+    if db.running_crawl(shop):
+        return None
+    weekly = db.crawls(shop, kind=WEEKLY, state="done", limit=1)
+    if not weekly or now - parse_iso(weekly[0]["stamp"]) >= WEEKLY_SPACING:
+        return WEEKLY
+    last = [c for c in db.crawls(shop, limit=5) if c["state"] != "running"]
+    if not last or now - parse_iso(last[0]["stamp"]) >= DAILY_SPACING:
+        return DAILY
+    return None
+
+
+# -- running ---------------------------------------------------------------
+@dataclass
+class RunResult:
+    crawl_id: int
+    kind: str
+    finished: bool               # the crawl is over (done or abandoned)
+    complete: bool               # ... and every feed was read in full and sane
+    requests: int                # made by this run
+    stopped: str = ""            # why this run ended before the crawl did
+    report: Dict = field(default_factory=dict)
+
+
+def _default_get(timeout: float = 20.0) -> Callable[[str], bytes]:
+    import requests
+    session = requests.Session()
+    session.headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NANDTrack/1.0"
+
+    def get(url: str) -> bytes:
+        response = session.get(url, timeout=timeout)
+        response.raise_for_status()
+        return response.content
+    return get
+
+
+def _default_wait(seconds: float, cancel: Optional[threading.Event]) -> bool:
+    if cancel is not None:
+        return not cancel.wait(seconds) if seconds > 0 else not cancel.is_set()
+    if seconds > 0:
+        time.sleep(seconds)
+    return True
+
+
+class Crawler:
+    """Runs a shop's crawls against a database. Everything external is injected
+    (page fetching, waiting, clocks), so a test can drive it with fake pages."""
+
+    def __init__(self, db: Database, rules: Optional[Dict] = None, *,
+                 retailer: str = "gjirafa50",
+                 get: Optional[Callable[[str], bytes]] = None,
+                 wait: Callable[[float, Optional[threading.Event]], bool] = _default_wait,
+                 clock: Callable[[], float] = time.monotonic,
+                 now: Callable[[], datetime] = utcnow,
+                 links: Optional[Dict[str, str]] = None,
+                 rng: Optional[random.Random] = None) -> None:
+        self.db = db
+        self.rules = rules if rules is not None else scrape.load_rules(retailer)
+        self.cfg = config(self.rules)
+        self.classifier = classify.build(self.rules, set(CATEGORIES))
+        self._get = get
+        self._wait = wait
+        self._clock = clock
+        self._now = now
+        self.links = links if links is not None else links_from_sources(self.cfg)
+        self._rng = rng or random.Random()
+
+    @property
+    def shop(self) -> str:
+        return self.cfg.shop
+
+    def steps(self, kind: str) -> List[Tuple[str, Feed]]:
+        return [(p, f) for p in PASSES[kind] for f in self.cfg.feeds]
+
+    # -- lifecycle --------------------------------------------------------
+    def start(self, kind: str) -> int:
+        if kind not in PASSES:
+            raise ValueError(f"unknown crawl kind {kind!r}")
+        running = self.db.running_crawl(self.shop)
+        if running:
+            raise RuntimeError(f"crawl {running['id']} is still running")
+        cursor = {"step": 0, "page": 1, "pages": None, "attempts": 0, "seen": []}
+        crawl_id = self.db.start_crawl(self.shop, kind, iso(self._now()), json.dumps(cursor))
+        log.info("%s: %s crawl %d started (%d feed(s))", self.shop, kind, crawl_id,
+                 len(self.cfg.feeds))
+        return crawl_id
+
+    def run(self, budget_seconds: Optional[float] = None,
+            cancel: Optional[threading.Event] = None) -> Optional[RunResult]:
+        """Carry the running crawl forward; None if no crawl is running."""
+        row = self.db.running_crawl(self.shop)
+        if row is None:
+            return None
+        crawl_id, kind, stamp = int(row["id"]), row["kind"], row["stamp"]
+        cursor = json.loads(row["cursor"] or "{}")
+        report = json.loads(row["report"] or "{}")
+        result = RunResult(crawl_id, kind, False, False, 0, report=report)
+
+        if self._now() - parse_iso(stamp) >= self.cfg.abandon_after:
+            log.warning("%s: crawl %d (%s, started %s) abandoned - it could not finish "
+                        "within %s; nothing it missed counts as an absence",
+                        self.shop, crawl_id, kind, stamp, self.cfg.abandon_after)
+            self.db.end_crawl(crawl_id, "abandoned", False, iso(self._now()),
+                              json.dumps(report))
+            result.finished = True
+            return result
+
+        steps = self.steps(kind)
+        deadline = self._clock() + budget_seconds if budget_seconds else None
+        started = self._clock()
+        get = self._get or _default_get()
+
+        def save() -> None:
+            report["seconds"] = round(report.get("seconds", 0) + self._clock() - save.mark, 1)
+            save.mark = self._clock()
+            self.db.save_crawl(crawl_id, json.dumps(cursor), json.dumps(report))
+        save.mark = started
+
+        while cursor["step"] < len(steps):
+            pass_, feed = steps[cursor["step"]]
+            key = f"{pass_}/{feed.name}"
+            entry = report.setdefault(key, _new_entry(key))
+            step = cursor["step"]
+
+            pause = self._rng.uniform(*self.cfg.delay) if result.requests else 0.0
+            if deadline is not None and result.requests \
+                    and self._clock() + pause >= deadline:
+                result.stopped = "the run's time budget ran out"
+                break
+            if not self._wait(pause, cancel):
+                result.stopped = "crawling was stopped"
+                break
+
+            url = page_url(self.cfg, feed, cursor["page"], pass_ == IN_STOCK)
+            result.requests += 1
+            report["requests"] = report.get("requests", 0) + 1
+            try:
+                html = get(url)
+            except Exception as exc:                       # network, DNS, TLS, 404, ...
+                cursor["attempts"] += 1
+                log.warning("%s: could not fetch %s (attempt %d of %d) - %s", self.shop,
+                            url, cursor["attempts"], self.cfg.page_attempts, exc)
+                if cursor["attempts"] < self.cfg.page_attempts:
+                    save()
+                    result.stopped = f"{url} could not be fetched; retrying on the next run"
+                    break
+                _fail(entry, f"page {cursor['page']}: not fetched - {exc}")
+                self._next_page(cursor, entry)
+                save()
+                continue
+            report["bytes"] = report.get("bytes", 0) + len(html)
+            seen = set(cursor["seen"])
+            self._read_page(html, url, pass_, feed, cursor, entry, seen, report, stamp)
+            if cursor["step"] == step:                 # still on this feed: remember its ids
+                cursor["seen"] = sorted(seen)
+            save()
+
+        if result.stopped:
+            save()
+            return result
+
+        # Every step done. Presence is judged on the full pass alone: stock swings,
+        # so a short in-stock list says nothing about what is still listed.
+        complete = all(report.get(f"{p}/{f.name}", {}).get("complete") for p, f in steps)
+        presence = kind == WEEKLY and all(
+            report.get(f"{ALL}/{f.name}", {}).get("complete") for f in self.cfg.feeds)
+        if presence:
+            missed, delisted = self.db.count_absences(self.shop, stamp, self.cfg.delist_after)
+            report["absent"], report["delisted"] = missed, len(delisted)
+            if delisted:
+                log.info("%s: %d product(s) delisted after %d complete crawls without them",
+                         self.shop, len(delisted), self.cfg.delist_after)
+        elif kind == WEEKLY:
+            report["absent"] = None                       # not counted: incomplete
+            log.warning("%s: weekly crawl %d did not read every listing in full - no "
+                        "product's absence counts towards delisting", self.shop, crawl_id)
+        report["seconds"] = round(report.get("seconds", 0) + self._clock() - save.mark, 1)
+        self.db.end_crawl(crawl_id, "done", complete, iso(self._now()), json.dumps(report))
+        log.info("%s: %s crawl %d done - %s; %d request(s), %.1f MB, %.0f s", self.shop,
+                 kind, crawl_id, "complete" if complete else "INCOMPLETE",
+                 report.get("requests", 0), report.get("bytes", 0) / 1e6,
+                 report.get("seconds", 0))
+        result.finished, result.complete = True, complete
+        return result
+
+    # -- pages ------------------------------------------------------------
+    def _read_page(self, html: bytes, url: str, pass_: str, feed: Feed, cursor: Dict,
+                   entry: Dict, seen: set, report: Dict, stamp: str) -> None:
+        page = cursor["page"]
+        entry["fetched"] += 1
+        total = read_total_pages(self.cfg, html)
+        if total is None:
+            _fail(entry, f"page {page}: no page count found")
+            if cursor["pages"] is None:              # can't know how far to go
+                entry["pages"] = None
+                self._end_step(cursor, entry)
+                return
+        elif page > total >= 1 and cursor["pages"] is not None:
+            # The listing shrank while we read it; this page is past its end.
+            entry["pages"] = cursor["pages"] = page - 1
+            entry["fetched"] -= 1
+            self._end_step(cursor, entry)
+            return
+        else:
+            if total > self.cfg.max_pages:
+                _fail(entry, f"{total} pages is more than max_pages ({self.cfg.max_pages}); "
+                             f"only the first {self.cfg.max_pages} are read")
+                total = self.cfg.max_pages
+            cursor["pages"] = entry["pages"] = total
+
+        try:
+            listing = scrape.parse_listing(html, self.rules, url)
+        except Exception as exc:                           # noqa: BLE001
+            log.exception("%s: %s could not be parsed", self.shop, url)
+            listing = scrape.ListingPage(page=url)
+            _fail(entry, f"page {page}: could not be parsed - {exc}")
+        found = len(listing.tiles) + listing.excluded
+        entry["tiles"] += len(listing.tiles)
+        entry["excluded"] += listing.excluded
+        if not listing.tiles and not listing.excluded or \
+                found and listing.excluded / found > self.cfg.max_bad_tiles:
+            _fail(entry, f"page {page}: {len(listing.tiles)} readable tile(s) of {found}")
+
+        stock = self._stock_for(pass_, feed, report)
+        rows = []
+        for tile in listing.tiles:
+            if not tile.id or tile.id in seen:
+                continue                              # moved between pages mid-crawl
+            seen.add(tile.id)
+            entry["unique"] += 1
+            pid = self._place(tile, entry, stamp, feed)
+            if pid is not None:
+                rows.append((pid, stamp, tile.price, self.shop, stock, tile.old_price))
+        self.db.insert_prices(rows)
+        entry["recorded"] += len(rows)
+        self._next_page(cursor, entry)
+
+    def _stock_for(self, pass_: str, feed: Feed, report: Dict) -> Optional[bool]:
+        """In-stock pass: in stock. Full pass: rows already written by the in-stock
+        pass win (same stamp), so what is left is out of stock - if that feed's
+        in-stock pass saw everything; otherwise nobody knows."""
+        if pass_ == IN_STOCK:
+            return True
+        return False if report.get(f"{IN_STOCK}/{feed.name}", {}).get("complete") else None
+
+    def _next_page(self, cursor: Dict, entry: Dict) -> None:
+        cursor["attempts"] = 0
+        if cursor["pages"] is None or cursor["page"] >= cursor["pages"]:
+            self._end_step(cursor, entry)
+        else:
+            cursor["page"] += 1
+
+    def _end_step(self, cursor: Dict, entry: Dict) -> None:
+        entry["complete"] = self._judge(entry)
+        log.info("%s: %s - %s", self.shop, entry["key"], summary({entry["key"]: entry}))
+        cursor.update(step=cursor["step"] + 1, page=1, pages=None, attempts=0, seen=[])
+
+    def _judge(self, entry: Dict) -> bool:
+        """Clean (every page fetched and readable) and not far short of the last
+        clean read. Comparing with the last *clean* read, trusted or not, means a
+        real shrink is doubted once and accepted when the next crawl agrees,
+        while a broken page is never clean and never becomes the yardstick."""
+        entry["clean"] = not entry["failures"] and entry["pages"] is not None \
+            and entry["fetched"] >= entry["pages"]
+        if not entry["clean"]:
+            return False
+        previous = self._previous_unique(entry["key"])
+        if previous and entry["unique"] < self.cfg.sane_share * previous:
+            entry["short"] = previous
+            log.warning("%s: %s found %d products where the last clean read found %d; "
+                        "not trusted until a later crawl agrees", self.shop, entry["key"],
+                        entry["unique"], previous)
+            return False
+        return True
+
+    def _previous_unique(self, key: str) -> Optional[int]:
+        for crawl in self.db.crawls(self.shop, state="done", limit=60):
+            past = json.loads(crawl["report"] or "{}").get(key)
+            if past and past.get("clean"):
+                return int(past["unique"])
+        return None
+
+    # -- products ---------------------------------------------------------
+    def _place(self, tile: scrape.ListingTile, entry: Dict, stamp: str,
+               feed: Feed) -> Optional[int]:
+        """The product a tile is, created or linked if need be; None if ignored."""
+        verdict = self.classifier.classify(tile.name)
+        _count(entry, verdict, tile.name)
+        existing = self.db.shop_product(self.shop, tile.id)
+        if existing is not None:
+            self._refresh(existing, tile, verdict, stamp, feed)
+            return int(existing["id"])
+        linked = self._link(tile, stamp)
+        if linked is not None:
+            entry["linked"] += 1
+            return linked
+        if not verdict.tracked:
+            return None
+        category = verdict.category if verdict.status == classify.CLASSIFIED \
+            else classify.UNCLASSIFIED_CATEGORY
+        a = self.classifier.attributes(tile.name, verdict.category)
+        entry["new"] += 1
+        return self.db.add_discovered({
+            "shop": self.shop, "shop_id": tile.id, "sku": f"{self.shop}:{tile.id}",
+            "name": classify.normalise(tile.name), "url": tile.url, "category": category,
+            "brand": a.brand, "capacity_gb": a.capacity_gb, "form_factor": a.form_factor,
+            "interface": a.interface or a.model, "seen": stamp,
+            "review_reason": None if verdict.status == classify.CLASSIFIED else verdict.reason,
+        })
+
+    def _refresh(self, row, tile: scrape.ListingTile, verdict: classify.Classification,
+                 stamp: str, feed: Feed) -> None:
+        name = classify.normalise(tile.name)
+        fields: Dict = {"last_seen": stamp, "missed_crawls": 0}
+        if row["status"] == DELISTED:
+            fields["status"] = LISTED
+            log.info("%s: %r is listed again", self.shop, name)
+        if name != row["name"] and not row["custom"]:
+            fields["name"] = name
+        if tile.url != row["url"]:
+            fields["url"] = tile.url
+        current = row["category"]
+        if current == classify.UNCLASSIFIED_CATEGORY:
+            if verdict.status == classify.CLASSIFIED:
+                a = self.classifier.attributes(tile.name, verdict.category)
+                fields.update(category=verdict.category, review_reason=None, brand=a.brand,
+                              capacity_gb=a.capacity_gb, form_factor=a.form_factor,
+                              interface=a.interface or a.model)
+                log.info("%s: %r now classifies as %s", self.shop, name, verdict.category)
+            elif verdict.reason != row["review_reason"]:
+                fields["review_reason"] = verdict.reason
+        elif verdict.category != current and not row["custom"]:
+            # A category is fixed once given; a different verdict is reported, not applied.
+            log.info("%s: %r (in %s, seen in the %s feed) would now be %s - %s; "
+                     "left in %s", self.shop, name, current, feed.name,
+                     verdict.category or verdict.status, verdict.reason or "", current)
+        self.db.update_discovered(int(row["id"]), fields)
+
+    def _link(self, tile: scrape.ListingTile, stamp: str) -> Optional[int]:
+        sku = self.links.get(url_path(tile.url))
+        if not sku:
+            return None
+        row = self.db.conn.execute("SELECT * FROM products WHERE sku=?", (sku,)).fetchone()
+        if row is None or row["shop_id"]:
+            return None
+        self.db.update_discovered(int(row["id"]), {
+            "shop": self.shop, "shop_id": tile.id, "url": tile.url, "status": LISTED,
+            "first_seen": row["first_seen"] or stamp, "last_seen": stamp, "missed_crawls": 0})
+        log.info("%s: linked your product %s to listing id %s; its history is kept",
+                 self.shop, sku, tile.id)
+        return int(row["id"])
+
+
+def _new_entry(key: str) -> Dict:
+    return {"key": key, "pages": None, "fetched": 0, "tiles": 0, "excluded": 0, "unique": 0,
+            "recorded": 0, "new": 0, "linked": 0, "classified": {}, "unclassified": 0,
+            "ignored": {}, "examples": {}, "failures": [], "complete": False}
+
+
+def _fail(entry: Dict, text: str) -> None:
+    entry["failures"].append(text)
+    log.error("discovery: %s", text)
+
+
+def _count(entry: Dict, verdict: classify.Classification, name: str) -> None:
+    if verdict.status == classify.CLASSIFIED:
+        bucket = entry["classified"]
+        bucket[verdict.category] = bucket.get(verdict.category, 0) + 1
+        return
+    if verdict.status == classify.IGNORED:
+        entry["ignored"][verdict.reason] = entry["ignored"].get(verdict.reason, 0) + 1
+        label = f"ignored: {verdict.reason}"
+    else:
+        entry["unclassified"] += 1
+        label = f"unclassified: {verdict.reason}"
+    examples = entry["examples"].setdefault(label, [])
+    if len(examples) < _EXAMPLES:
+        examples.append(classify.normalise(name))
+
+
+def summary(report: Dict) -> str:
+    """A crawl report in a few lines, for the log and the status bar."""
+    lines = []
+    for key, e in report.items():
+        if not isinstance(e, dict) or "unique" not in e:
+            continue
+        ignored = sum(e["ignored"].values())
+        placed = ", ".join(f"{k} {v}" for k, v in sorted(e["classified"].items()))
+        lines.append(f"{key}: {e['fetched']}/{e['pages']} pages, {e['unique']} products "
+                     f"({placed or 'none placed'}; {e['unclassified']} unclassified, "
+                     f"{ignored} ignored){'' if e['complete'] else ' - INCOMPLETE'}")
+    return "\n".join(lines)

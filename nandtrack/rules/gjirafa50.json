@@ -117,6 +117,31 @@
     }
   },
 
+  "discovery": {
+    "_notes": [
+      "Listing pages crawled to find what the shop sells (see nandtrack/discovery.py).",
+      "Measured 2026-12-15: pages are server-rendered, reached with ?pagenumber=N;",
+      "is=true lists only what is in stock (matched product pages 6 of 6); every",
+      "page carries totalPages = 'N'. The 'specs' filters do not work as URL",
+      "parameters, so feeds are whole categories and classify sorts the tiles.",
+      "A feed's category is not trusted: classification goes by name alone."
+    ],
+    "page_param": "pagenumber",
+    "in_stock_param": ["is", "true"],
+    "total_pages": "totalPages\\s*=\\s*'(\\d+)'",
+    "max_pages": 300,
+    "feeds": [
+      {"name": "ram", "path": "memorie-operative-per-kompjuter"},
+      {"name": "gpu", "path": "kartela-grafike-per-kompjuter"},
+      {"name": "disk", "path": "per-kompjuter-disk"}
+    ],
+    "sane_share": 0.8,
+    "max_bad_tiles": 0.1,
+    "delist_after": 3,
+    "page_attempts": 3,
+    "abandon_after_hours": 6
+  },
+
   "classify": {
     "_notes": [
       "Never guess (see nandtrack/classify.py). A category needs: a 'says' pattern",

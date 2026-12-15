@@ -161,6 +161,12 @@ def validate(rules: Dict) -> None:
             classify.build(rules, set(CATEGORIES))
         except classify.ClassifyRulesError as exc:
             raise RulesError(str(exc)) from None
+    if "discovery" in rules:
+        from . import discovery
+        try:
+            discovery.config(rules)
+        except discovery.DiscoveryRulesError as exc:
+            raise RulesError(str(exc)) from None
 
 
 def _read_json(path: Path) -> Dict:
