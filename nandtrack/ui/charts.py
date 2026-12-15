@@ -93,7 +93,7 @@ class PriceChart(QWidget):
         self._series: Dict[str, _Prepared] = {}
         self._curves: Dict[str, pg.PlotDataItem] = {}
         self._money = lambda v, d=2: f"{v:,.2f}"
-        self._value_label = "cheapest price"
+        self._value_label = "price"
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -307,12 +307,19 @@ class PriceChart(QWidget):
 
     def _widen_short_span(self) -> None:
         """A single price (or a few within a day) would zoom the date axis into
-        seconds; show at least a week around them instead."""
+        seconds; show at least a week around them instead. Likewise a flat line
+        would zoom the value axis into cents: show it with 5 % either side."""
         xs = [x for s in self._series.values() for x in s.xs + s.bx + s.dx]
         if xs and max(xs) - min(xs) < 2 * 86400:
             middle = (max(xs) + min(xs)) / 2.0
             self.plot.setXRange(middle - MIN_SPAN_SECONDS / 2, middle + MIN_SPAN_SECONDS / 2,
                                 padding=0)
+        bounds = self._y_bounds()
+        if bounds and self._mode == "price" and not self._log_applied:
+            low, high = bounds
+            if high - low < 0.02 * max(abs(high), 1.0):
+                pad = max(abs(high) * 0.05, 1.0)
+                self.plot.setYRange(low - pad, high + pad, padding=0)
 
     def reset_view(self) -> None:
         self.plot.enableAutoRange()

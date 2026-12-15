@@ -1,0 +1,214 @@
+"""Products the rules could not place, for you to settle.
+
+A crawl never guesses: a product whose name doesn't settle its category is
+kept as unclassified, with the reason, and is in no figure. Here you give it
+a category or set it aside; the verdict is stored with the product and later
+crawls leave it alone. Several rows can be settled at once.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import List, Optional
+
+from PySide6.QtCore import QUrl, Qt, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout,
+                               QHeaderView, QLabel, QLineEdit, QPushButton,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+
+from .. import review
+from ..catalog import CATEGORIES, CATEGORY_ORDER
+from .widgets import num_font
+
+WAITING, SET_ASIDE = "waiting", "set_aside"
+COLUMNS = ["Product", "Why it is here", "Price"]
+
+# Reasons name categories by key ("looks like ram or ram_sodimm ..."); show labels.
+_KEYS = re.compile(r"\b(" + "|".join(sorted(CATEGORIES, key=len, reverse=True)) + r")\b")
+
+
+def readable(reason: Optional[str]) -> str:
+    if not reason:
+        return "no rule placed it"
+    return _KEYS.sub(lambda m: CATEGORIES[m.group(1)]["label"], reason)
+
+
+class ReviewView(QWidget):
+    changed = Signal()                 # products moved into (or out of) the figures
+    notice = Signal(str)
+
+    def __init__(self, db, settings, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.db = db
+        self.settings = settings
+        self._rows: List = []
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 12)
+        root.setSpacing(12)
+
+        head = QHBoxLayout()
+        column = QVBoxLayout()
+        column.setSpacing(2)
+        title = QLabel("To review")
+        title.setObjectName("Heading")
+        sub = QLabel("Products the rules could not place. They are in no figure until "
+                     "you give them a category; set aside what isn't one of ours.")
+        sub.setObjectName("SubHeading")
+        column.addWidget(title)
+        column.addWidget(sub)
+        head.addLayout(column)
+        head.addStretch(1)
+        self.summary = QLabel()
+        self.summary.setObjectName("SubHeading")
+        self.summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        head.addWidget(self.summary)
+        root.addLayout(head)
+
+        bar = QFrame()
+        bar.setObjectName("Panel")
+        tools = QHBoxLayout(bar)
+        tools.setContentsMargins(12, 9, 12, 9)
+        tools.setSpacing(9)
+        self.which = QComboBox()
+        self.which.addItem("Waiting for review", WAITING)
+        self.which.addItem("Set aside", SET_ASIDE)
+        self.which.currentIndexChanged.connect(self.refresh)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Filter by name or reason")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMinimumWidth(220)
+        self.search.textChanged.connect(self._fill)
+        tools.addWidget(self.which)
+        tools.addWidget(self.search)
+        tools.addStretch(1)
+
+        self.category = QComboBox()
+        for key in CATEGORY_ORDER:
+            self.category.addItem(CATEGORIES[key]["label"], key)
+        self.assign_btn = QPushButton("Put in this category")
+        self.assign_btn.setObjectName("Primary")
+        self.assign_btn.clicked.connect(self._assign)
+        self.aside_btn = QPushButton("Set aside")
+        self.aside_btn.setObjectName("Ghost")
+        self.aside_btn.setToolTip("Not one of the app's categories: keep it out for good")
+        self.aside_btn.clicked.connect(self._set_aside)
+        self.open_btn = QPushButton("Open shop page")
+        self.open_btn.setObjectName("Ghost")
+        self.open_btn.clicked.connect(self._open_page)
+        for widget in (self.category, self.assign_btn, self.aside_btn, self.open_btn):
+            tools.addWidget(widget)
+        root.addWidget(bar)
+
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        # Grouped by reason, A-Z within (the sort is stable over the list's order).
+        self.table.horizontalHeader().setSortIndicator(1, Qt.AscendingOrder)
+        self.table.itemSelectionChanged.connect(self._sync_buttons)
+        self.table.cellDoubleClicked.connect(lambda *_: self._open_page())
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Interactive)
+        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table.setColumnWidth(1, 420)
+        root.addWidget(self.table, 1)
+
+        hint = QLabel("Select several rows to settle them together; double-click a row to "
+                      "check the shop's page. A category you give is kept, and the product "
+                      "joins that category's figures from the next refresh.")
+        hint.setObjectName("CardFoot")
+        hint.setWordWrap(True)
+        root.addWidget(hint)
+        self._sync_buttons()
+
+    # -- data -------------------------------------------------------------
+    def _set_aside_mode(self) -> bool:
+        return self.which.currentData() == SET_ASIDE
+
+    def refresh(self) -> None:
+        self._rows = self.db.review_list(ignored=self._set_aside_mode())
+        waiting = self.db.review_count()
+        aside = len(self._rows) if self._set_aside_mode() else \
+            len(self.db.review_list(ignored=True))
+        self.summary.setText(f"{waiting:,} waiting · {aside:,} set aside")
+        self.aside_btn.setText("Bring back" if self._set_aside_mode() else "Set aside")
+        self.aside_btn.setToolTip("Back to the list waiting for review" if self._set_aside_mode()
+                                  else "Not one of the app's categories: keep it out for good")
+        self._fill()
+
+    def _fill(self) -> None:
+        text = self.search.text().strip().lower()
+        rows = [r for r in self._rows
+                if not text or text in r["name"].lower()
+                or text in readable(r["review_reason"]).lower()]
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(len(rows))
+        money = self.settings.money
+        for i, row in enumerate(rows):
+            name = QTableWidgetItem(row["name"])
+            name.setData(Qt.UserRole, int(row["id"]))
+            name.setData(Qt.UserRole + 1, row["url"] or "")
+            name.setToolTip(row["name"])
+            why = readable(row["review_reason"])
+            reason = QTableWidgetItem(why)
+            reason.setToolTip(why)
+            price = QTableWidgetItem(money(row["price"]) if row["price"] else "—")
+            price.setFont(num_font(10))
+            price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            for col, item in enumerate((name, reason, price)):
+                self.table.setItem(i, col, item)
+        self.table.setSortingEnabled(True)
+        self._sync_buttons()
+
+    def _selected(self) -> List[int]:
+        model = self.table.selectionModel()
+        return [int(self.table.item(index.row(), 0).data(Qt.UserRole))
+                for index in (model.selectedRows() if model else [])]
+
+    def _sync_buttons(self) -> None:
+        count = len(self._selected())
+        self.assign_btn.setEnabled(count > 0 and not self._set_aside_mode())
+        self.category.setEnabled(not self._set_aside_mode())
+        self.aside_btn.setEnabled(count > 0)
+        self.open_btn.setEnabled(count == 1)
+
+    # -- actions ----------------------------------------------------------
+    def _assign(self) -> None:
+        ids = self._selected()
+        key = self.category.currentData()
+        moved = review.assign(self.db, ids, key)
+        self.refresh()
+        self.changed.emit()
+        self.notice.emit(f"{moved} product(s) put in {CATEGORIES[key]['label']}")
+
+    def _set_aside(self) -> None:
+        ids = self._selected()
+        if self._set_aside_mode():
+            review.restore(self.db, ids)
+            self.notice.emit(f"{len(ids)} product(s) back in the review list")
+        else:
+            review.ignore(self.db, ids)
+            self.notice.emit(f"{len(ids)} product(s) set aside")
+        self.refresh()
+        self.changed.emit()
+
+    def _open_page(self) -> None:
+        ids = self._selected()
+        if len(ids) != 1:
+            return
+        for r in range(self.table.rowCount()):
+            item = self.table.item(r, 0)
+            if item and int(item.data(Qt.UserRole)) == ids[0] and item.data(Qt.UserRole + 1):
+                QDesktopServices.openUrl(QUrl(item.data(Qt.UserRole + 1)))
+                return
+
+    def apply_theme(self, theme: str) -> None:
+        self.refresh()

@@ -53,6 +53,7 @@ from urllib.parse import urlencode
 from . import classify, scrape
 from .catalog import CATEGORIES
 from .db import DELISTED, LISTED, Database, iso, parse_iso, utcnow
+from .db import IGNORED as IGNORED_VERDICT
 
 log = logging.getLogger("nandtrack.discovery")
 
@@ -255,8 +256,13 @@ class Crawler:
         return crawl_id
 
     def run(self, budget_seconds: Optional[float] = None,
-            cancel: Optional[threading.Event] = None) -> Optional[RunResult]:
-        """Carry the running crawl forward; None if no crawl is running."""
+            cancel: Optional[threading.Event] = None,
+            on_page: Optional[Callable[[bool], None]] = None) -> Optional[RunResult]:
+        """Carry the running crawl forward; None if no crawl is running.
+
+        on_page, if given, is called after every page is recorded, with True
+        when that page finished one list - the moment a category has new
+        prices to show."""
         row = self.db.running_crawl(self.shop)
         if row is None:
             return None
@@ -323,6 +329,8 @@ class Crawler:
             if cursor["step"] == step:                 # still on this feed: remember its ids
                 cursor["seen"] = sorted(seen)
             save()
+            if on_page is not None:
+                on_page(cursor["step"] != step)
 
         if result.stopped:
             save()
@@ -485,13 +493,20 @@ class Crawler:
         if tile.url != row["url"]:
             fields["url"] = tile.url
         current = row["category"]
-        if current == classify.UNCLASSIFIED_CATEGORY:
+        if row["reviewed"]:
+            pass                     # your verdict (a category, or set aside) stands
+        elif current == classify.UNCLASSIFIED_CATEGORY:
             if verdict.status == classify.CLASSIFIED:
                 a = self.classifier.attributes(tile.name, verdict.category)
                 fields.update(category=verdict.category, review_reason=None, brand=a.brand,
                               capacity_gb=a.capacity_gb, form_factor=a.form_factor,
                               interface=a.interface or a.model)
                 log.info("%s: %r now classifies as %s", self.shop, name, verdict.category)
+            elif verdict.status == classify.IGNORED:
+                # The rules now say what it is, and it isn't ours: off the review list.
+                fields.update(reviewed=IGNORED_VERDICT,
+                              review_reason=f"set aside by the rules: {verdict.reason}")
+                log.info("%s: %r set aside - %s", self.shop, name, verdict.reason)
             elif verdict.reason != row["review_reason"]:
                 fields["review_reason"] = verdict.reason
         elif verdict.category != current and not row["custom"]:
@@ -552,8 +567,8 @@ def covered_since(db: Database, shop: str) -> Optional[str]:
 
 def run_due(db: Database, *, budget_seconds: Optional[float] = None,
             cancel: Optional[threading.Event] = None, force: bool = False,
-            crawler: Optional[Crawler] = None, now: Optional[datetime] = None
-            ) -> Optional[RunResult]:
+            crawler: Optional[Crawler] = None, now: Optional[datetime] = None,
+            on_page: Optional[Callable[[bool], None]] = None) -> Optional[RunResult]:
     """One step of the schedule: carry a running crawl on, or start the one that
     is due (with force, a daily one when nothing is due), then run it within the
     budget. None when there was nothing to do."""
@@ -563,16 +578,25 @@ def run_due(db: Database, *, budget_seconds: Optional[float] = None,
         if kind is None:
             return None
         crawler.start(kind)
-    return crawler.run(budget_seconds=budget_seconds, cancel=cancel)
+    return crawler.run(budget_seconds=budget_seconds, cancel=cancel, on_page=on_page)
+
+
+# What a feed holds, in words, for progress lines; a feed not here shows its name.
+FEED_WORDS = {"ram": "memory", "gpu": "graphics cards", "disk": "drives"}
 
 
 def progress(db: Database, crawler: "Crawler") -> str:
-    """'weekly crawl: 2 of 6 lists read, 87 pages' while a crawl runs, else ''."""
+    """Where a running crawl is, else '': 'weekly crawl: drives in stock, page
+    4 of 9 (list 3 of 6)'."""
     row = db.running_crawl(crawler.shop)
     if row is None:
         return ""
     cursor = json.loads(row["cursor"] or "{}")
-    report = json.loads(row["report"] or "{}")
-    return (f"{row['kind']} crawl: {cursor.get('step', 0)} of "
-            f"{len(crawler.steps(row['kind']))} lists read, "
-            f"{report.get('requests', 0)} pages")
+    steps = crawler.steps(row["kind"])
+    step = min(cursor.get("step", 0), len(steps) - 1)
+    pass_, feed = steps[step]
+    what = FEED_WORDS.get(feed.name, feed.name) + (", in stock" if pass_ == IN_STOCK
+                                                    else ", everything listed")
+    page = f"page {cursor.get('page', 1)}" + (f" of {cursor['pages']}" if cursor.get("pages")
+                                              else "")
+    return f"{row['kind']} crawl: {what}, {page} (list {step + 1} of {len(steps)})"

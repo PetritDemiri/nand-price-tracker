@@ -89,6 +89,21 @@ class LogScaleTests(unittest.TestCase):
             low, high = self.chart.plot.getPlotItem().vb.viewRange()[0]
             self.assertGreaterEqual(high - low, 7 * 86400 - 1)
             self.assertTrue(low < when.timestamp() < high)
+            # ... and euros either side of the price, not cents.
+            low, high = self.chart.plot.getPlotItem().vb.viewRange()[1]
+            self.assertTrue(low <= 236.5 * 0.95 + 0.01 and high >= 236.5 * 1.05 - 0.01,
+                            (low, high))
+
+    def test_log_mode_on_a_single_price_still_works(self) -> None:
+        when = datetime(2026, 12, 15, 11, 23, tzinfo=timezone.utc)
+        self.chart.set_series([Series("one", [(when, 236.5, False)])])
+        self.chart.set_log(True)
+        self.app.processEvents()
+        self.chart.set_log(False)
+        self.chart.reset_view()
+        self.app.processEvents()
+        low, high = self.chart.plot.getPlotItem().vb.viewRange()[1]
+        self.assertTrue(low < 236.5 < high)
 
 
 if __name__ == "__main__":

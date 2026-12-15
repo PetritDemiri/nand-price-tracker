@@ -17,21 +17,29 @@ from .theme import change_colour
 from .widgets import CategoryCard, StatBlock, format_change, num_font
 
 
+# The shop discovery crawls, and the meta key that remembers "Not now".
+SHOP = "gjirafa50"
+FIRST_RUN_DISMISSED = "first_run_dismissed"
+
+
 class Dashboard(QWidget):
     open_category = Signal(str)
     open_product = Signal(int)
+    start_tracking = Signal()
 
     def __init__(self, db, settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.db = db
         self.settings = settings
         self._cards: Dict[str, CategoryCard] = {}
+        self._crawl_progress = ""
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 12)
         root.setSpacing(14)
 
         root.addLayout(self._build_header())
+        root.addWidget(self._build_first_run())
         root.addLayout(self._build_cards())
 
         middle = QHBoxLayout()
@@ -60,6 +68,78 @@ class Dashboard(QWidget):
         self.basket.setMinimumWidth(270)
         row.addWidget(self.basket)
         return row
+
+    def _build_first_run(self) -> QFrame:
+        """Shown until the first crawl finishes: what tracking costs, and a way
+        to start it. Nothing is fetched from the shop before you press Start."""
+        self.first_run = QFrame()
+        self.first_run.setObjectName("Panel")
+        layout = QVBoxLayout(self.first_run)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(6)
+
+        self.first_run_title = QLabel()
+        self.first_run_title.setObjectName("Heading")
+        self.first_run_title.setStyleSheet("font-size:15px;")
+        self.first_run_text = QLabel()
+        self.first_run_text.setObjectName("CardFoot")
+        self.first_run_text.setWordWrap(True)
+        layout.addWidget(self.first_run_title)
+        layout.addWidget(self.first_run_text)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.start_button = QPushButton("Start tracking")
+        self.start_button.setObjectName("Primary")
+        self.start_button.clicked.connect(self.start_tracking)
+        self.not_now = QPushButton("Not now")
+        self.not_now.setObjectName("Ghost")
+        self.not_now.clicked.connect(self._dismiss_first_run)
+        row.addWidget(self.start_button)
+        row.addWidget(self.not_now)
+        row.addStretch(1)
+        layout.addLayout(row)
+        return self.first_run
+
+    def _dismiss_first_run(self) -> None:
+        self.db.set_meta(FIRST_RUN_DISMISSED, "1")
+        self._update_first_run()
+
+    def set_crawl_progress(self, text: str) -> None:
+        self._crawl_progress = text
+        self._update_first_run()
+
+    def _update_first_run(self) -> None:
+        crawled = bool(self.db.crawls(SHOP, state="done", limit=1))
+        tracking = bool(getattr(self.settings, "discovery", False))
+        dismissed = self.db.get_meta(FIRST_RUN_DISMISSED) == "1"
+        if crawled or (dismissed and not tracking):
+            self.first_run.hide()
+            return
+        self.first_run.show()
+        if tracking:
+            self.first_run_title.setText("The first crawl is under way")
+            self.first_run_text.setText(
+                (f"Now reading: {self._crawl_progress}. " if self._crawl_progress else
+                 "It starts with the next check. ")
+                + "The first crawl reads every listing page, about 260 page loads over "
+                "15 minutes. Each category fills in as its list finishes; the price index "
+                "begins once a crawl is complete, and its first change comes with the "
+                "next one.")
+            self.start_button.hide()
+            self.not_now.hide()
+            return
+        self.first_run_title.setText("Track what Gjirafa50 sells")
+        self.first_run_text.setText(
+            "NANDTrack follows every memory module, graphics card and SSD in Gjirafa50's "
+            "listings, with a real price for each on every crawl. The first crawl reads every "
+            "listing page: about 260 page loads over 15 minutes. After that, a daily crawl of "
+            "the in-stock pages takes about 60 page loads and 3 minutes, and a weekly one "
+            "rereads everything to learn what is out of stock or gone. Nothing is fetched "
+            "until you start; you can stop it in Settings. The dashed lines below are the "
+            "modelled curve from published contract pricing: context, not prices.")
+        self.start_button.show()
+        self.not_now.show()
 
     def _build_cards(self) -> QGridLayout:
         grid = QGridLayout()
@@ -130,6 +210,12 @@ class Dashboard(QWidget):
         self.movers.cellDoubleClicked.connect(self._on_mover_activated)
         layout.addWidget(self.movers, 1)
 
+        self.movers_empty = QLabel("Nothing to compare yet: a product\u2019s 7-day change "
+                                   "needs shop prices a week apart.")
+        self.movers_empty.setObjectName("CardFoot")
+        self.movers_empty.setWordWrap(True)
+        layout.addWidget(self.movers_empty)
+
         self.watch_note = QLabel()
         self.watch_note.setObjectName("CardFoot")
         self.watch_note.setWordWrap(True)
@@ -155,6 +241,7 @@ class Dashboard(QWidget):
         self._fill_movers()
         self._fill_bill()
         self._update_provenance(cats)
+        self._update_first_run()
 
         last = self.db.last_ts()
         listed = sum(c.listed for c in cats)
@@ -195,8 +282,11 @@ class Dashboard(QWidget):
             real = (f"Solid lines are real price indexes from the shop\u2019s crawls: the same "
                     f"products compared crawl to crawl, 100 on the first ({first}).")
         else:
-            real = ("No real index yet: it starts once two complete crawls have priced the "
-                    "same products. Turn on shop discovery in Settings.")
+            real = ("No real index yet: it begins at 100 on the first complete crawl and "
+                    "moves as later crawls price the same products.")
+            if (not getattr(self.settings, "discovery", False)
+                    and self.db.get_meta(FIRST_RUN_DISMISSED) == "1"):
+                real += " Turn on shop discovery in Settings to start it."
         feed = self.db.get_meta("index_feed") if market.has_extension() else None
         source = (f"published contract pricing to {LAST_REPORTED.strftime('%d %B %Y')} "
                   f"and {feed} since" if feed else "published contract pricing")
@@ -207,6 +297,7 @@ class Dashboard(QWidget):
     def _fill_movers(self) -> None:
         rows = analytics.movers(self.db, days=7, limit=10)
         self.movers.setRowCount(len(rows))
+        self.movers_empty.setVisible(not rows)
         for r, (stat, change) in enumerate(rows):
             name = QTableWidgetItem(stat.name)
             name.setData(Qt.UserRole, stat.id)

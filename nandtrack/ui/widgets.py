@@ -189,28 +189,32 @@ class CategoryCard(QFrame):
             f"background:{stat.colour}; border-top-left-radius:8px; border-bottom-left-radius:8px;"
         )
         self.title.setText(stat.label)
-        started = stat.started
+        points = len(stat.index)
+        started = stat.started.astimezone().strftime("%d %b %Y") if stat.started else ""
         self.value.setText(format_change(stat.since_start, 1) if stat.since_start is not None
                            else "\u2014")
-        self.since.setText(f"index since {started.astimezone().strftime('%d %b %Y')}"
-                           if started else "no index yet")
+        self.since.setText("no index yet" if not points else
+                           f"index begins {started}" if points == 1 else f"since {started}")
         self.pill.set_value(stat.week, " 7d")
+        self.pill.setToolTip("Change in the index over the last 7 days" if stat.week is not None
+                             else "The 7-day change needs crawls a week apart")
         self.spark.set_values([p.value for p in stat.index])
         self.spark._colour = stat.colour
         cheapest = f"cheapest {money(stat.lowest, 0)}" if stat.lowest else "none in stock"
-        self.foot.setText(f"{stat.listed} listed \u00b7 {stat.in_stock} in stock \u00b7 {cheapest}")
+        self.foot.setText(f"{stat.listed:,} listed \u00b7 {stat.in_stock:,} in stock \u00b7 "
+                          f"{cheapest}")
         self.foot.setToolTip(f"Cheapest available: {stat.lowest_name} at {money(stat.lowest)}"
                              if stat.lowest else "Nothing here was in stock at the last check")
-        if stat.index:
-            last = stat.index[-1]
-            self.value.setToolTip(
-                "The category's price index: each crawl compared with the one before "
-                "on the same products, 100 on the first.\n"
-                f"Last step matched {last.matched} products.")
+        about = ("The category's price index: each crawl compared with the one before on "
+                 "the same products, 100 on the first.")
+        if points >= 2:
+            tip = f"{about}\nThe last step matched {stat.index[-1].matched} products."
+        elif points == 1:
+            tip = f"{about}\nIt began on {started}; the first change comes with the next crawl."
         else:
-            self.value.setToolTip(
-                "The index starts once two complete crawls have priced at least "
-                "ten of the same products here.")
+            tip = (f"{about}\nIt begins with the first complete crawl that prices at least "
+                   "ten products here.")
+        self.value.setToolTip(tip)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:

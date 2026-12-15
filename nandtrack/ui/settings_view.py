@@ -185,6 +185,11 @@ class SettingsView(QWidget):
         self.refresh_crawl_status()
         return box
 
+    def set_discovery(self, on: bool) -> None:
+        """Switch shop discovery on or off as if the box were ticked."""
+        self.discovery.setChecked(on)
+        self._save()
+
     def _crawl_now(self) -> None:
         self.crawl_requested.emit()
         self.notice.emit("Crawling Gjirafa50 - progress shows in the status bar")
@@ -388,8 +393,13 @@ class SettingsView(QWidget):
         self.alerts_table.setRowCount(len(rules))
         for r, rule in enumerate(rules):
             self.alerts_table.setItem(r, 0, QTableWidgetItem(rule["name"]))
-            self.alerts_table.setItem(
-                r, 1, QTableWidgetItem(f"\u00b1{float(rule['threshold']):.1f}%"))
+            paused = rule["status"] == "delisted"
+            trigger = QTableWidgetItem(f"\u00b1{float(rule['threshold']):.1f}%"
+                                       + (" \u00b7 paused" if paused else ""))
+            if paused:
+                trigger.setToolTip("The shop no longer lists this product; the alert "
+                                   "picks up again if it comes back")
+            self.alerts_table.setItem(r, 1, trigger)
             self.alerts_table.setItem(
                 r, 2, QTableWidgetItem(self.settings.money(rule["reference"])))
             remove = QTableWidgetItem("Remove")

@@ -19,6 +19,7 @@ from ..db import Database
 from ..fetcher import FetchController
 from .category import CategoryView
 from .dashboard import Dashboard
+from .review import ReviewView
 from .settings_view import SettingsView
 from .theme import palette, stylesheet
 
@@ -64,6 +65,7 @@ class MainWindow(QMainWindow):
         self._buttons: Dict[str, QPushButton] = {}
         self._last_poll: Optional[datetime] = db.last_ts()
         self._quitting = False
+        self._crawl_progress = ""
 
         self.setWindowTitle(f"{APP_NAME} \u2014 {APP_TAGLINE}")
         self.setWindowIcon(app_icon())
@@ -74,6 +76,7 @@ class MainWindow(QMainWindow):
         self._build_tray()
         self.apply_theme(settings.theme, refresh=False)
         self.refresh_all()
+        self._update_review_count()
         self._start_fetching()
 
         self._clock = QTimer(self)
@@ -100,6 +103,7 @@ class MainWindow(QMainWindow):
         self.dashboard = Dashboard(self.db, self.settings)
         self.dashboard.open_category.connect(self.show_view)
         self.dashboard.open_product.connect(self._open_product)
+        self.dashboard.start_tracking.connect(self._start_tracking)
         self._register("dashboard", self.dashboard)
 
         for key in CATEGORY_ORDER:
@@ -112,6 +116,11 @@ class MainWindow(QMainWindow):
         watchlist.watch_changed.connect(self._on_watch_changed)
         watchlist.alert_created.connect(self.flash)
         self._register("watchlist", watchlist)
+
+        self.review = ReviewView(self.db, self.settings)
+        self.review.changed.connect(self._on_reviewed)
+        self.review.notice.connect(self.flash)
+        self._register("review", self.review)
 
         self.settings_view = SettingsView(self.db, self.settings)
         self.settings_view.changed.connect(self._on_settings_changed)
@@ -136,7 +145,7 @@ class MainWindow(QMainWindow):
         brand.setSpacing(1)
         mark = QLabel(APP_NAME)
         mark.setObjectName("WordMark")
-        sub = QLabel("prices since September 2025")
+        sub = QLabel("real prices from Gjirafa50")
         sub.setObjectName("WordMarkSub")
         sub.setWordWrap(True)
         brand.addWidget(mark)
@@ -153,6 +162,7 @@ class MainWindow(QMainWindow):
                                               CATEGORIES[key]["colour"]))
         layout.addWidget(self._nav_label("Yours"))
         layout.addWidget(self._nav_button("watchlist", "Watchlist"))
+        layout.addWidget(self._nav_button("review", "To review"))
         layout.addStretch(1)
         layout.addWidget(self._nav_button("settings", "Settings"))
 
@@ -269,15 +279,39 @@ class MainWindow(QMainWindow):
         self.fetcher.cycle_started.connect(lambda: self._set_status("checking"))
         self.fetcher.cycle_finished.connect(self._on_cycle)
         self.fetcher.catalog_changed.connect(self._on_catalog_changed)
+        self.fetcher.crawl_progress.connect(self._on_crawl_progress)
         self.fetcher.start()
 
     def _crawl_now(self) -> None:
         self._set_status("checking")
         self.fetcher.crawl_now()
 
+    def _start_tracking(self) -> None:
+        """The first-run panel's Start: switch discovery on and crawl now."""
+        self.settings_view.set_discovery(True)
+        self.dashboard.refresh()
+        self._crawl_now()
+        self.flash("Crawling Gjirafa50 - progress shows in the status bar")
+
+    def _on_crawl_progress(self, text: str) -> None:
+        self._crawl_progress = text
+        self.dashboard.set_crawl_progress(text)
+        self._update_status()
+
     def _on_catalog_changed(self) -> None:
         self.refresh_all()
         self.settings_view.refresh_crawl_status()
+        self._update_review_count()
+
+    def _on_reviewed(self) -> None:
+        self._update_review_count()
+        self.dashboard.refresh()
+
+    def _update_review_count(self) -> None:
+        waiting = self.db.review_count()
+        button = self._buttons.get("review")
+        if button:
+            button.setText(f"To review ({waiting:,})" if waiting else "To review")
 
     def _manual_poll(self) -> None:
         self._set_status("checking")
@@ -285,6 +319,8 @@ class MainWindow(QMainWindow):
 
     def _on_cycle(self, movements: List, source_label: str, error: str) -> None:
         self._last_poll = datetime.now(timezone.utc)
+        self._crawl_progress = ""
+        self.dashboard.set_crawl_progress("")
         self._source_label = source_label
         self._set_status("error" if error else "ok", error)
         if movements:
@@ -317,7 +353,8 @@ class MainWindow(QMainWindow):
         detail = getattr(self, "_status_detail", "")
         source = getattr(self, "_source_label", "") or "no live sources"
         if state == "checking":
-            self.status_text.setText("Checking prices\u2026")
+            self.status_text.setText(f"Crawling Gjirafa50 \u2014 {self._crawl_progress}"
+                                     if self._crawl_progress else "Checking prices\u2026")
             return
         if self._last_poll:
             ago = (datetime.now(timezone.utc) - self._last_poll).total_seconds()

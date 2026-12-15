@@ -78,9 +78,14 @@ class ProductStat:
     status: str = "listed"
 
     @property
+    def listed(self) -> bool:
+        return self.status != "delisted"
+
+    @property
     def available(self) -> bool:
-        """A price that is not known to be out of stock."""
-        return self.current is not None and self.in_stock is not False
+        """A price that is not known to be out of stock, from a product the
+        shop still lists."""
+        return self.current is not None and self.in_stock is not False and self.listed
 
     @property
     def per_gb(self) -> Optional[float]:
@@ -90,8 +95,10 @@ class ProductStat:
 
 
 def product_stats(db: Database, category: Optional[str] = None,
-                  watched_only: bool = False) -> List[ProductStat]:
-    rows = db.products(category=category, watched_only=watched_only)
+                  watched_only: bool = False,
+                  include_delisted: bool = False) -> List[ProductStat]:
+    rows = db.products(category=category, watched_only=watched_only,
+                       include_delisted=include_delisted)
     latest = db.latest_map()
     first = db.first_map()
     stock = db.stock_map()

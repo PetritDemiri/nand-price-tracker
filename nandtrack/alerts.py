@@ -4,7 +4,9 @@ Each rule stores the price it was last measured against, so a drifting price
 fires once per threshold crossed rather than once per poll.
 
 Only real prices can fire an alert: `latest_map` reads `prices`, which holds
-observations only. A product with no price yet is skipped.
+observations only. A product with no price yet is skipped, and so is one the
+shop no longer lists: its alerts are paused, not deleted, and pick up again if
+it comes back.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import List
 
-from .db import Database
+from .db import DELISTED, Database
 
 
 @dataclass
@@ -38,6 +40,8 @@ def evaluate(db: Database) -> List[AlertHit]:
     hits: List[AlertHit] = []
     now = datetime.now(timezone.utc).isoformat()
     for rule in db.alerts(enabled_only=True):
+        if rule["status"] == DELISTED:
+            continue
         pid = int(rule["product_id"])
         entry = latest.get(pid)
         if not entry:

@@ -33,6 +33,10 @@ RETIRED_META_KEY = "builtins_retired"
 # version, hidden, kept so history and a downgrade still work.
 LISTED, DELISTED, RETIRED = "listed", "delisted", "retired"
 
+# Your verdict on a product the rules could not place: `assigned` (you gave it a
+# category) or `ignored` (not one of ours). Either way later crawls leave it be.
+ASSIGNED, IGNORED = "assigned", "ignored"
+
 PRODUCTS_TABLE = """
 CREATE TABLE IF NOT EXISTS {name} (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,6 +61,7 @@ CREATE TABLE IF NOT EXISTS {name} (
     missed_crawls INTEGER NOT NULL DEFAULT 0,
     gtin          TEXT,
     review_reason TEXT,                 -- why it is 'unclassified', for the reviewer
+    reviewed      TEXT,                 -- assigned | ignored: your verdict, kept
     UNIQUE (shop, shop_id)
 );
 """
@@ -186,6 +191,8 @@ class Database:
             columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(products)")}
             if "review_reason" not in columns:
                 self.conn.execute("ALTER TABLE products ADD COLUMN review_reason TEXT")
+            if "reviewed" not in columns:
+                self.conn.execute("ALTER TABLE products ADD COLUMN reviewed TEXT")
             self._drop_columns(columns)
 
     def _drop_columns(self, columns: set) -> None:
@@ -375,12 +382,15 @@ class Database:
             return int(row["id"])
         return 0
 
-    def products(self, category: Optional[str] = None, watched_only: bool = False) -> List[sqlite3.Row]:
+    def products(self, category: Optional[str] = None, watched_only: bool = False,
+                 include_delisted: bool = False) -> List[sqlite3.Row]:
         """Products to show and count: active, placed in one of the app's
         categories (an unclassified one awaits review and is in no figure), and
-        still listed - a delisted product stays only if you starred it."""
-        sql = ("SELECT * FROM products WHERE active=1 AND category != 'unclassified' "
-               "AND (status != 'delisted' OR watched=1)")
+        still listed. Delisted ones come too when asked for, and always on the
+        watchlist, where a starred product stays after the shop drops it."""
+        sql = "SELECT * FROM products WHERE active=1 AND category != 'unclassified'"
+        if not (include_delisted or watched_only):
+            sql += " AND status != 'delisted'"
         args: list = []
         if category:
             sql += " AND category=?"
@@ -389,6 +399,49 @@ class Database:
             sql += " AND watched=1"
         sql += " ORDER BY category, brand, capacity_gb, name"
         return list(self.conn.execute(sql, args))
+
+    # -- review -----------------------------------------------------------
+    def review_list(self, ignored: bool = False) -> List[sqlite3.Row]:
+        """Products the rules could not place: those waiting for you, or those
+        you set aside. Only ones a shop still lists; each with its latest price."""
+        sql = """
+            SELECT p.*, (SELECT MIN(price) FROM prices pr WHERE pr.product_id = p.id
+                         AND pr.ts = (SELECT MAX(ts) FROM prices WHERE product_id = p.id))
+                       AS price
+            FROM products p
+            WHERE p.active = 1 AND p.category = 'unclassified' AND p.status = 'listed'
+              AND p.reviewed IS """ + ("'ignored'" if ignored else "NULL") + """
+            ORDER BY p.review_reason, p.name
+        """
+        return list(self.conn.execute(sql))
+
+    def review_count(self) -> int:
+        return int(self.conn.execute(
+            "SELECT COUNT(*) c FROM products WHERE active=1 AND category='unclassified' "
+            "AND status='listed' AND reviewed IS NULL").fetchone()["c"])
+
+    def assign_category(self, product_id: int, category: str, attrs: dict) -> None:
+        """Your verdict: this product is in `category`. attrs: capacity_gb,
+        form_factor, interface read from its name. Later crawls keep it."""
+        with self._write_lock:
+            self.conn.execute(
+                "UPDATE products SET category=?, reviewed=?, review_reason=NULL, "
+                "capacity_gb=?, form_factor=?, interface=? WHERE id=?",
+                (category, ASSIGNED, attrs.get("capacity_gb"), attrs.get("form_factor") or "",
+                 attrs.get("interface") or "", product_id))
+            self.conn.commit()
+
+    def set_ignored(self, product_ids: Sequence[int], ignored: bool = True) -> None:
+        """Set aside (or bring back) products waiting for review. They stay
+        unclassified, in no figure, and later crawls don't reconsider them."""
+        if not product_ids:
+            return
+        marks = ",".join("?" * len(product_ids))
+        with self._write_lock:
+            self.conn.execute(
+                f"UPDATE products SET reviewed=? WHERE category='unclassified' "
+                f"AND id IN ({marks})", [IGNORED if ignored else None, *product_ids])
+            self.conn.commit()
 
     def product(self, product_id: int) -> Optional[sqlite3.Row]:
         return self.conn.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
@@ -441,7 +494,7 @@ class Database:
         """Set the given columns on one product. Only discovery's own columns."""
         allowed = {"name", "url", "category", "brand", "capacity_gb", "form_factor",
                    "interface", "status", "last_seen", "missed_crawls", "review_reason",
-                   "shop", "shop_id", "first_seen"}
+                   "shop", "shop_id", "first_seen", "reviewed"}
         bad = set(fields) - allowed
         if bad:
             raise ValueError(f"not a discovery column: {sorted(bad)}")
@@ -799,7 +852,8 @@ class Database:
 
     # -- alerts -----------------------------------------------------------
     def alerts(self, enabled_only: bool = True) -> List[sqlite3.Row]:
-        sql = "SELECT a.*, p.name, p.sku, p.category FROM alerts a JOIN products p ON p.id=a.product_id"
+        sql = ("SELECT a.*, p.name, p.sku, p.category, p.status FROM alerts a "
+               "JOIN products p ON p.id=a.product_id")
         if enabled_only:
             sql += " WHERE a.enabled=1"
         return list(self.conn.execute(sql))

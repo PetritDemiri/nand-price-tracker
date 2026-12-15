@@ -97,8 +97,9 @@ class AddProductDialog(QDialog):
         self.selector.setPlaceholderText("span.price")
         live_form.addRow("Product page", self.url)
         live_form.addRow("Price element", self.selector)
-        live_hint = QLabel("Saved into sources.json. Turn on live sources in Settings "
-                           "for it to be read.")
+        live_hint = QLabel("Saved into sources.json. Leave the price element empty for a "
+                           "Gjirafa50 page: the app knows how to read those. Turn on live "
+                           "sources in Settings for it to be read.")
         live_hint.setObjectName("CardFoot")
         live_hint.setWordWrap(True)
         live_form.addRow("", live_hint)

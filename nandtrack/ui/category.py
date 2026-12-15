@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import csv
+import re
 from typing import List, Optional
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QFrame,
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QFileDialog)
 
-from .. import analytics
+from .. import analytics, classify
 from ..analytics import ProductStat
 from ..catalog import CATEGORIES
 from ..paths import exports_dir
@@ -31,6 +32,23 @@ DIM_INK = "#8996A8"
 COLUMNS = ["", "Product", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
 NAME_MIN_WIDTH = 180
 
+# The third filter: whatever splits a category best, read from the product.
+_DDR = re.compile(r"^(DDR\d)", re.I)
+KIND_PLACEHOLDER = {"ram": "Any generation", "ram_sodimm": "Any generation",
+                    "gpu": "Any chip", "nvme_ssd": "Any form factor",
+                    "sata_ssd": "Any form factor", None: "Any category"}
+
+
+def kind_of(stat: ProductStat, gpu_models: dict) -> str:
+    """DDR generation for memory, the chip for a graphics card, the form
+    factor for a drive, and the category on the watchlist."""
+    if stat.category in ("ram", "ram_sodimm"):
+        m = _DDR.match(stat.interface or "")
+        return m.group(1).upper() if m else ""
+    if stat.category == "gpu":
+        return gpu_models.get(stat.id, "")
+    return stat.form_factor
+
 
 class CategoryView(QWidget):
     """Used for the four categories and, with category=None, for the watchlist."""
@@ -46,6 +64,7 @@ class CategoryView(QWidget):
         self._stats: List[ProductStat] = []
         self._visible: List[ProductStat] = []
         self._custom_ids: set[int] = set()
+        self._kinds: dict = {}
         self._loading = True   # suppress filter callbacks until the table exists
 
         root = QVBoxLayout(self)
@@ -95,26 +114,35 @@ class CategoryView(QWidget):
         self.search.setPlaceholderText("Filter by name")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(170)
-        self.search.textChanged.connect(self._apply_filters)
+        # Filter once typing pauses, not on every key: a category can hold 2,000 rows.
+        self._search_pause = QTimer(self)
+        self._search_pause.setSingleShot(True)
+        self._search_pause.setInterval(250)
+        self._search_pause.timeout.connect(self._apply_filters)
+        self.search.textChanged.connect(self._search_pause.start)
 
         self.brand = QComboBox()
         self.capacity = QComboBox()
         self.form = QComboBox()
         for combo, label in ((self.brand, "All brands"),
                              (self.capacity, "Any capacity"),
-                             (self.form, "Any form factor")):
+                             (self.form, KIND_PLACEHOLDER.get(self.category, "Any kind"))):
             combo.addItem(label, None)
             combo.setMinimumWidth(128)
             combo.currentIndexChanged.connect(self._apply_filters)
 
         self.watch_only = QCheckBox("Watchlist only")
         self.watch_only.toggled.connect(self._apply_filters)
+        self.show_gone = QCheckBox("No longer listed")
+        self.show_gone.setToolTip("Also show products the shop has stopped listing")
+        self.show_gone.toggled.connect(lambda: self.refresh())
 
         layout.addWidget(self.search)
         layout.addWidget(self.brand)
         layout.addWidget(self.capacity)
         layout.addWidget(self.form)
         layout.addWidget(self.watch_only)
+        layout.addWidget(self.show_gone)
         layout.addStretch(1)
 
         reset = QPushButton("Clear filters")
@@ -136,6 +164,7 @@ class CategoryView(QWidget):
         if self.category is None:
             self.watch_only.setChecked(True)
             self.watch_only.setVisible(False)
+            self.show_gone.setVisible(False)          # the watchlist keeps them anyway
         return bar
 
     def _build_table(self) -> QWidget:
@@ -169,7 +198,7 @@ class CategoryView(QWidget):
 
         hint = QLabel("Select several rows to overlay them. The star follows a product "
                       "on the dashboard. \u2298 marks a price that was out of stock at "
-                      "the last check.")
+                      "the last check; greyed italic, a product the shop no longer lists.")
         hint.setObjectName("CardFoot")
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -235,11 +264,18 @@ class CategoryView(QWidget):
     # -- data -------------------------------------------------------------
     def refresh(self, keep_selection: bool = True) -> None:
         selected = self._selected_ids() if keep_selection else []
+        gone = self.show_gone.isChecked()
         self._stats = analytics.product_stats(
-            self.db, category=self.category, watched_only=(self.category is None)
-        )
-        rows = self.db.products(category=self.category)
+            self.db, category=self.category, watched_only=(self.category is None),
+            include_delisted=gone)
+        rows = self.db.products(category=self.category, include_delisted=gone)
         self._custom_ids = {int(r["id"]) for r in rows if r["custom"]}
+        models = {s.id: classify.specs(s.name, "gpu").model
+                  for s in self._stats if s.category == "gpu"}
+        self._kinds = {s.id: kind_of(s, models) for s in self._stats}
+        if self.category is None:
+            self._kinds = {s.id: CATEGORIES.get(s.category, {}).get("label", s.category)
+                           for s in self._stats}
         self._refill_filter_options()
         self._apply_filters(restore=selected)
         self._update_summary()
@@ -247,13 +283,15 @@ class CategoryView(QWidget):
     def _refill_filter_options(self) -> None:
         self._loading = True
         for combo, key in ((self.brand, "brand"), (self.capacity, "capacity_gb"),
-                           (self.form, "form_factor")):
+                           (self.form, "kind")):
             current = combo.currentData()
             placeholder = combo.itemText(0)
             combo.blockSignals(True)
             combo.clear()
             combo.addItem(placeholder, None)
-            values = sorted({getattr(s, key) for s in self._stats if getattr(s, key)},
+            found = (self._kinds.values() if key == "kind"
+                     else (getattr(s, key) for s in self._stats))
+            values = sorted({v for v in found if v},
                             key=lambda v: (isinstance(v, str), v))
             for value in values:
                 label = f"{value // 1000} TB" if key == "capacity_gb" and value >= 1000 else \
@@ -278,7 +316,7 @@ class CategoryView(QWidget):
             if (not text or text in s.name.lower() or text in s.interface.lower())
             and (brand is None or s.brand == brand)
             and (capacity is None or s.capacity_gb == capacity)
-            and (form is None or s.form_factor == form)
+            and (form is None or self._kinds.get(s.id) == form)
             and (not watch_only or s.watched)
         ]
         self._fill_table(restore or self._selected_ids())
@@ -286,8 +324,12 @@ class CategoryView(QWidget):
     def _fill_table(self, reselect: List[int]) -> None:
         self.table.setSortingEnabled(False)
         self.table.blockSignals(True)
+        # Empty it first: replacing cells one by one in a filled table costs a
+        # relayout per cell, which froze a 500-row category for minutes.
+        self.table.setRowCount(0)
         self.table.setRowCount(len(self._visible))
         money = self.settings.money
+        font = num_font(10)
         for r, s in enumerate(self._visible):
             star = QTableWidgetItem(STAR_ON if s.watched else STAR_OFF)
             star.setTextAlignment(Qt.AlignCenter)
@@ -302,7 +344,14 @@ class CategoryView(QWidget):
                 + (f"First seen {s.first_seen.astimezone().strftime('%d %b %Y')} at "
                    f"{money(s.first)}\n" if s.first_seen else "")
                 + (f"Last shop price {s.updated.astimezone().strftime('%d %b %Y, %H:%M')}"
-                   if s.updated else "No shop price yet"))
+                   if s.updated else "No shop price yet")
+                + ("" if s.listed else "\nNo longer listed by the shop: in no figure, "
+                   "and its alerts are paused"))
+            if not s.listed:
+                font = name.font()
+                font.setItalic(True)
+                name.setFont(font)
+                name.setForeground(QBrush(QColor(DIM_INK)))
 
             cap = QTableWidgetItem(
                 f"{s.capacity_gb // 1000} TB" if s.capacity_gb and s.capacity_gb >= 1000
@@ -310,18 +359,18 @@ class CategoryView(QWidget):
             )
             cap.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
-            now = _numeric_item(money(s.current), s.current or 0)
+            now = _numeric_item(money(s.current), s.current or 0, font)
             if s.in_stock is False:
                 # Kept and shown, never hidden: just not buyable right now.
                 now.setText(f"{OUT_OF_STOCK_MARK} {money(s.current)}")
                 now.setForeground(QBrush(QColor(DIM_INK)))
                 now.setToolTip("Out of stock at the last check - left out of "
                                "“cheapest available”")
-            surge = _numeric_item(format_change(s.since_first), s.since_first or 0)
+            surge = _numeric_item(format_change(s.since_first), s.since_first or 0, font)
             surge.setForeground(QBrush(QColor(change_colour(self.settings.theme, s.since_first))))
-            week = _numeric_item(format_change(s.week), s.week or 0)
+            week = _numeric_item(format_change(s.week), s.week or 0, font)
             week.setForeground(QBrush(QColor(change_colour(self.settings.theme, s.week))))
-            peak = _numeric_item(money(s.peak), s.peak or 0)
+            peak = _numeric_item(money(s.peak), s.peak or 0, font)
 
             for col, item in enumerate([star, name, cap, now, surge, week, peak]):
                 self.table.setItem(r, col, item)
@@ -359,10 +408,11 @@ class CategoryView(QWidget):
         return super().eventFilter(watched, event)
 
     def _update_summary(self) -> None:
-        if not self._stats:
+        listed = [s for s in self._stats if s.listed]
+        if not listed:
             self.summary.setText("Nothing tracked here yet")
             return
-        priced = [s for s in self._stats if s.current]
+        priced = [s for s in listed if s.current]
         in_stock = sum(1 for s in priced if s.in_stock is True)
         cheapest = analytics.cheapest_available(priced)
         if cheapest:
@@ -372,7 +422,7 @@ class CategoryView(QWidget):
         else:
             line = "no shop prices yet"
         self.summary.setText(
-            f"{len(self._stats):,} products \u00b7 {len(priced):,} priced \u00b7 "
+            f"{len(listed):,} products \u00b7 {len(priced):,} priced \u00b7 "
             f"{in_stock:,} in stock\n" + line)
 
     # -- selection --------------------------------------------------------
@@ -457,6 +507,7 @@ class CategoryView(QWidget):
             combo.setCurrentIndex(0)
         if self.category is not None:
             self.watch_only.setChecked(False)
+            self.show_gone.setChecked(False)
 
     # -- actions ----------------------------------------------------------
     def _sync_remove_button(self, ids: List[int]) -> None:
@@ -571,9 +622,9 @@ class _NumericItem(QTableWidgetItem):
             return super().__lt__(other)
 
 
-def _numeric_item(text: str, value: float) -> QTableWidgetItem:
+def _numeric_item(text: str, value: float, font=None) -> QTableWidgetItem:
     item = _NumericItem(text)
     item.setData(Qt.UserRole + 1, float(value))
-    item.setFont(num_font(10))
+    item.setFont(font or num_font(10))
     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
     return item

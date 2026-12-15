@@ -47,6 +47,7 @@ class FetchWorker(QObject):
     finished_cycle = Signal(list, str, str)   # movements, source label, error or ""
     started_cycle = Signal()
     catalog_changed = Signal()                # a crawl added or re-priced products
+    crawl_progress = Signal(str)              # where a running crawl is, after each page
 
     def __init__(self, db_path: str, interval_seconds: int, use_live: bool,
                  settings=None) -> None:
@@ -114,10 +115,16 @@ class FetchWorker(QObject):
         force, self._force_crawl = self._force_crawl, False
         if self._db is None or not (self._discovery_on() or force):
             return ""
+        def on_page(list_done: bool) -> None:
+            self.crawl_progress.emit(discovery.progress(self._db, crawler))
+            if list_done:                       # a category has new prices to show
+                self.catalog_changed.emit()
+
         try:
             crawler = discovery.Crawler(self._db)
             result = discovery.run_due(self._db, budget_seconds=self._round_budget(),
-                                       cancel=self._cancel, force=force, crawler=crawler)
+                                       cancel=self._cancel, force=force, crawler=crawler,
+                                       on_page=on_page)
         except Exception:                                  # noqa: BLE001
             log.exception("the crawl could not run")
             return "the crawl failed - details in nandtrack.log"
@@ -172,7 +179,7 @@ class FetchWorker(QObject):
         labels: List[str] = []
         movements: List[Movement] = []
         try:
-            rows = self._db.products()
+            rows = self._db.products(include_delisted=True)
             products = [
                 {"id": int(r["id"]), "sku": r["sku"], "category": r["category"],
                  "name": r["name"], "url": r["url"], "shop": r["shop"],
@@ -259,6 +266,7 @@ class FetchController(QObject):
     cycle_finished = Signal(list, str, str)
     cycle_started = Signal()
     catalog_changed = Signal()
+    crawl_progress = Signal(str)
 
     _poll_requested = Signal()
     _stop_requested = Signal()
@@ -278,6 +286,7 @@ class FetchController(QObject):
         self.worker.finished_cycle.connect(self.cycle_finished)
         self.worker.started_cycle.connect(self.cycle_started)
         self.worker.catalog_changed.connect(self.catalog_changed)
+        self.worker.crawl_progress.connect(self.crawl_progress)
 
         self._poll_requested.connect(self.worker.poll)
         self._stop_requested.connect(self.worker.stop)

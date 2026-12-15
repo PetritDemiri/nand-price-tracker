@@ -79,9 +79,22 @@ PLACED = {
 # name -> (status, reason fragment)
 NOT_PLACED = {
     # The washing machine that sat in the RAM listing. "rpm" is a hard-drive
-    # word, but no rule ever places anything on it: unclassified, not an HDD.
+    # word, but no rule ever places anything on it: it is set aside by its own
+    # type word, "Lavatriçe", not as an HDD.
     "Lavatriçe Electrolux 600 SensiCare EWS6307BE, 7kg, 1200rpm, e bardhë":
-        (UNCLASSIFIED, "does not say"),
+        (IGNORED, "household part"),
+    # Laptop and printer parts from the RAM listing's tail, named by their type.
+    "Tastierë laptopi Lenovo 5N21D68281, pjesë origjinale, me layout standard, e zezë":
+        (IGNORED, "laptop, printer"),
+    "Bateri laptopi CoreParts MBXAC-BA0125, zëvendësuese, e zezë": (IGNORED, "laptop, printer"),
+    # "Disk i fortë" is Albanian for hard disk; a 3.5" disk is one too.
+    "Disk i fortë serverik Dell YGY9G, 600GB, 2.5\" SAS 15K": (IGNORED, "hard drive"),
+    "Disk i brendshëm Seagate IronWolf, 3.5\", 8TB, SATA": (IGNORED, "hard drive"),
+    "Kartë SDXC Lexar 800x Blue Series, 256GB, UHS I V30, blu": (IGNORED, "memory card"),
+    # Names no type we know: kept for a reviewer, never guessed at.
+    "Modul kamere Dell 5MP MIPI, 30fps, i zi": (UNCLASSIFIED, "does not say"),
+    # 2.5" and SATA, but no SSD word and no rpm: an SSD or a laptop hard drive.
+    "Disk Seagate BarraCuda 2TB 2.5\" SATA III (ST2000LM015)": (UNCLASSIFIED, "does not say"),
     "Hard disk i brendshëm Seagate BarraCuda, 24TB, SATA III 7200RPM, i gjelbër":
         (IGNORED, "hard drive"),
     "Disk HDD WD Blue, 2TB, 3.5\" SATA III (WD20EARZ)": (IGNORED, "hard drive"),
@@ -300,8 +313,8 @@ class SampleTests(unittest.TestCase):
             ("gpu", UNCLASSIFIED, None): 6,
             # The SO-DIMM is laptop RAM; the Viper Venom ECC module awaits review.
             ("ram", CLASSIFIED, "ram"): 17, ("ram", CLASSIFIED, "ram_sodimm"): 1,
-            ("ram", IGNORED, None): 3,
-            ("ram", UNCLASSIFIED, None): 2,                      # + the washing machine
+            ("ram", IGNORED, None): 4,                           # + the washing machine
+            ("ram", UNCLASSIFIED, None): 1,
             ("disk", CLASSIFIED, "nvme_ssd"): 25, ("disk", CLASSIFIED, "sata_ssd"): 10,
             ("disk", IGNORED, None): 13, ("disk", UNCLASSIFIED, None): 4,
         })
