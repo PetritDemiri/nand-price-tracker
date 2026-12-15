@@ -24,6 +24,14 @@
   `prices.db.pre-split.bak`, then its modelled rows are removed, once. Nothing
   is removed if the copy fails. v1.2 opening a migrated database will see only
   the real prices; restore the backup to go back.
+- Launching no longer resets the baseline and trend factor of a calibrated
+  product to the catalogue's values (a fit used to last only until the next
+  start), and no longer re-stars the default watchlist; a product you un-star
+  stays un-starred. New products in a release are still added, and starred if
+  they are on the default watchlist.
+- Switching the chart to or from log scale no longer overflows ("overflow
+  encountered in power"): the range is put in the right units before the axis
+  changes mode.
 - The category table keeps product names readable (they collapsed to "..."
   next to the wider numbers) and scrolls sideways in a narrow window.
 - Gjirafa50 adapter: name, current price, old price, stock and canonical URL

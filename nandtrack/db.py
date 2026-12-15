@@ -202,6 +202,12 @@ class Database:
 
     # -- products ---------------------------------------------------------
     def upsert_product(self, p: dict) -> int:
+        """Insert a product, or refresh its descriptive fields if the SKU exists.
+
+        A product calibrated against real prices (fitted=1) keeps its measured
+        baseline and trend factor: the typed-in or shipped values never
+        overwrite a fit.
+        """
         p = dict(p)
         p.setdefault("custom", 0)
         with self._write_lock:
@@ -214,8 +220,12 @@ class Database:
                    ON CONFLICT(sku) DO UPDATE SET
                        name=excluded.name, category=excluded.category, brand=excluded.brand,
                        capacity_gb=excluded.capacity_gb, form_factor=excluded.form_factor,
-                       interface=excluded.interface, baseline=excluded.baseline,
-                       surge_scale=excluded.surge_scale, custom=excluded.custom""",
+                       interface=excluded.interface,
+                       baseline=CASE WHEN products.fitted THEN products.baseline
+                                     ELSE excluded.baseline END,
+                       surge_scale=CASE WHEN products.fitted THEN products.surge_scale
+                                        ELSE excluded.surge_scale END,
+                       custom=excluded.custom""",
                 p,
             )
             self.conn.commit()
@@ -225,6 +235,10 @@ class Database:
             ).fetchone()
             return int(row["id"])
         return 0
+
+    def skus(self) -> set:
+        """Every SKU in the database, whatever its state."""
+        return {r["sku"] for r in self.conn.execute("SELECT sku FROM products")}
 
     def products(self, category: Optional[str] = None, watched_only: bool = False) -> List[sqlite3.Row]:
         sql = "SELECT * FROM products WHERE active=1"

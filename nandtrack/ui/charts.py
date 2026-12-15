@@ -14,6 +14,7 @@ points only (the dashboard puts real prices over the model's index this way).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Sequence, Tuple, Union
@@ -85,7 +86,8 @@ class PriceChart(QWidget):
         super().__init__(parent)
         self._theme = theme
         self._mode = "price"          # price | percent
-        self._log = False
+        self._log = False             # what was asked for
+        self._log_applied = False     # what the plot is in now
         self._series: Dict[str, _Prepared] = {}
         self._curves: Dict[str, pg.PlotDataItem] = {}
         self._money = lambda v, d=2: f"{v:,.2f}"
@@ -153,10 +155,36 @@ class PriceChart(QWidget):
 
     def set_log(self, enabled: bool) -> None:
         self._log = enabled
-        self.plot.getPlotItem().vb.enableAutoRange()
-        self.plot.setLogMode(x=False, y=enabled and self._mode == "price")
         self._rebuild()
         self.plot.getPlotItem().vb.enableAutoRange()
+
+    def _y_bounds(self) -> Optional[Tuple[float, float]]:
+        """Lowest and highest value as drawn now (after percent scaling)."""
+        values: List[float] = []
+        for s in self._series.values():
+            ref = s.reference()
+            values += self._scaled(s.ys, ref) + self._scaled(s.by, ref) + self._scaled(s.dy, ref)
+        return (min(values), max(values)) if values else None
+
+    def _apply_log(self, wanted: bool) -> None:
+        """Switch the y axis to or from log without ever reading a price as an exponent.
+
+        In log mode pyqtgraph treats the view range as powers of ten, so a view
+        still showing 600-1100 becomes 10**1100 and overflows. Turning log on,
+        set the range in log units first and then switch; turning it off,
+        switch first and then set the range in prices.
+        """
+        if wanted == self._log_applied:
+            return
+        bounds = self._y_bounds()
+        if wanted and bounds and bounds[0] > 0:
+            self.plot.setYRange(math.log10(bounds[0]), math.log10(bounds[1]), padding=0.05)
+        elif wanted:
+            self.plot.setYRange(0.0, 1.0, padding=0)         # anything a power of ten can hold
+        self.plot.setLogMode(x=False, y=wanted)
+        self._log_applied = wanted
+        if not wanted and bounds:
+            self.plot.setYRange(bounds[0], bounds[1], padding=0.05)
 
     def _relabel_axis(self) -> None:
         c = palette(self._theme)
@@ -262,7 +290,7 @@ class PriceChart(QWidget):
                                    pen=pg.mkPen(palette(self._theme)["line"], width=1))
             self.plot.addItem(zero, ignoreBounds=True)
             self._curves["__zero__"] = zero
-        self.plot.setLogMode(x=False, y=self._log and self._mode == "price")
+        self._apply_log(self._log and self._mode == "price")
         self._relabel_axis()
         if self._series:
             self.plot.enableAutoRange()
