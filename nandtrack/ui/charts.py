@@ -43,6 +43,7 @@ class PriceChart(QWidget):
         self._mode = "price"          # price | percent
         self._log = False
         self._series: Dict[str, Tuple[List[float], List[float], str]] = {}
+        self._stock: Dict[str, List[Optional[bool]]] = {}   # per point; False = out of stock
         self._curves: Dict[str, pg.PlotDataItem] = {}
         self._money = lambda v, d=2: f"{v:,.2f}"
 
@@ -120,19 +121,26 @@ class PriceChart(QWidget):
         self.plot.setLabel("left", label, color=c["ink_dim"], size="9pt")
 
     # -- data -------------------------------------------------------------
-    def set_series(self, series: Sequence[Tuple[str, List[Tuple[datetime, float]], Optional[str]]]) -> None:
-        """series: (label, [(datetime, price), ...], colour or None)."""
+    def set_series(self, series: Sequence[Tuple[str, Sequence[tuple], Optional[str]]]) -> None:
+        """series: (label, points, colour or None).
+
+        Points are (datetime, price) or (datetime, price, in_stock). Points with
+        in_stock False stay on the line and get a hollow marker.
+        """
         self._series.clear()
+        self._stock.clear()
         for i, (label, points, colour) in enumerate(series):
             if not points:
                 continue
-            xs = [epoch(dt) for dt, _ in points]
-            ys = [price for _, price in points]
+            xs = [epoch(p[0]) for p in points]
+            ys = [p[1] for p in points]
             self._series[label] = (xs, ys, colour or SERIES_COLOURS[i % len(SERIES_COLOURS)])
+            self._stock[label] = [p[2] if len(p) > 2 else None for p in points]
         self._rebuild()
 
     def clear(self) -> None:
         self._series.clear()
+        self._stock.clear()
         self._rebuild()
 
     def _rebuild(self) -> None:
@@ -154,6 +162,20 @@ class PriceChart(QWidget):
                 autoDownsample=True,
             )
             self._curves[label] = curve
+
+            flags = self._stock.get(label, [])
+            out = [i for i, flag in enumerate(flags) if flag is False]
+            if out:
+                # No name: markers stay out of the legend; the note under the
+                # chart explains them.
+                marks = self.plot.plot(
+                    [xs[i] for i in out], [values[i] for i in out],
+                    pen=None, symbol="o", symbolSize=7,
+                    symbolPen=pg.mkPen(colour, width=1.5),
+                    symbolBrush=pg.mkBrush(palette(self._theme)["panel"]),
+                )
+                marks.setZValue(10)
+                self._curves[f"__out__{label}"] = marks
 
         if self._mode == "percent":
             zero = pg.InfiniteLine(pos=0, angle=0, movable=False,
@@ -206,6 +228,9 @@ class PriceChart(QWidget):
             else:
                 shown = self._money(value)
             name = label if len(label) <= 34 else label[:33] + "\u2026"
+            flags = self._stock.get(label)
+            if flags and flags[idx] is False:
+                shown += "  out of stock"
             lines.append(f"{name}  {shown}")
             stamp = datetime.fromtimestamp(xs[idx], tz=timezone.utc).strftime("%d %b %Y, %H:%M")
         text = stamp + "\n" + "\n".join(lines[:10])

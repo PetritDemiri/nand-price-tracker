@@ -33,7 +33,8 @@ a = Analysis(
     ["run.py"],
     pathex=[],
     binaries=[],
-    datas=[],
+    # Retailer extraction rules; paths.resource("rules", ...) finds them here.
+    datas=[("nandtrack/rules/*.json", "rules")],
     hiddenimports=["pyqtgraph", "numpy"],
     hookspath=[],
     hooksconfig={},

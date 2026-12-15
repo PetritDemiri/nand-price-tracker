@@ -25,6 +25,7 @@ from .widgets import format_change, num_font
 
 STAR_ON = "\u2605"
 STAR_OFF = "\u2606"
+OUT_OF_STOCK_MARK = "\u2298"          # circled slash, matches the chart's hollow marker
 
 COLUMNS = ["", "Product", "Capacity", "Now", "Since Sep 2025", "7 days", "Peak"]
 
@@ -307,6 +308,12 @@ class CategoryView(QWidget):
             cap.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
             now = _numeric_item(money(s.current), s.current or 0)
+            if s.in_stock is False:
+                # Kept and shown, never hidden: just not buyable right now.
+                now.setText(f"{OUT_OF_STOCK_MARK} {money(s.current)}")
+                now.setForeground(QBrush(QColor("#8996A8")))
+                now.setToolTip("Out of stock at the last check - left out of "
+                               "“cheapest available”")
             surge = _numeric_item(format_change(s.since_surge), s.since_surge or 0)
             surge.setForeground(QBrush(QColor(change_colour(self.settings.theme, s.since_surge))))
             week = _numeric_item(format_change(s.week), s.week or 0)
@@ -334,11 +341,15 @@ class CategoryView(QWidget):
         avg = sum(s.current for s in priced) / len(priced)
         surge = [s.since_surge for s in priced if s.since_surge is not None]
         mean = sum(surge) / len(surge) if surge else None
-        cheapest = min(priced, key=lambda s: s.current)
+        cheapest = analytics.cheapest_available(priced)
+        out = sum(1 for s in priced if s.in_stock is False)
+        line = (f"cheapest available: {cheapest.name} at {self.settings.money(cheapest.current)}"
+                if cheapest else "nothing here is in stock right now")
+        if out:
+            line += f" \u00b7 {out} out of stock"
         self.summary.setText(
             f"{len(priced)} products \u00b7 average {self.settings.money(avg, 0)} \u00b7 "
-            f"{format_change(mean, 0)} since the baseline\n"
-            f"cheapest right now: {cheapest.name} at {self.settings.money(cheapest.current)}"
+            f"{format_change(mean, 0)} since the baseline\n" + line
         )
 
     # -- selection --------------------------------------------------------
@@ -381,18 +392,20 @@ class CategoryView(QWidget):
         series = []
         for i, pid in enumerate(ids[:10]):
             stat = by_id.get(pid)
-            history = self.db.history(pid)
+            history = self.db.history_marked(pid)
             if stat and history:
                 series.append((stat.name, history, SERIES_COLOURS[i % len(SERIES_COLOURS)]))
         self.chart.set_series(series)
         self.chart.zoom_to_baseline()
+        marked = any(point[2] is False for s in series for point in s[1])
+        hint = " · hollow markers: out of stock" if marked else ""
         if len(ids) > 10:
-            self.empty_note.setText("Showing the first 10 selected products.")
+            self.empty_note.setText("Showing the first 10 selected products." + hint)
         else:
             oldest = min((s[1][0][0] for s in series), default=None)
             self.empty_note.setText(
-                f"History from {oldest.strftime('%d %B %Y')} to now"
-                if oldest else "No history recorded yet."
+                (f"History from {oldest.strftime('%d %B %Y')} to now"
+                 if oldest else "No history recorded yet.") + hint
             )
 
     def _on_cell_clicked(self, row: int, column: int) -> None:
@@ -490,7 +503,8 @@ class CategoryView(QWidget):
         try:
             with open(path, "w", newline="", encoding="utf-8") as handle:
                 writer = csv.writer(handle)
-                writer.writerow(["sku", "product", "timestamp_utc", f"price_{self.settings.currency}"])
+                writer.writerow(["sku", "product", "timestamp_utc",
+                                 f"price_{self.settings.currency}", "stock"])
                 writer.writerows(self.db.export_rows(ids))
         except OSError as exc:
             QMessageBox.warning(self, "Export failed", f"That file could not be written.\n\n{exc}")

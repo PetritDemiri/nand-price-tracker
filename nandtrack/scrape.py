@@ -1,0 +1,462 @@
+"""Rule-driven extraction from retailer pages.
+
+The selectors live in data, not here. Each retailer has a JSON file in
+nandtrack/rules/ that ships inside the app; a file with the same name in
+<data dir>/rules/ is merged over it field by field, so a rule the retailer broke
+by restyling a page can be fixed by editing a text file instead of waiting for a
+release.
+
+A rules file has a "product" section (one product page -> one record) and a
+"listing" section (one category page -> one record per product tile). Each
+field rule says:
+
+    select    CSS selector, or a list tried in order; omit it to read the
+              element itself (listing tiles)
+    attr      read this attribute instead of the element's text
+    regex     keep group 1 of this pattern (or the whole match without groups)
+    type      text | price | url | enum
+    map       enum only: raw value -> stored value
+    missing   fail  - the record cannot be used without it
+              warn  - keep the record, report the gap
+              ok    - normally absent (an old price on an undiscounted item);
+                      silent only when nothing matched. Matching something that
+                      cannot be read is always reported.
+    check     {"equals" | "greater_than": <other field>, "on_fail": fail|drop|warn}
+
+Nothing is skipped quietly. Every rule that matches nothing, or matches
+something it cannot read, becomes a ParseFailure and a log record naming the
+retailer, the page, the field and the selector.
+
+Stock comes only from product pages. Listing tiles carry no stock marker, so a
+tile's stock is always "unknown" - never inferred.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple, Union
+from urllib.parse import urljoin, urlparse
+
+from .paths import data_dir, resource
+
+log = logging.getLogger("nandtrack.scrape")
+
+UNKNOWN = "unknown"
+SCHEMA = 1
+
+_TYPES = {"text", "price", "url", "enum"}
+_MISSING = {"fail", "warn", "ok"}
+_CHECKS = {"equals", "greater_than"}
+_ON_FAIL = {"fail", "drop", "warn"}
+
+Html = Union[str, bytes]
+
+
+# -- numbers ---------------------------------------------------------------
+
+_NUMBER = re.compile(r"(\d[\d\s.,]*)")
+
+
+def to_float(text: str) -> Optional[float]:
+    """Parse 1.299,00 / 1,299.00 / 1299 into a float."""
+    match = _NUMBER.search(text.replace("\xa0", " "))
+    if not match:
+        return None
+    raw = match.group(1).strip().replace(" ", "")
+    if "," in raw and "." in raw:
+        raw = raw.replace(".", "").replace(",", ".") if raw.rfind(",") > raw.rfind(".") \
+            else raw.replace(",", "")
+    elif "," in raw:
+        head, _, tail = raw.rpartition(",")
+        raw = f"{head.replace(',', '')}.{tail}" if len(tail) in (1, 2) else raw.replace(",", "")
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return value if 0 < value < 100000 else None
+
+
+# -- loading rules ---------------------------------------------------------
+
+class RulesError(Exception):
+    """A rules file is missing or does not describe a usable set of rules."""
+
+
+def bundled_rules_dir() -> Path:
+    return resource("rules")
+
+
+def user_rules_dir() -> Path:
+    return data_dir() / "rules"
+
+
+def _merge(base: Dict, patch: Dict) -> Dict:
+    out = copy.deepcopy(base)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def _validate_fields(fields: Any, where: str, allow_self: bool) -> None:
+    if not isinstance(fields, dict) or not fields:
+        raise RulesError(f"{where}: 'fields' must be a non-empty object")
+    for name, spec in fields.items():
+        at = f"{where}.{name}"
+        if not isinstance(spec, dict):
+            raise RulesError(f"{at}: must be an object")
+        select = spec.get("select")
+        if select is None and not allow_self:
+            raise RulesError(f"{at}: needs a 'select'")
+        if select is not None and not (
+                isinstance(select, str) and select.strip()
+                or isinstance(select, list) and select
+                and all(isinstance(s, str) and s.strip() for s in select)):
+            raise RulesError(f"{at}: 'select' must be a selector or a list of them")
+        if spec.get("type", "text") not in _TYPES:
+            raise RulesError(f"{at}: unknown type {spec.get('type')!r}")
+        if spec.get("type") == "enum" and not isinstance(spec.get("map"), dict):
+            raise RulesError(f"{at}: an enum needs a 'map'")
+        if spec.get("missing", "fail") not in _MISSING:
+            raise RulesError(f"{at}: 'missing' must be one of {sorted(_MISSING)}")
+        if spec.get("regex"):
+            try:
+                re.compile(spec["regex"])
+            except re.error as exc:
+                raise RulesError(f"{at}: bad regex: {exc}") from None
+        check = spec.get("check")
+        if check is not None:
+            kinds = [k for k in _CHECKS if k in check] if isinstance(check, dict) else []
+            if len(kinds) != 1 or check[kinds[0]] not in fields:
+                raise RulesError(f"{at}: 'check' needs one of {sorted(_CHECKS)} "
+                                 f"naming another field")
+            if check.get("on_fail", "warn") not in _ON_FAIL:
+                raise RulesError(f"{at}: 'on_fail' must be one of {sorted(_ON_FAIL)}")
+
+
+def validate(rules: Dict) -> None:
+    if not isinstance(rules, dict):
+        raise RulesError("rules must be a JSON object")
+    if rules.get("schema") != SCHEMA:
+        raise RulesError(f"schema {rules.get('schema')!r} is not supported (expected {SCHEMA})")
+    if not rules.get("retailer"):
+        raise RulesError("'retailer' is missing")
+    if "product" in rules:
+        _validate_fields(rules["product"].get("fields"), "product", allow_self=False)
+    if "listing" in rules:
+        if not isinstance(rules["listing"].get("item"), str):
+            raise RulesError("listing: 'item' must be a selector")
+        _validate_fields(rules["listing"].get("fields"), "listing", allow_self=True)
+
+
+def _read_json(path: Path) -> Dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("the top level must be a JSON object")
+    return data
+
+
+def load_rules(retailer: str) -> Dict:
+    """Shipped rules for a retailer, with the user's override merged on top.
+
+    A broken override is reported and ignored rather than allowed to take the
+    retailer offline; the shipped rules are used instead.
+    """
+    bundled = bundled_rules_dir() / f"{retailer}.json"
+    if not bundled.exists():
+        raise RulesError(f"no rules ship for {retailer!r}")
+    try:
+        base = _read_json(bundled)
+        validate(base)
+    except (OSError, ValueError) as exc:
+        raise RulesError(f"shipped rules for {retailer!r} are unreadable: {exc}") from None
+
+    override = user_rules_dir() / f"{retailer}.json"
+    if not override.exists():
+        return base
+    try:
+        merged = _merge(base, _read_json(override))
+        validate(merged)
+    except (OSError, ValueError, RulesError) as exc:
+        log.error("%s: ignoring rules override %s - %s. Using the shipped rules.",
+                  retailer, override, exc)
+        return base
+    merged["_override"] = str(override)
+    log.info("%s: rules override in effect from %s", retailer, override)
+    return merged
+
+
+def known_adapters() -> Dict[str, str]:
+    """domain -> retailer, for every rules file that ships."""
+    found: Dict[str, str] = {}
+    folder = bundled_rules_dir()
+    if not folder.is_dir():
+        return found
+    for path in sorted(folder.glob("*.json")):
+        try:
+            data = _read_json(path)
+        except (OSError, ValueError):
+            continue
+        for domain in data.get("domains", []):
+            found[str(domain).lower()] = data.get("retailer", path.stem)
+    return found
+
+
+def adapter_for_url(url: str) -> Optional[str]:
+    host = (urlparse(url).hostname or "").lower()
+    for domain, retailer in known_adapters().items():
+        if host == domain or host.endswith("." + domain):
+            return retailer
+    return None
+
+
+# -- results ---------------------------------------------------------------
+
+@dataclass
+class ParseFailure:
+    retailer: str
+    page: str
+    field: str
+    selector: str
+    reason: str
+    severity: str            # "fail": the record is unusable; "warn": kept
+    item: str = ""           # which listing tile, if any
+
+    def __str__(self) -> str:
+        where = f" {self.item}" if self.item else ""
+        return (f"{self.retailer}: {self.field!r}{where} on {self.page}: "
+                f"{self.reason} (selector: {self.selector})")
+
+
+@dataclass
+class ProductPage:
+    page: str
+    name: Optional[str] = None
+    price: Optional[float] = None
+    old_price: Optional[float] = None
+    stock: str = UNKNOWN
+    url: Optional[str] = None
+    failures: List[ParseFailure] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not any(f.severity == "fail" for f in self.failures)
+
+
+@dataclass
+class ListingTile:
+    id: str
+    name: str
+    url: str
+    price: float
+    old_price: Optional[float] = None
+    stock: str = UNKNOWN     # always: tiles carry no stock marker
+
+
+@dataclass
+class ListingPage:
+    page: str
+    tiles: List[ListingTile] = field(default_factory=list)
+    failures: List[ParseFailure] = field(default_factory=list)
+    excluded: int = 0        # tiles found but unusable; each one is in failures
+
+    @property
+    def ok(self) -> bool:
+        return not any(f.severity == "fail" for f in self.failures)
+
+
+# -- extraction ------------------------------------------------------------
+
+def _short(text: str, limit: int = 60) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _selectors(spec: Dict) -> List[str]:
+    select = spec.get("select")
+    if select is None:
+        return []
+    return [select] if isinstance(select, str) else list(select)
+
+
+def _describe(spec: Dict) -> str:
+    sels = _selectors(spec)
+    text = " | ".join(sels) if sels else "(the element itself)"
+    if spec.get("attr"):
+        text += f" @{spec['attr']}"
+    return text
+
+
+def _extract(root, spec: Dict, base: str) -> Tuple[Any, Optional[str], bool]:
+    """(value, reason it failed, whether any element matched)."""
+    node = root
+    sels = _selectors(spec)
+    if sels:
+        node = None
+        for sel in sels:
+            try:
+                node = root.select_one(sel)
+            except Exception as exc:                     # noqa: BLE001  (bad selector)
+                return None, f"selector {sel!r} is invalid: {exc}", False
+            if node is not None:
+                break
+        if node is None:
+            return None, "matched nothing", False
+
+    attr = spec.get("attr")
+    if attr:
+        raw = node.get(attr)
+        if raw is None:
+            return None, f"matched an element with no {attr!r} attribute", True
+        if isinstance(raw, list):                        # class and friends
+            raw = " ".join(raw)
+    else:
+        raw = node.get_text(" ", strip=True)
+    raw = raw.strip()
+
+    pattern = spec.get("regex")
+    if pattern:
+        match = re.search(pattern, raw, re.S)
+        if not match:
+            return None, f"regex {pattern!r} found nothing in {_short(raw)!r}", True
+        raw = (match.group(1) if match.groups() else match.group(0)).strip()
+
+    if not raw:
+        return None, "matched an empty value", True
+    kind = spec.get("type", "text")
+    if kind == "price":
+        value = to_float(raw)
+        if value is None:
+            return None, f"no price in {_short(raw)!r}", True
+        return value, None, True
+    if kind == "url":
+        return urljoin(base, raw), None, True
+    if kind == "enum":
+        mapped = spec["map"].get(raw)
+        if mapped is None:
+            return None, f"value {raw!r} is not in the map", True
+        return mapped, None, True
+    return raw, None, True
+
+
+def _apply(root, fields: Dict[str, Dict], base: str, retailer: str, page: str,
+           item: str = "") -> Tuple[Dict[str, Any], List[ParseFailure]]:
+    values: Dict[str, Any] = {}
+    failures: List[ParseFailure] = []
+
+    def report(name: str, spec: Dict, reason: str, severity: str) -> None:
+        failure = ParseFailure(retailer, page, name, _describe(spec), reason, severity, item)
+        failures.append(failure)
+        (log.error if severity == "fail" else log.warning)("parse failure: %s", failure)
+
+    for name, spec in fields.items():
+        value, reason, matched = _extract(root, spec, base)
+        values[name] = value
+        if value is not None:
+            continue
+        policy = spec.get("missing", "fail")
+        if policy == "ok" and not matched and not reason.startswith("selector"):
+            continue                         # normally absent, and genuinely absent
+        report(name, spec, reason, "fail" if policy == "fail" else "warn")
+
+    for name, spec in fields.items():
+        check = spec.get("check")
+        if not check or values.get(name) is None:
+            continue
+        kind = "equals" if "equals" in check else "greater_than"
+        other = check[kind]
+        mine, theirs = values[name], values.get(other)
+        if theirs is None:
+            continue
+        if kind == "equals":
+            good = (abs(mine - theirs) < 0.005 if isinstance(mine, float)
+                    and isinstance(theirs, float) else mine == theirs)
+            wanted = "equal"
+        else:
+            good = mine > theirs
+            wanted = "be greater than"
+        if good:
+            continue
+        on_fail = check.get("on_fail", "warn")
+        reason = f"{mine} should {wanted} {other} ({theirs})"
+        if on_fail == "drop":
+            values[name] = None
+            report(name, spec, reason + "; value dropped", "warn")
+        else:
+            report(name, spec, reason, "fail" if on_fail == "fail" else "warn")
+    return values, failures
+
+
+def _soup(html: Html):
+    from bs4 import BeautifulSoup
+    return BeautifulSoup(html, "html.parser")
+
+
+def parse_product(html: Html, rules: Dict, page_url: str = "") -> ProductPage:
+    """Read one product page. Check .ok before using .price."""
+    retailer = rules["retailer"]
+    page = page_url or rules.get("base_url", "")
+    values, failures = _apply(_soup(html), rules["product"]["fields"],
+                              base=page or rules.get("base_url", ""),
+                              retailer=retailer, page=page)
+    return ProductPage(
+        page=page,
+        name=values.get("name"),
+        price=values.get("price"),
+        old_price=values.get("old_price"),
+        stock=values.get("stock") or UNKNOWN,
+        url=values.get("url"),
+        failures=failures,
+    )
+
+
+def parse_listing(html: Html, rules: Dict, page_url: str = "") -> ListingPage:
+    """Read every product tile on a category page.
+
+    A tile missing a required field is excluded from .tiles, and both the
+    failure and the exclusion are logged. Tiles never carry stock.
+    """
+    retailer = rules["retailer"]
+    page = page_url or rules.get("base_url", "")
+    base = page or rules.get("base_url", "")
+    spec = rules["listing"]
+    result = ListingPage(page=page)
+
+    items = _soup(html).select(spec["item"])
+    if not items:
+        failure = ParseFailure(retailer, page, "item", spec["item"],
+                               "matched no product tiles", "fail")
+        result.failures.append(failure)
+        log.error("parse failure: %s", failure)
+        return result
+
+    id_spec = spec["fields"].get("id")
+    for number, node in enumerate(items, 1):
+        label = f"tile {number}"
+        if id_spec:
+            ident, _, _ = _extract(node, id_spec, base)
+            if ident:
+                label += f" (id {ident})"
+        values, failures = _apply(node, spec["fields"], base, retailer, page, item=label)
+        result.failures.extend(failures)
+        if any(f.severity == "fail" for f in failures):
+            result.excluded += 1
+            log.error("%s: %s on %s excluded - %d required field(s) unreadable",
+                      retailer, label, page,
+                      sum(f.severity == "fail" for f in failures))
+            continue
+        result.tiles.append(ListingTile(
+            id=str(values.get("id") or ""),
+            name=values["name"],
+            url=values["url"],
+            price=values["price"],
+            old_price=values.get("old_price"),
+        ))
+    return result

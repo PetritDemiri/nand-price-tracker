@@ -37,6 +37,10 @@ USB stick.
 
 To run from source while you edit it: `run_dev.bat`, or `python run.py`.
 
+Tests run offline: `python -m unittest discover -s tests -t .`. The adapter
+tests that use real pages read them from `samples/` (gitignored) and skip when
+it is absent; the failure-path tests use inline pages and always run.
+
 If you would rather ship an installer than a loose .exe, point Inno Setup at
 `dist\NANDTrack.exe`; nothing in the app assumes an install location.
 
@@ -147,6 +151,49 @@ selector matched (or the whole page if you leave the selector out). Prices are
 parsed in both `1.299,00` and `1,299.00` styles. Check the shop's terms before
 you point it anywhere — some allow this, some don't, and that call is yours.
 
+### Retailers with a built-in adapter
+
+For a shop with a rules file in `nandtrack/rules/`, give the product's URL and
+`"adapter"` instead of a selector — Add product does this for you when you
+paste a URL from a supported shop and leave the selector empty:
+
+```json
+"nvme-990pro-2tb": { "url": "https://gjirafa50.com/...", "adapter": "gjirafa50" }
+```
+
+**Gjirafa50** (Kosovo) is the first. The adapter reads the name, current price,
+old price, stock status and canonical URL from each product page, preferring
+the page's schema.org microdata and cross-checking the price against what the
+page shows. It can also read product tiles off a category page; tiles carry no
+stock marker, so their stock is always reported as unknown.
+
+The selectors are data, not code. If the shop restyles a page and a rule stops
+matching, put a file with the same name in `%APPDATA%\NANDTrack\rules\`
+containing only the rule that changed — it is merged over the shipped one, so
+the fix needs no new release:
+
+```json
+{ "product": { "fields": { "price": { "select": "span.new-price-class" } } } }
+```
+
+Stock is stored on every price row (`in_stock`: yes, no, or unknown). An
+out-of-stock price is still recorded — it is what the shop is asking — but it
+is flagged: the price table marks it with ⊘, the chart draws a hollow marker on
+those points, CSV exports carry a `stock` column, and "cheapest available" on
+the dashboard cards and category summaries leaves it out. A pre-order counts as
+out of stock. Products whose stock has never been checked count as available.
+
+Polling rounds are paced (2–3 seconds between Gjirafa50 requests) and capped
+at three quarters of the polling interval. When a round runs out of time it
+stops, and the next one — even after a restart — picks up at the next product
+rather than starting from the top, so every product is sampled equally often.
+`round_budget_seconds` in `sources.json` overrides the cap.
+
+A rule that matches nothing is never skipped quietly: it is written to
+`%APPDATA%\NANDTrack\nandtrack.log` with the page, the field and the selector,
+and the status bar reports how many pages could not be read. A broken override
+file is logged and ignored rather than allowed to take the shop offline.
+
 To add a source that isn't a web page at all — an affiliate API, a price-feed,
 a CSV a colleague maintains — write a class with `available()`, `fetch()` and
 `describe()` in `nandtrack/sources.py` and add it to `build_sources()`.
@@ -195,6 +242,9 @@ nandtrack/
   calibrate.py          fits baseline and trend factor from observed prices
   seed.py               first-run backfill, and the top-up on every later launch
   sources.py            ModelledSource and HttpSource, both pluggable
+  scrape.py             rule-driven extraction: loads rules, logs every miss
+  rules/gjirafa50.json  Gjirafa50 extraction rules (data, overridable)
+  logsetup.py           nandtrack.log in %APPDATA%, rotated at 1 MB
   fetcher.py            QThread worker, polls on a timer, reports what moved
   alerts.py             threshold rules
   analytics.py          category stats, movers, index series

@@ -38,6 +38,12 @@ class ProductStat:
     month: Optional[float]           # % vs 30 days ago
     peak: Optional[float]
     trough: Optional[float]
+    in_stock: Optional[bool] = None  # latest real stock reading; None = never checked
+
+    @property
+    def available(self) -> bool:
+        """Only a known out-of-stock reading makes a product unavailable."""
+        return self.in_stock is not False
 
     @property
     def per_gb(self) -> Optional[float]:
@@ -65,10 +71,21 @@ def _ago(days: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
 
+def cheapest_available(stats: List[ProductStat]) -> Optional[ProductStat]:
+    """Lowest current price among products not known to be out of stock.
+
+    Products that have never had their stock checked count as available;
+    out-of-stock ones keep their prices in history but never win here.
+    """
+    buyable = [s for s in stats if s.current and s.available]
+    return min(buyable, key=lambda s: s.current) if buyable else None
+
+
 def product_stats(db: Database, category: Optional[str] = None,
                   watched_only: bool = False) -> List[ProductStat]:
     rows = db.products(category=category, watched_only=watched_only)
     latest = db.latest_map()
+    stock = db.stock_map()
     base = db.baseline_map(BASELINE_TS)
     week_ref = db.baseline_map(_ago(7))
     month_ref = db.baseline_map(_ago(30))
@@ -103,6 +120,7 @@ def product_stats(db: Database, category: Optional[str] = None,
             month=pct(price, month_ref.get(pid)),
             peak=hi,
             trough=lo,
+            in_stock=stock.get(pid, (None, None))[1],
         ))
     return stats
 
@@ -113,15 +131,15 @@ def category_stats(db: Database) -> List[CategoryStat]:
         meta = CATEGORIES[key]
         stats = [s for s in product_stats(db, category=key) if s.current]
         if stats:
-            cheapest = min(stats, key=lambda s: s.current or 0)
+            cheapest = cheapest_available(stats)
             surge = [s.since_surge for s in stats if s.since_surge is not None]
             week = [s.week for s in stats if s.week is not None]
             out.append(CategoryStat(
                 key=key, label=meta["label"], colour=meta["colour"], blurb=meta["blurb"],
                 count=len(stats),
                 average=sum(s.current for s in stats) / len(stats),
-                lowest=cheapest.current,
-                lowest_name=cheapest.name,
+                lowest=cheapest.current if cheapest else None,
+                lowest_name=cheapest.name if cheapest else "",
                 since_surge=sum(surge) / len(surge) if surge else None,
                 week=sum(week) / len(week) if week else None,
                 index_series=db.category_index(key),

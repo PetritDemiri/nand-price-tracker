@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS prices (
     ts         TEXT NOT NULL,           -- ISO-8601, UTC
     price      REAL NOT NULL,
     source     TEXT NOT NULL,
+    in_stock   INTEGER,                 -- 1 buyable now, 0 not, NULL unknown
     PRIMARY KEY (product_id, ts, source),
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
@@ -116,6 +117,10 @@ class Database:
                 "ALTER TABLE products ADD COLUMN fitted INTEGER NOT NULL DEFAULT 0")
         if "fitted_at" not in columns:
             self.conn.execute("ALTER TABLE products ADD COLUMN fitted_at TEXT")
+        price_columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(prices)")}
+        if "in_stock" not in price_columns:
+            # Existing rows become NULL: nobody checked their stock.
+            self.conn.execute("ALTER TABLE prices ADD COLUMN in_stock INTEGER")
 
     def close(self) -> None:
         conn = getattr(self._local, "conn", None)
@@ -200,14 +205,24 @@ class Database:
         return int(self.conn.execute("SELECT COUNT(*) c FROM products").fetchone()["c"])
 
     # -- prices -----------------------------------------------------------
-    def insert_prices(self, rows: Iterable[Tuple[int, str, float, str]]) -> int:
-        rows = list(rows)
-        if not rows:
+    def insert_prices(self, rows: Iterable[Sequence]) -> int:
+        """Rows are (product_id, ts, price, source[, in_stock]).
+
+        in_stock is True, False or None (unknown); a four-field row is unknown.
+        Out-of-stock prices are stored like any other - they are flagged, not
+        dropped, so history keeps them.
+        """
+        prepared = [
+            (r[0], r[1], r[2], r[3], _stock_flag(r[4] if len(r) > 4 else None))
+            for r in rows
+        ]
+        if not prepared:
             return 0
         with self._write_lock:
             cur = self.conn.executemany(
-                "INSERT OR IGNORE INTO prices(product_id, ts, price, source) VALUES(?,?,?,?)",
-                rows,
+                "INSERT OR IGNORE INTO prices(product_id, ts, price, source, in_stock) "
+                "VALUES(?,?,?,?,?)",
+                prepared,
             )
             self.conn.commit()
         return cur.rowcount or 0
@@ -222,6 +237,39 @@ class Database:
                + "GROUP BY ts ORDER BY ts")
         args = [product_id] + ([since] if since else [])
         return [(parse_iso(r["ts"]), float(r["p"])) for r in self.conn.execute(sql, args)]
+
+    def history_marked(self, product_id: int, since: Optional[str] = None
+                       ) -> List[Tuple[datetime, float, Optional[bool]]]:
+        """history(), with the stock flag of the row each cheapest price came from.
+
+        SQLite fills a bare column next to a single MIN() from the row that
+        holds the minimum, so the flag always belongs to the price beside it.
+        """
+        sql = ("SELECT ts, MIN(price) p, in_stock FROM prices WHERE product_id=? "
+               + ("AND ts>=? " if since else "")
+               + "GROUP BY ts ORDER BY ts")
+        args = [product_id] + ([since] if since else [])
+        return [(parse_iso(r["ts"]), float(r["p"]), _stock_bool(r["in_stock"]))
+                for r in self.conn.execute(sql, args)]
+
+    def stock_map(self) -> dict:
+        """product_id -> (timestamp, in_stock) from the latest row that knew its stock.
+
+        Rows with unknown stock (the modelled curve, generic selectors) are
+        ignored, so they can't mask the last real reading. If several shops
+        reported at that moment, one having it in stock is enough.
+        """
+        sql = """
+            SELECT p.product_id AS pid, p.ts AS ts, MAX(p.in_stock) AS s
+            FROM prices p
+            JOIN (SELECT product_id, MAX(ts) AS mts FROM prices
+                  WHERE in_stock IS NOT NULL GROUP BY product_id) m
+              ON m.product_id = p.product_id AND m.mts = p.ts
+            WHERE p.in_stock IS NOT NULL
+            GROUP BY p.product_id
+        """
+        return {int(r["pid"]): (parse_iso(r["ts"]), bool(r["s"]))
+                for r in self.conn.execute(sql)}
 
     def latest(self, product_id: int) -> Optional[Tuple[datetime, float]]:
         row = self.conn.execute(
@@ -390,14 +438,27 @@ class Database:
             self.conn.commit()
 
     # -- export -----------------------------------------------------------
-    def export_rows(self, product_ids: Sequence[int]) -> List[Tuple[str, str, str, float]]:
+    def export_rows(self, product_ids: Sequence[int]) -> List[Tuple[str, str, str, float, str]]:
+        """(sku, name, ts, cheapest price, stock) - stock is in_stock, out_of_stock or ''."""
         if not product_ids:
             return []
         marks = ",".join("?" * len(product_ids))
-        sql = (f"SELECT p.sku, p.name, pr.ts, MIN(pr.price) price FROM prices pr "
+        sql = (f"SELECT p.sku, p.name, pr.ts, MIN(pr.price) price, pr.in_stock FROM prices pr "
                f"JOIN products p ON p.id=pr.product_id WHERE pr.product_id IN ({marks}) "
                f"GROUP BY pr.product_id, pr.ts ORDER BY p.sku, pr.ts")
+        labels = {True: "in_stock", False: "out_of_stock", None: ""}
         return [
-            (r["sku"], r["name"], r["ts"], float(r["price"]))
+            (r["sku"], r["name"], r["ts"], float(r["price"]), labels[_stock_bool(r["in_stock"])])
             for r in self.conn.execute(sql, list(product_ids))
         ]
+
+
+def _stock_flag(value) -> Optional[int]:
+    """True/False/None -> 1/0/NULL for the in_stock column."""
+    if value is None:
+        return None
+    return 1 if value else 0
+
+
+def _stock_bool(value) -> Optional[bool]:
+    return None if value is None else bool(value)

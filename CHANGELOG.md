@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- Gjirafa50 adapter: name, current price, old price, stock and canonical URL
+  from product pages (schema.org microdata first, price cross-checked against
+  the visible price), and product tiles from category pages. Tile stock is
+  always "unknown"; stock is only ever read from a product page.
+- Extraction rules are data in `nandtrack/rules/`, overridable field by field
+  from `%APPDATA%\NANDTrack\rules\` without a new release.
+- Every rule that matches nothing is logged with page, field and selector to
+  `%APPDATA%\NANDTrack\nandtrack.log`; nothing is skipped silently. Generic
+  `sources.json` selectors now log their misses too.
+- Add product picks the adapter automatically for supported shop URLs.
+- Stock is stored per price row (`in_stock`, NULL when unknown). Out-of-stock
+  prices are kept and flagged: marked in the table, chart and CSV export, and
+  left out of "cheapest available". Existing databases migrate in place; their
+  rows become "unknown".
+- Polling rounds resume where the last one stopped (also across restarts)
+  instead of restarting from the top, and are capped at 75% of the polling
+  interval, so products late in the list are sampled as often as early ones.
+- Closing the app ends a running round between two products instead of
+  waiting on it.
+- Offline tests in `tests/`.
+
 ## v1.2.0
 
 - The curve can now be driven by a live market index instead of stopping at its

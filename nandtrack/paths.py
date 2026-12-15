@@ -39,6 +39,11 @@ def sources_path() -> Path:
     return data_dir() / "sources.json"
 
 
+def log_path() -> Path:
+    """Diagnostics, including every scraping rule that failed to match."""
+    return data_dir() / "nandtrack.log"
+
+
 def exports_dir() -> Path:
     d = data_dir() / "exports"
     d.mkdir(parents=True, exist_ok=True)

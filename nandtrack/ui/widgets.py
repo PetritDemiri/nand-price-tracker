@@ -194,8 +194,11 @@ class CategoryCard(QFrame):
         cheapest = money(stat.lowest, 0) if stat.lowest else "\u2014"
         week = format_change(stat.week)
         self.foot.setText(
-            f"{stat.count} tracked \u00b7 cheapest {cheapest} \u00b7 {week} this week"
+            f"{stat.count} tracked \u00b7 cheapest available {cheapest} \u00b7 {week} this week"
         )
+        self.foot.setToolTip(
+            f"Cheapest available: {stat.lowest_name}" if stat.lowest_name
+            else "Nothing in this category is in stock at the last check")
         self.value.setToolTip("Average of the cheapest current price for each tracked product")
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802

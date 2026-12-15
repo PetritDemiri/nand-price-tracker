@@ -1,0 +1,119 @@
+{
+  "retailer": "gjirafa50",
+  "schema": 1,
+  "domains": ["gjirafa50.com"],
+  "base_url": "https://gjirafa50.com/",
+  "currency": "EUR",
+  "delay_seconds": [2.0, 3.0],
+
+  "_notes": [
+    "Extraction rules for gjirafa50.com, proven against saved pages on 2026-12-15.",
+    "To fix a broken rule without a new release, put a file with the same name in",
+    "%APPDATA%\\NANDTrack\\rules\\ containing only what changes, e.g.",
+    "{\"product\": {\"fields\": {\"price\": {\"select\": \"...\"}}}} - it is merged over this one.",
+    "The site has no JSON-LD product data; product pages carry schema.org microdata,",
+    "which is preferred wherever it has the field. The old price is not in the",
+    "microdata, so it comes from the visible price block.",
+    "Do not read the analytics 'value:' near the top of the page: on discounted",
+    "items it holds the OLD price. Avoid the '1521,50' / '249,5000' strings in the",
+    "cart scripts too; every rule below reads a plain or visible price instead."
+  ],
+
+  "product": {
+    "fields": {
+      "name": {
+        "select": "[itemscope][itemtype$='schema.org/Product'] > meta[itemprop=name]",
+        "attr": "content",
+        "type": "text",
+        "missing": "fail",
+        "source": "microdata"
+      },
+      "price": {
+        "select": "[itemscope][itemtype$='schema.org/Product'] [itemprop=offers] meta[itemprop=price]",
+        "attr": "content",
+        "type": "price",
+        "missing": "fail",
+        "source": "microdata"
+      },
+      "old_price": {
+        "select": "div.prices span.non-discounted-price:not(.hidden)",
+        "type": "price",
+        "missing": "ok",
+        "source": "visible price block; absent when the item is not discounted",
+        "check": {"greater_than": "price", "on_fail": "drop"}
+      },
+      "stock": {
+        "select": "[itemscope][itemtype$='schema.org/Product'] [itemprop=offers] meta[itemprop=availability]",
+        "attr": "content",
+        "regex": "([A-Za-z]+)\\s*$",
+        "type": "enum",
+        "map": {
+          "InStock": "in_stock",
+          "LimitedAvailability": "in_stock",
+          "OnlineOnly": "in_stock",
+          "InStoreOnly": "in_stock",
+          "OutOfStock": "out_of_stock",
+          "SoldOut": "out_of_stock",
+          "Discontinued": "discontinued",
+          "PreOrder": "preorder",
+          "PreSale": "preorder",
+          "BackOrder": "backorder"
+        },
+        "missing": "warn",
+        "source": "microdata"
+      },
+      "url": {
+        "select": "link[rel=canonical]",
+        "attr": "href",
+        "type": "url",
+        "missing": "fail",
+        "source": "page head (https; the microdata offer url is http)"
+      },
+      "visible_price": {
+        "select": "div.prices span[id^='price-value-']:not(.non-discounted-price)",
+        "type": "price",
+        "missing": "warn",
+        "source": "visible price block, cross-check only",
+        "check": {"equals": "price", "on_fail": "fail"}
+      }
+    }
+  },
+
+  "listing": {
+    "item": "div.product-item[data-productid]",
+    "fields": {
+      "id": {
+        "attr": "data-productid",
+        "type": "text",
+        "missing": "fail",
+        "source": "tile attribute"
+      },
+      "name": {
+        "select": "h3.product-title a",
+        "type": "text",
+        "missing": "fail",
+        "source": "tile title link"
+      },
+      "url": {
+        "select": "h3.product-title a[href]",
+        "attr": "href",
+        "type": "url",
+        "missing": "fail",
+        "source": "tile title link (relative path)"
+      },
+      "price": {
+        "select": "section.prices span.price.main",
+        "type": "price",
+        "missing": "fail",
+        "source": "tile price block"
+      },
+      "old_price": {
+        "select": "section.prices span.price.old-price",
+        "type": "price",
+        "missing": "ok",
+        "source": "tile price block; absent when not discounted",
+        "check": {"greater_than": "price", "on_fail": "drop"}
+      }
+    }
+  }
+}

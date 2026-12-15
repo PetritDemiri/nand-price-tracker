@@ -7,6 +7,7 @@ products moved. Polling continues while the window is minimised or in the tray.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
@@ -48,6 +49,18 @@ class FetchWorker(QObject):
         self._timer: Optional[QTimer] = None
         self._db: Optional[Database] = None
         self._busy = False
+        # Set from the UI thread on shutdown. A queued stop() slot cannot run
+        # while poll() is busy on this thread, so the round checks this instead
+        # and ends between two products rather than being killed mid-write.
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        """Thread-safe: ask a running round to finish after its current product."""
+        self._cancel.set()
+
+    def _round_budget(self) -> float:
+        """Live rounds end well inside the polling interval; the rest wait their turn."""
+        return max(30.0, self._interval * 0.75)
 
     # -- lifecycle --------------------------------------------------------
     @Slot()
@@ -144,8 +157,14 @@ class FetchWorker(QObject):
             }
             quotes = []
             for source in build_sources(self._use_live):
+                if self._cancel.is_set():
+                    break
                 try:
-                    batch = source.fetch(products)
+                    if hasattr(source, "fetch_round"):
+                        batch = source.fetch_round(products, self._db,
+                                                   self._round_budget(), self._cancel)
+                    else:
+                        batch = source.fetch(products)
                 except Exception as exc:                       # noqa: BLE001
                     error = f"{source.name}: {exc}"
                     continue
@@ -159,7 +178,8 @@ class FetchWorker(QObject):
 
             by_name = {p["id"]: p for p in products}
             best: Dict[int, float] = {}
-            for pid, _ts, price, _src in quotes:
+            for quote in quotes:
+                pid, price = quote[0], quote[2]
                 best[pid] = min(price, best.get(pid, price))
             for pid, price in best.items():
                 before = previous.get(pid)
@@ -173,6 +193,8 @@ class FetchWorker(QObject):
                         current=price,
                     ))
             self._db.set_meta("last_poll", datetime.now(timezone.utc).isoformat())
+            if self._cancel.is_set():
+                return                              # shutting down: skip the slow extras
 
             index_note = self._maybe_refresh_index()
             if index_note:
@@ -233,6 +255,7 @@ class FetchController(QObject):
     def shutdown(self) -> None:
         if not self.thread.isRunning():
             return
+        self.worker.cancel()                      # direct call: reaches a busy round
         self._stop_requested.emit()
         self.thread.quit()
         if not self.thread.wait(3000):

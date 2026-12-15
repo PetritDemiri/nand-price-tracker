@@ -13,6 +13,10 @@
       "url": "https://www.example-shop.com/corsair-vengeance-32gb-ddr5-6000",
       "selector": "[data-testid='price']"
     },
+    "nvme-990pro-2tb": {
+      "url": "https://gjirafa50.com/your-product-page",
+      "adapter": "gjirafa50"
+    },
     "gpu-rtx5070": {
       "url": "https://www.example-shop.com/geforce-rtx-5070",
       "regex": "\"price\"\\s*:\\s*\"?([0-9][0-9.,]*)"

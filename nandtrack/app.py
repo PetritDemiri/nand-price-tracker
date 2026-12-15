@@ -51,6 +51,9 @@ def main() -> int:
         QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
+    from .logsetup import setup_logging
+    setup_logging()
+
     app = QApplication(sys.argv)
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)      # the tray keeps it alive
