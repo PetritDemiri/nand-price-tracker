@@ -274,13 +274,14 @@ class CheapestAvailableTests(TempDb):
 
 def product_page(price: str, availability: str = "InStock") -> bytes:
     return f"""<html><head><link rel="canonical" href="https://gjirafa50.com/p" /></head><body>
+      <div data-productid="7">
       <div class="prices"><span id="price-value-1" class="product-price-1">{price} €</span></div>
       <div itemtype="https://schema.org/Product" itemscope>
         <meta itemprop="name" content="P" />
         <div itemprop="offers" itemscope>
           <meta itemprop="price" content="{price}" />
           <meta itemprop="availability" content="https://schema.org/{availability}" />
-        </div></div></body></html>""".encode("utf-8")
+        </div></div></div></body></html>""".encode("utf-8")
 
 
 class FakeResponse:

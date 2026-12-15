@@ -72,7 +72,7 @@ def _daily(observations: Sequence[Tuple[datetime, float]]) -> List[Tuple[datetim
 def fit_product(db: Database, product_id: int,
                 assumed_scale: Optional[float] = None) -> Optional[Fit]:
     row = db.product(product_id)
-    if not row:
+    if not row or row["baseline"] is None:       # a listed product has no model to fit
         return None
     points = _daily(db.observed(product_id))
     if len(points) < MIN_DAYS:

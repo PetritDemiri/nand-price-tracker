@@ -371,7 +371,11 @@ class Database:
         return 0
 
     def products(self, category: Optional[str] = None, watched_only: bool = False) -> List[sqlite3.Row]:
-        sql = "SELECT * FROM products WHERE active=1"
+        """Products to show and count: active, placed in one of the app's
+        categories (an unclassified one awaits review and is in no figure), and
+        still listed - a delisted product stays only if you starred it."""
+        sql = ("SELECT * FROM products WHERE active=1 AND category != 'unclassified' "
+               "AND (status != 'delisted' OR watched=1)")
         args: list = []
         if category:
             sql += " AND category=?"
@@ -442,6 +446,73 @@ class Database:
         with self._write_lock:
             self.conn.execute(f"UPDATE products SET {assignments} WHERE id=:_id",
                               {**fields, "_id": product_id})
+            self.conn.commit()
+
+    def link_shop_id(self, product_id: int, shop: str, shop_id: str,
+                     url: Optional[str] = None) -> Optional[int]:
+        """Tie a product to the shop's own id for it; returns the id merged in, if any.
+
+        If a crawl already made a row for that shop id, it is folded into this
+        one: its prices move over (where this row has none at that moment), its
+        alerts and star carry over, and the duplicate row goes. A product you
+        added yourself is never folded into another. Refuses (logs, changes
+        nothing) if the shop id belongs to another product of yours, or this
+        product is already tied to a different id.
+        """
+        with self._write_lock:
+            conn = self.conn
+            me = conn.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
+            if me is None:
+                return None
+            if me["shop_id"] and (me["shop"], me["shop_id"]) != (shop, shop_id):
+                log.warning("%s is already tied to %s id %s; not re-linking it to %s",
+                            me["sku"], me["shop"], me["shop_id"], shop_id)
+                return None
+            other = conn.execute("SELECT * FROM products WHERE shop=? AND shop_id=? AND id!=?",
+                                 (shop, shop_id, product_id)).fetchone()
+            merged = None
+            try:
+                if other is not None:
+                    if other["custom"]:
+                        log.warning("%s and %s both claim %s id %s; left apart",
+                                    me["sku"], other["sku"], shop, shop_id)
+                        return None
+                    merged = int(other["id"])
+                    conn.execute("UPDATE OR IGNORE prices SET product_id=? WHERE product_id=?",
+                                 (product_id, merged))
+                    conn.execute("DELETE FROM prices WHERE product_id=?", (merged,))
+                    conn.execute("UPDATE alerts SET product_id=? WHERE product_id=?",
+                                 (product_id, merged))
+                    conn.execute(
+                        "UPDATE products SET watched = MAX(watched, ?), "
+                        "first_seen = COALESCE(MIN(first_seen, ?), first_seen, ?), "
+                        "last_seen = COALESCE(MAX(last_seen, ?), last_seen, ?) WHERE id=?",
+                        (other["watched"], other["first_seen"], other["first_seen"],
+                         other["last_seen"], other["last_seen"], product_id))
+                    conn.execute("DELETE FROM products WHERE id=?", (merged,))
+                conn.execute(
+                    "UPDATE products SET shop=?, shop_id=?, url=COALESCE(?, url), status=?, "
+                    "missed_crawls=0 WHERE id=?", (shop, shop_id, url, LISTED, product_id))
+                conn.commit()
+            except sqlite3.Error:
+                conn.rollback()
+                raise
+        if merged:
+            log.info("%s: linked to %s id %s; the crawl's row for it was merged in",
+                     me["sku"], shop, shop_id)
+        else:
+            log.info("%s: linked to %s id %s", me["sku"], shop, shop_id)
+        return merged
+
+    def page_seen(self, product_id: int, gtin: Optional[str] = None) -> None:
+        """Its product page read cleanly: it exists, whatever the listings say.
+        Resets the absence count (so a product the listings miss is never
+        delisted while its page is live) and keeps the GTIN when the page has it."""
+        with self._write_lock:
+            self.conn.execute(
+                "UPDATE products SET missed_crawls=0, gtin=COALESCE(?, gtin), "
+                "status=CASE WHEN status=? THEN ? ELSE status END WHERE id=?",
+                (gtin, DELISTED, LISTED, product_id))
             self.conn.commit()
 
     def count_absences(self, shop: str, stamp: str, delist_after: int

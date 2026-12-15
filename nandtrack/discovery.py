@@ -31,9 +31,10 @@ the next crawl finds the same. The in-stock pass never decides presence.
 After `delist_after` counted absences in a row a product is delisted; its
 history stays, and seeing it again lists it again under the same row.
 
-Products you had added by hand (sources.json, adapter pages) are linked to
-their tile by URL path the first time it is seen, so their row, history, star
-and alerts carry over.
+Products you had added by hand (sources.json, adapter pages) are linked by
+the shop's own product id, which their product page carries, when that page is
+read - not here, and never by name or URL, which a shop can reuse. A row a
+crawl made first is merged into yours (Database.link_shop_id).
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Pattern, Tuple
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
 from . import classify, scrape
 from .catalog import CATEGORIES
@@ -166,30 +167,6 @@ def read_total_pages(cfg: Config, html: bytes) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
-def url_path(url: str) -> str:
-    return urlparse(url).path.rstrip("/").lower()
-
-
-def links_from_sources(cfg: Config) -> Dict[str, str]:
-    """URL path -> sku for the shop's pages you listed in sources.json."""
-    from .paths import sources_path
-    path = sources_path()
-    if not path.exists():
-        return {}
-    try:
-        products = json.loads(path.read_text(encoding="utf-8")).get("products", {})
-    except (OSError, ValueError, AttributeError):
-        return {}
-    host = (urlparse(cfg.base_url).hostname or "").lower()
-    found = {}
-    for sku, rule in products.items():
-        url = (rule or {}).get("url", "") if isinstance(rule, dict) else ""
-        h = (urlparse(url).hostname or "").lower()
-        if host and (h == host or h.endswith("." + host)):
-            found[url_path(url)] = sku
-    return found
-
-
 def due(db: Database, shop: str, now: Optional[datetime] = None) -> Optional[str]:
     """Which crawl to start now, if any: WEEKLY, DAILY or None."""
     now = now or utcnow()
@@ -246,7 +223,6 @@ class Crawler:
                  wait: Callable[[float, Optional[threading.Event]], bool] = _default_wait,
                  clock: Callable[[], float] = time.monotonic,
                  now: Callable[[], datetime] = utcnow,
-                 links: Optional[Dict[str, str]] = None,
                  rng: Optional[random.Random] = None) -> None:
         self.db = db
         self.rules = rules if rules is not None else scrape.load_rules(retailer)
@@ -256,7 +232,6 @@ class Crawler:
         self._wait = wait
         self._clock = clock
         self._now = now
-        self.links = links if links is not None else links_from_sources(self.cfg)
         self._rng = rng or random.Random()
 
     @property
@@ -484,10 +459,6 @@ class Crawler:
         if existing is not None:
             self._refresh(existing, tile, verdict, stamp, feed)
             return int(existing["id"])
-        linked = self._link(tile, stamp)
-        if linked is not None:
-            entry["linked"] += 1
-            return linked
         if not verdict.tracked:
             return None
         category = verdict.category if verdict.status == classify.CLASSIFIED \
@@ -530,24 +501,10 @@ class Crawler:
                      verdict.category or verdict.status, verdict.reason or "", current)
         self.db.update_discovered(int(row["id"]), fields)
 
-    def _link(self, tile: scrape.ListingTile, stamp: str) -> Optional[int]:
-        sku = self.links.get(url_path(tile.url))
-        if not sku:
-            return None
-        row = self.db.conn.execute("SELECT * FROM products WHERE sku=?", (sku,)).fetchone()
-        if row is None or row["shop_id"]:
-            return None
-        self.db.update_discovered(int(row["id"]), {
-            "shop": self.shop, "shop_id": tile.id, "url": tile.url, "status": LISTED,
-            "first_seen": row["first_seen"] or stamp, "last_seen": stamp, "missed_crawls": 0})
-        log.info("%s: linked your product %s to listing id %s; its history is kept",
-                 self.shop, sku, tile.id)
-        return int(row["id"])
-
 
 def _new_entry(key: str) -> Dict:
     return {"key": key, "pages": None, "fetched": 0, "tiles": 0, "excluded": 0, "unique": 0,
-            "recorded": 0, "new": 0, "linked": 0, "classified": {}, "unclassified": 0,
+            "recorded": 0, "new": 0, "classified": {}, "unclassified": 0,
             "ignored": {}, "examples": {}, "failures": [], "complete": False}
 
 
@@ -584,3 +541,38 @@ def summary(report: Dict) -> str:
                      f"({placed or 'none placed'}; {e['unclassified']} unclassified, "
                      f"{ignored} ignored){'' if e['complete'] else ' - INCOMPLETE'}")
     return "\n".join(lines)
+
+
+def covered_since(db: Database, shop: str) -> Optional[str]:
+    """Stamp of the latest finished crawl. A product whose last_seen is at or
+    after it was priced by that crawl, so its own page need not be polled."""
+    rows = db.crawls(shop, state="done", limit=1)
+    return rows[0]["stamp"] if rows else None
+
+
+def run_due(db: Database, *, budget_seconds: Optional[float] = None,
+            cancel: Optional[threading.Event] = None, force: bool = False,
+            crawler: Optional[Crawler] = None, now: Optional[datetime] = None
+            ) -> Optional[RunResult]:
+    """One step of the schedule: carry a running crawl on, or start the one that
+    is due (with force, a daily one when nothing is due), then run it within the
+    budget. None when there was nothing to do."""
+    crawler = crawler or Crawler(db)
+    if db.running_crawl(crawler.shop) is None:
+        kind = due(db, crawler.shop, now) or (DAILY if force else None)
+        if kind is None:
+            return None
+        crawler.start(kind)
+    return crawler.run(budget_seconds=budget_seconds, cancel=cancel)
+
+
+def progress(db: Database, crawler: "Crawler") -> str:
+    """'weekly crawl: 2 of 6 lists read, 87 pages' while a crawl runs, else ''."""
+    row = db.running_crawl(crawler.shop)
+    if row is None:
+        return ""
+    cursor = json.loads(row["cursor"] or "{}")
+    report = json.loads(row["report"] or "{}")
+    return (f"{row['kind']} crawl: {cursor.get('step', 0)} of "
+            f"{len(crawler.steps(row['kind']))} lists read, "
+            f"{report.get('requests', 0)} pages")

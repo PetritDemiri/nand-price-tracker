@@ -117,6 +117,7 @@ class MainWindow(QMainWindow):
         self.settings_view.changed.connect(self._on_settings_changed)
         self.settings_view.theme_changed.connect(self.apply_theme)
         self.settings_view.notice.connect(self.flash)
+        self.settings_view.crawl_requested.connect(self._crawl_now)
         self._register("settings", self.settings_view)
 
         self.setCentralWidget(central)
@@ -267,7 +268,16 @@ class MainWindow(QMainWindow):
             self.settings, self)
         self.fetcher.cycle_started.connect(lambda: self._set_status("checking"))
         self.fetcher.cycle_finished.connect(self._on_cycle)
+        self.fetcher.catalog_changed.connect(self._on_catalog_changed)
         self.fetcher.start()
+
+    def _crawl_now(self) -> None:
+        self._set_status("checking")
+        self.fetcher.crawl_now()
+
+    def _on_catalog_changed(self) -> None:
+        self.refresh_all()
+        self.settings_view.refresh_crawl_status()
 
     def _manual_poll(self) -> None:
         self._set_status("checking")

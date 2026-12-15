@@ -37,9 +37,14 @@ def pct(new: Optional[float], old: Optional[float]) -> Optional[float]:
     return (new - old) / old * 100.0
 
 
-def _model_params(row) -> dict:
+def _model_params(row) -> Optional[dict]:
+    """The per-product model's inputs; None for a product found in a shop's
+    listings, which has real prices and no modelled baseline."""
+    if row["baseline"] is None:
+        return None
     return {"sku": row["sku"], "category": row["category"],
-            "baseline": float(row["baseline"]), "surge_scale": float(row["surge_scale"])}
+            "baseline": float(row["baseline"]),
+            "surge_scale": float(row["surge_scale"] if row["surge_scale"] is not None else 1.0)}
 
 
 def _noon(day) -> datetime:
@@ -57,7 +62,7 @@ class ProductStat:
     form_factor: str
     interface: str
     watched: bool
-    baseline: float
+    baseline: Optional[float]        # None: found in a shop's listings, no model
     current: Optional[float]
     updated: Optional[datetime]      # when it was observed; None for an estimate
     since_surge: Optional[float]     # % vs the product's (fitted or typed) baseline
@@ -73,7 +78,9 @@ class ProductStat:
     surge_scale: float = 1.0
 
     @property
-    def model_params(self) -> dict:
+    def model_params(self) -> Optional[dict]:
+        if self.baseline is None:
+            return None
         return {"sku": self.sku, "category": self.category,
                 "baseline": self.baseline, "surge_scale": self.surge_scale}
 
@@ -116,7 +123,7 @@ class ChartLayers:
     """What the category chart draws for one product."""
     product_id: int
     name: str
-    baseline: float
+    baseline: Optional[float]
     backdrop: List[Tuple[datetime, float]]                    # the model, context only
     observed: List[Tuple[datetime, float, Optional[bool]]]    # real prices, stock flag
 
@@ -137,11 +144,14 @@ def _model_change(params: dict, days: int) -> Optional[float]:
                market.price_for(params, today - timedelta(days=days)))
 
 
-def _change(params: dict, current: Optional[float], kind: str,
+def _change(params: Optional[dict], current: Optional[float], kind: str,
             observed_then: Optional[float], days: int) -> Tuple[Optional[float], str]:
-    """Observed-to-observed when both ends were seen, otherwise model-to-model."""
+    """Observed-to-observed when both ends were seen, otherwise model-to-model -
+    and nothing at all for a product with no model."""
     if kind == OBSERVED and observed_then:
         return pct(current, observed_then), OBSERVED
+    if params is None:
+        return None, OBSERVED
     return _model_change(params, days), ESTIMATE
 
 
@@ -162,14 +172,19 @@ def product_stats(db: Database, category: Optional[str] = None,
         seen = latest.get(pid)
         if seen:
             updated, current, kind = seen[0], seen[1], OBSERVED
-        else:
+        elif params is not None:
             updated, current, kind = None, market.price_for(params, today), ESTIMATE
+        else:
+            updated, current, kind = None, None, OBSERVED      # listed, no price yet
 
         week, week_kind = _change(params, current, kind, week_then.get(pid), 7)
         month, month_kind = _change(params, current, kind, month_then.get(pid), 30)
 
         if pid in ranges:
             trough, peak = ranges[pid]
+            range_kind = OBSERVED
+        elif params is None:
+            trough = peak = None
             range_kind = OBSERVED
         else:
             trough, peak = market.model_range(params, today)
@@ -185,10 +200,10 @@ def product_stats(db: Database, category: Optional[str] = None,
             form_factor=row["form_factor"] or "",
             interface=row["interface"] or "",
             watched=bool(row["watched"]),
-            baseline=float(row["baseline"]),
+            baseline=params["baseline"] if params else None,
             current=current,
             updated=updated,
-            since_surge=pct(current, float(row["baseline"])),
+            since_surge=pct(current, params["baseline"]) if params else None,
             week=week,
             month=month,
             peak=peak,
@@ -198,7 +213,7 @@ def product_stats(db: Database, category: Optional[str] = None,
             week_kind=week_kind,
             month_kind=month_kind,
             range_kind=range_kind,
-            surge_scale=params["surge_scale"],
+            surge_scale=params["surge_scale"] if params else 1.0,
         ))
     return stats
 
@@ -298,11 +313,12 @@ def chart_layers(db: Database, product_id: int) -> Optional[ChartLayers]:
     if not row:
         return None
     params = _model_params(row)
-    backdrop = [(_noon(day), price) for day, price in market.model_series(params)]
+    backdrop = [(_noon(day), price) for day, price in market.model_series(params)] \
+        if params else []
     return ChartLayers(
         product_id=product_id,
         name=row["name"],
-        baseline=float(row["baseline"]),
+        baseline=params["baseline"] if params else None,
         backdrop=backdrop,
         observed=db.history_marked(product_id),
     )

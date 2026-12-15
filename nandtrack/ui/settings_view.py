@@ -39,6 +39,7 @@ class SettingsView(QWidget):
     changed = Signal()
     theme_changed = Signal(str)
     notice = Signal(str)
+    crawl_requested = Signal()
 
     def __init__(self, db, settings, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -63,6 +64,7 @@ class SettingsView(QWidget):
         layout.addWidget(self._updates_group())
         layout.addWidget(self._appearance_group())
         layout.addWidget(self._notifications_group())
+        layout.addWidget(self._discovery_group())
         layout.addWidget(self._data_group())
         layout.addWidget(self._index_group())
         layout.addWidget(self._alerts_group())
@@ -145,6 +147,62 @@ class SettingsView(QWidget):
         self.threshold.valueChanged.connect(self._save)
         form.addRow("Default alert threshold", self.threshold)
         return box
+
+    def _discovery_group(self) -> QGroupBox:
+        box = QGroupBox("Shop discovery")
+        layout = QVBoxLayout(box)
+        layout.setSpacing(9)
+
+        explain = QLabel(
+            "Find what Gjirafa50 sells from its own category pages, and record a real "
+            "price for every product on each crawl. Once a day the app reads the "
+            "in-stock pages (about 60 page loads, 3 minutes); once a week it reads every "
+            "page (about 260 page loads, 15 minutes), which is how it learns what is out "
+            "of stock or no longer sold. Products you star also have their own page "
+            "read at each check. Nothing is fetched from the shop until you switch this on."
+        )
+        explain.setObjectName("CardFoot")
+        explain.setWordWrap(True)
+        layout.addWidget(explain)
+
+        self.discovery = QCheckBox("Track what Gjirafa50 sells")
+        self.discovery.setChecked(self.settings.discovery)
+        self.discovery.toggled.connect(self._save)
+        layout.addWidget(self.discovery)
+
+        self.crawl_status = QLabel()
+        self.crawl_status.setObjectName("CardFoot")
+        self.crawl_status.setWordWrap(True)
+        layout.addWidget(self.crawl_status)
+
+        row = QHBoxLayout()
+        self.crawl_button = QPushButton("Crawl now")
+        self.crawl_button.clicked.connect(self._crawl_now)
+        row.addWidget(self.crawl_button)
+        row.addStretch(1)
+        layout.addLayout(row)
+
+        self.refresh_crawl_status()
+        return box
+
+    def _crawl_now(self) -> None:
+        self.crawl_requested.emit()
+        self.notice.emit("Crawling Gjirafa50 - progress shows in the status bar")
+
+    def refresh_crawl_status(self) -> None:
+        if not hasattr(self, "crawl_status"):
+            return
+        self.crawl_button.setEnabled(self.discovery.isChecked())
+        rows = self.db.crawls("gjirafa50", limit=1)
+        if not rows:
+            self.crawl_status.setText("Never crawled.")
+            return
+        last = rows[0]
+        when = datetime.fromisoformat(last["stamp"]).astimezone().strftime("%d %b %H:%M")
+        state = {"running": "still running", "abandoned": "abandoned",
+                 "done": "complete" if last["complete"] else "done, some lists incomplete"}
+        self.crawl_status.setText(
+            f"Last crawl: {last['kind']}, started {when} - {state.get(last['state'], last['state'])}.")
 
     def _data_group(self) -> QGroupBox:
         box = QGroupBox("Price sources")
@@ -468,6 +526,8 @@ class SettingsView(QWidget):
         s.notifications = self.notify.isChecked()
         s.notify_threshold_pct = float(self.threshold.value())
         s.use_live_sources = self.live.isChecked()
+        if hasattr(self, "discovery"):
+            s.discovery = self.discovery.isChecked()
         if hasattr(self, "index_provider"):
             s.index_provider = self.index_provider.currentData()
             s.fred_api_key = self.fred_key.text().strip()
@@ -481,6 +541,7 @@ class SettingsView(QWidget):
             s.auto_calibrate = self.auto_calibrate.isChecked()
         s.save()
         self._refresh_source_status()
+        self.refresh_crawl_status()
         self.changed.emit()
 
     def apply_theme(self, theme: str) -> None:

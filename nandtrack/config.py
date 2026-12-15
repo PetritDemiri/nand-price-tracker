@@ -20,13 +20,17 @@ CURRENCIES = {
 @dataclass
 class Settings:
     theme: str = "dark"                  # dark | light
-    poll_minutes: int = 10               # 1..180
+    poll_minutes: int = 60               # 1..180
     currency: str = "EUR"
     notifications: bool = True
     notify_threshold_pct: float = 2.0    # move since last notification
     minimise_to_tray: bool = True
     poll_when_minimised: bool = True
     use_live_sources: bool = False       # requires sources.json
+    # Crawl Gjirafa50's listings for what it sells (daily in-stock pass, weekly
+    # full pass), and read the pages of products you star. Off until you opt in:
+    # nothing is fetched from the shop before then.
+    discovery: bool = False
     default_chart_mode: str = "price"    # price | percent
     log_scale: bool = False
     last_view: str = "dashboard"

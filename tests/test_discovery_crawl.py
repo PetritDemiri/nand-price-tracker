@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlparse
 
 from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
-from nandtrack import discovery, scrape  # noqa: E402
+from nandtrack import discovery, scrape, sources  # noqa: E402
 from nandtrack.db import DELISTED, LISTED, Database  # noqa: E402
 from nandtrack.discovery import DAILY, WEEKLY, Crawler  # noqa: E402
 
@@ -101,7 +101,6 @@ class CrawlTest(unittest.TestCase):
         self.shop = FakeShop()
         self.t = 0.0
         self.when = T0
-        self.links = {}
 
     def tearDown(self) -> None:
         self.db.close()
@@ -118,7 +117,7 @@ class CrawlTest(unittest.TestCase):
             return self.shop.get(url)
 
         return Crawler(self.db, rules or RULES, get=get, wait=wait, clock=lambda: self.t,
-                       now=lambda: self.when, links=self.links)
+                       now=lambda: self.when)
 
     def crawl(self, kind: str, **run):
         c = self.crawler()
@@ -363,21 +362,78 @@ class DelistingTests(CrawlTest):
 
 
 class IdentityTests(CrawlTest):
-    def test_your_product_is_linked_by_url_and_keeps_its_row(self) -> None:
+    def mine(self, sku="nvme-9100pro-1tb", watched=0) -> int:
         pid = self.db.upsert_product({
-            "sku": "nvme-9100pro-1tb", "name": "My Samsung 9100 PRO", "category": "nvme_ssd",
+            "sku": sku, "name": "My Samsung 9100 PRO", "category": "nvme_ssd",
             "brand": "Samsung", "capacity_gb": 1000, "form_factor": "M.2",
             "interface": "PCIe 5.0", "baseline": 250, "surge_scale": 1.0, "custom": 1})
         self.db.insert_prices([(pid, "2026-12-15T05:55:00+00:00", 249.5, "gjirafa50", True)])
-        self.links = {"/ssd-samsung-9100-pro-1tb-pcie-50-nvme-m2": "nvme-9100pro-1tb"}
-        result = self.crawl(DAILY)
-        linked = self.product("300")
-        self.assertEqual(linked["id"], pid)
-        self.assertEqual(linked["name"], "My Samsung 9100 PRO")
+        if watched:
+            self.db.set_watched(pid, True)
+        return pid
+
+    def page_read(self, pid: int, shop_id: str, gtin="8806095811628") -> int:
+        return sources.apply_page_reads(self.db, [(pid, "gjirafa50", shop_id, gtin, None)])
+
+    def test_linked_by_shop_id_before_a_crawl_your_row_is_the_one_priced(self) -> None:
+        pid = self.mine()
+        self.assertEqual(self.page_read(pid, "300"), 1)
+        self.crawl(DAILY)
+        row = self.product("300")
+        self.assertEqual((row["id"], row["name"], row["gtin"]),
+                         (pid, "My Samsung 9100 PRO", "8806095811628"))
         self.assertEqual(len(self.rows("nvme-9100pro-1tb")), 2)
-        self.assertEqual(result.report["in_stock/disk"]["linked"], 1)
         self.assertEqual(self.db.conn.execute(
             "SELECT COUNT(*) FROM products WHERE shop_id='300'").fetchone()[0], 1)
+
+    def test_a_row_the_crawl_made_first_is_merged_into_yours(self) -> None:
+        pid = self.mine()
+        self.crawl(DAILY)
+        crawled = self.product("300")
+        self.assertNotEqual(crawled["id"], pid)
+        self.db.set_watched(int(crawled["id"]), True)
+        self.db.add_alert(int(crawled["id"]), "down", 5, 249.5)
+        self.page_read(pid, "300")
+        row = self.product("300")
+        self.assertEqual(row["id"], pid)
+        self.assertTrue(row["watched"], "the star carries over")
+        self.assertIsNone(self.db.product(int(crawled["id"])))
+        self.assertEqual(len(self.rows("nvme-9100pro-1tb")), 2, "the crawl's price moved over")
+        self.assertEqual([a["product_id"] for a in self.db.alerts()], [pid])
+        self.crawl_again_next_day()
+        self.assertEqual(self.product("300")["id"], pid)
+
+    def crawl_again_next_day(self) -> None:
+        self.when += timedelta(days=1)
+        self.crawl(DAILY)
+
+    def test_a_live_page_the_listings_never_show_is_not_delisted(self) -> None:
+        # The Samsung case: your page (513094) is live but in no category listing.
+        pid = self.mine()
+        self.page_read(pid, "513094")
+        other = self.mine("someone-else", watched=0)
+        self.db.link_shop_id(other, "gjirafa50", "513095")
+        for _ in range(4):
+            self.crawl(WEEKLY)
+            self.page_read(pid, "513094")           # each poll reads its page
+            self.when += timedelta(days=7)
+        self.assertEqual(self.db.product(pid)["status"], LISTED)
+        self.assertEqual(self.db.product(other)["status"], DELISTED,
+                         "no page read and not listed: delisted after 3 crawls")
+
+    def test_two_of_your_products_never_share_an_id(self) -> None:
+        a, b = self.mine("a"), self.mine("b")
+        self.page_read(a, "300")
+        with self.assertLogs("nandtrack.db", "WARNING"):
+            self.page_read(b, "300")
+        self.assertIsNone(self.db.product(b)["shop_id"])
+
+    def test_a_product_tied_to_one_id_is_never_re_linked(self) -> None:
+        pid = self.mine()
+        self.page_read(pid, "300")
+        with self.assertLogs("nandtrack.db", "WARNING"):
+            self.page_read(pid, "301")
+        self.assertEqual(self.db.product(pid)["shop_id"], "300")
 
     def test_a_category_once_given_never_flips(self) -> None:
         self.crawl(DAILY)
@@ -445,7 +501,7 @@ class SamplePageTests(unittest.TestCase):
         path = Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"
         db = Database(str(path))
         try:
-            c = Crawler(db, rules, get=get, wait=lambda s, c: True, links={})
+            c = Crawler(db, rules, get=get, wait=lambda s, c: True)
             c.start(WEEKLY)
             result = c.run()
             self.assertTrue(result.complete, discovery.summary(result.report))

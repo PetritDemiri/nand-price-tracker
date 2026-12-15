@@ -69,6 +69,21 @@
         "missing": "fail",
         "source": "page head (https; the microdata offer url is http)"
       },
+      "id": {
+        "select": "div[data-productid]:not(.product-item)",
+        "attr": "data-productid",
+        "type": "text",
+        "missing": "warn",
+        "source": "the page's own product block (listing tiles carry the same id); links a product by shop id"
+      },
+      "gtin": {
+        "select": "[itemscope][itemtype$='schema.org/Product'] meta[itemprop=gtin]",
+        "attr": "content",
+        "regex": "^(\\d{8,14})$",
+        "type": "text",
+        "missing": "ok",
+        "source": "microdata"
+      },
       "visible_price": {
         "select": "div.prices span[id^='price-value-']:not(.non-discounted-price)",
         "type": "price",

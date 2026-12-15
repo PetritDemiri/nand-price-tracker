@@ -69,7 +69,7 @@ def page(price: str = "249.50", old: str = "295.50", visible: str = "249.50 €"
              f'<meta itemprop="availability" content="{availability}" /></div>'
              if offers else "")
     link = '<link rel="canonical" href="https://gjirafa50.com/test-item" />' if canonical else ""
-    return f"""<html><head>{link}</head><body>
+    return f"""<html><head>{link}</head><body><div data-productid="513094">
       <div class="prices product-price">
         <span class="hidden non-discounted-price price-without-discount-value-1"></span>
         {old_span}
@@ -79,7 +79,7 @@ def page(price: str = "249.50", old: str = "295.50", visible: str = "249.50 €"
         <meta itemprop="name" content="Test item" />
         <div itemprop="brand" itemscope><meta itemprop="name" content="Brand" /></div>
         {offer}
-      </div></body></html>"""
+      </div></div></body></html>"""
 
 
 def tile(pid: str = "1", price: str = "10.50 €", old: str = "", title: bool = True) -> str:

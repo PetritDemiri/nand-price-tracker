@@ -256,6 +256,8 @@ class ProductPage:
     old_price: Optional[float] = None
     stock: str = UNKNOWN
     url: Optional[str] = None
+    id: Optional[str] = None         # the shop's own product id, when the page shows it
+    gtin: Optional[str] = None
     failures: List[ParseFailure] = field(default_factory=list)
 
     @property
@@ -426,6 +428,8 @@ def parse_product(html: Html, rules: Dict, page_url: str = "") -> ProductPage:
         old_price=values.get("old_price"),
         stock=values.get("stock") or UNKNOWN,
         url=values.get("url"),
+        id=values.get("id"),
+        gtin=values.get("gtin"),
         failures=failures,
     )
 

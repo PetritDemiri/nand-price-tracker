@@ -2,11 +2,16 @@
 
 A QObject worker lives on its own QThread so the UI never blocks on a socket.
 It polls every source in turn, writes whatever came back, and reports which
-products moved. Polling continues while the window is minimised or in the tray.
+products moved. With shop discovery on, each poll also carries the crawl
+schedule forward (discovery.run_due): a due crawl runs within the poll's time
+budget and resumes on the next poll if it doesn't finish. Nothing touches the
+network for discovery until you switch it on. Polling continues while the
+window is minimised or in the tray.
 """
 
 from __future__ import annotations
 
+import logging
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -14,8 +19,11 @@ from typing import Dict, List, Optional
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 
+from . import discovery
 from .db import Database
-from .sources import build_sources
+from .sources import apply_page_reads, build_sources
+
+log = logging.getLogger("nandtrack.fetcher")
 
 
 @dataclass
@@ -38,6 +46,7 @@ class FetchWorker(QObject):
 
     finished_cycle = Signal(list, str, str)   # movements, source label, error or ""
     started_cycle = Signal()
+    catalog_changed = Signal()                # a crawl added or re-priced products
 
     def __init__(self, db_path: str, interval_seconds: int, use_live: bool,
                  settings=None) -> None:
@@ -49,6 +58,7 @@ class FetchWorker(QObject):
         self._timer: Optional[QTimer] = None
         self._db: Optional[Database] = None
         self._busy = False
+        self._force_crawl = False
         # Set from the UI thread on shutdown. A queued stop() slot cannot run
         # while poll() is busy on this thread, so the round checks this instead
         # and ends between two products rather than being killed mid-write.
@@ -88,6 +98,38 @@ class FetchWorker(QObject):
     @Slot(bool)
     def set_live(self, use_live: bool) -> None:
         self._use_live = use_live
+
+    @Slot()
+    def crawl_now(self) -> None:
+        """Run a crawl on this poll even if none is due (a daily one, unless the
+        weekly is due anyway)."""
+        self._force_crawl = True
+        self.poll()
+
+    def _discovery_on(self) -> bool:
+        return bool(getattr(self._settings, "discovery", False))
+
+    def _crawl(self) -> str:
+        """Carry the crawl schedule forward; a status note, or ''."""
+        force, self._force_crawl = self._force_crawl, False
+        if self._db is None or not (self._discovery_on() or force):
+            return ""
+        try:
+            crawler = discovery.Crawler(self._db)
+            result = discovery.run_due(self._db, budget_seconds=self._round_budget(),
+                                       cancel=self._cancel, force=force, crawler=crawler)
+        except Exception:                                  # noqa: BLE001
+            log.exception("the crawl could not run")
+            return "the crawl failed - details in nandtrack.log"
+        if result is None:
+            return ""
+        if result.requests:
+            self.catalog_changed.emit()
+        if not result.finished:
+            return discovery.progress(self._db, crawler)
+        if not result.complete:
+            return f"{crawler.shop} {result.kind} crawl done, some lists incomplete"
+        return f"{crawler.shop} {result.kind} crawl done"
 
     # -- work -------------------------------------------------------------
     @Slot()
@@ -143,16 +185,18 @@ class FetchWorker(QObject):
             rows = self._db.products()
             products = [
                 {"id": int(r["id"]), "sku": r["sku"], "category": r["category"],
-                 "baseline": float(r["baseline"]), "surge_scale": float(r["surge_scale"]),
-                 "name": r["name"]}
+                 "name": r["name"], "url": r["url"], "shop": r["shop"],
+                 "shop_id": r["shop_id"], "watched": bool(r["watched"]),
+                 "last_seen": r["last_seen"]}
                 for r in rows
             ]
             previous: Dict[int, float] = {
                 pid: price for pid, (_, price) in self._db.latest_map().items()
             }
             quotes = []
-            live = build_sources(self._use_live)
-            if not live:
+            covered = discovery.covered_since(self._db, "gjirafa50")
+            live = build_sources(self._use_live, self._discovery_on(), covered)
+            if not live and not self._discovery_on():
                 labels.append("No live sources · showing the modelled curve")
             for source in live:
                 if self._cancel.is_set():
@@ -173,6 +217,10 @@ class FetchWorker(QObject):
                     error = str(source.error)
 
             self._db.insert_prices(quotes)
+            for source in live:
+                linked = apply_page_reads(self._db, getattr(source, "page_reads", []))
+                if linked:
+                    labels.append(f"{linked} product(s) linked to their shop listing")
 
             by_name = {p["id"]: p for p in products}
             best: Dict[int, float] = {}
@@ -193,6 +241,12 @@ class FetchWorker(QObject):
             self._db.set_meta("last_poll", datetime.now(timezone.utc).isoformat())
             if self._cancel.is_set():
                 return                              # shutting down: skip the slow extras
+
+            crawl_note = self._crawl()
+            if crawl_note:
+                labels.append(crawl_note)
+            if self._cancel.is_set():
+                return
 
             index_note = self._maybe_refresh_index()
             if index_note:
@@ -217,11 +271,13 @@ class FetchController(QObject):
 
     cycle_finished = Signal(list, str, str)
     cycle_started = Signal()
+    catalog_changed = Signal()
 
     _poll_requested = Signal()
     _stop_requested = Signal()
     _interval_requested = Signal(int)
     _live_requested = Signal(bool)
+    _crawl_requested = Signal()
 
     def __init__(self, db_path: str, interval_seconds: int, use_live: bool,
                  settings=None, parent: Optional[QObject] = None) -> None:
@@ -234,17 +290,22 @@ class FetchController(QObject):
         self.thread.started.connect(self.worker.start)
         self.worker.finished_cycle.connect(self.cycle_finished)
         self.worker.started_cycle.connect(self.cycle_started)
+        self.worker.catalog_changed.connect(self.catalog_changed)
 
         self._poll_requested.connect(self.worker.poll)
         self._stop_requested.connect(self.worker.stop)
         self._interval_requested.connect(self.worker.set_interval)
         self._live_requested.connect(self.worker.set_live)
+        self._crawl_requested.connect(self.worker.crawl_now)
 
     def start(self) -> None:
         self.thread.start()
 
     def poll_now(self) -> None:
         self._poll_requested.emit()
+
+    def crawl_now(self) -> None:
+        self._crawl_requested.emit()
 
     def apply_settings(self, interval_seconds: int, use_live: bool) -> None:
         self._interval_requested.emit(int(interval_seconds))

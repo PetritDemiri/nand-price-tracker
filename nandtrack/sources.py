@@ -34,6 +34,19 @@ An entry with "adapter" is read by the named rules file in nandtrack/rules/
 (see scrape.py) instead of a single selector: name, price, old price, stock and
 canonical URL, each rule checked, and every rule that fails logged.
 
+Which pages a round reads:
+
+* sources.json entries (when "Use sources.json" is on) - except one the last
+  listing crawl already priced: the crawler owns it, and reading its page too
+  would only load the shop twice. A starred one is still read (below).
+* products you starred that a shop lists (when shop discovery is on): their
+  page gives exact stock and the old price between crawls.
+
+Every page read cleanly is reported in `page_reads`, with the shop's own id for
+the product: the fetcher links your products by that id and counts the
+product as present, so one the listings never show is not delisted while its
+page is live.
+
 Write a class with the same three methods to add your own - an affiliate API, a
 price-comparison feed, a CSV your colleague maintains.
 """
@@ -69,6 +82,9 @@ STOCK_FLAGS: Dict[str, Optional[bool]] = {
 }
 
 CURSOR_KEY = "live_cursor"
+
+# (product id, shop, the shop's id for it or None, GTIN or None, canonical URL)
+PageRead = Tuple[int, str, Optional[str], Optional[str], Optional[str]]
 
 
 def _delay_range(config: Dict) -> Tuple[float, float]:
@@ -112,7 +128,13 @@ class HttpSource(PriceSource):
 
     name = "retailer"
 
-    def __init__(self) -> None:
+    def __init__(self, use_config: bool = True, use_watched: bool = False,
+                 covered_since: Optional[str] = None) -> None:
+        self.use_config = use_config
+        self.use_watched = use_watched
+        # Stamp of the latest crawl: a product seen at or after it is priced already.
+        self.covered_since = covered_since
+        self.page_reads: List[PageRead] = []
         self.config: Dict = {}
         self.error: Optional[str] = None
         # Stock as last read from a product page, by sku. Only adapter-read
@@ -144,7 +166,7 @@ class HttpSource(PriceSource):
             self.error = f"sources.json is not valid JSON: {exc}"
 
     def available(self) -> bool:
-        if not self.config.get("products"):
+        if not (self.use_config and self.config.get("products") or self.use_watched):
             return False
         try:
             import requests  # noqa: F401
@@ -179,10 +201,29 @@ class HttpSource(PriceSource):
             self._rules[adapter] = scrape.load_rules(adapter)
         return self._rules[adapter]
 
+    def _covered(self, p: dict) -> bool:
+        return bool(p.get("shop_id") and p.get("last_seen") and self.covered_since
+                    and p["last_seen"] >= self.covered_since)
+
+    def _rule_for(self, p: dict) -> Optional[Dict]:
+        """How to read this product's page this round, or None to leave it."""
+        if self.use_watched and p.get("watched") and p.get("url"):
+            adapter = scrape.adapter_for_url(p["url"])
+            if adapter:
+                configured = (self.config.get("products", {}).get(p["sku"]) or {}) \
+                    if self.use_config else {}
+                return configured if configured.get("url") else \
+                    {"url": p["url"], "adapter": adapter}
+        if not self.use_config:
+            return None
+        rule = self.config.get("products", {}).get(p["sku"]) or {}
+        if not rule.get("url") or self._covered(p):
+            return None
+        return rule
+
     def _ordered(self, products: List[dict]) -> List[dict]:
-        """Mapped products, rotated to start just after the cursor."""
-        rules = self.config.get("products", {})
-        mapped = [p for p in products if (rules.get(p["sku"]) or {}).get("url")]
+        """Products to read, rotated to start just after the cursor."""
+        mapped = [p for p in products if self._rule_for(p)]
         skus = [p["sku"] for p in mapped]
         if self.start_after in skus:
             i = skus.index(self.start_after) + 1
@@ -201,13 +242,13 @@ class HttpSource(PriceSource):
     def fetch(self, products: List[dict]) -> List[PriceQuote]:
         import requests
 
-        rules = self.config.get("products", {})
         timeout = float(self.config.get("timeout", 12))
         headers = {"User-Agent": self.config.get(
             "user_agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NANDTrack/1.0",
         )}
         stamp = datetime.now(timezone.utc).replace(second=0, microsecond=0).isoformat()
+        self.page_reads = []
         quotes: List[PriceQuote] = []
         failures = 0
         requested = False
@@ -217,7 +258,7 @@ class HttpSource(PriceSource):
         stop_reason = ""
         for p in order:
             sku = p["sku"]
-            rule = rules[sku]
+            rule = self._rule_for(p)
             adapter = rule.get("adapter")
             adapter_rules: Optional[Dict] = None
             if adapter:
@@ -281,10 +322,12 @@ class HttpSource(PriceSource):
                           sku, url)
                 return None, False
             self.stock[sku] = page.stock
+            self.page_reads.append((p["id"], adapter_rules["retailer"], page.id, page.gtin,
+                                    page.url))
             # Out-of-stock prices are recorded too, flagged: history keeps
             # them, "cheapest available" leaves them out.
             return (p["id"], stamp, page.price, adapter_rules["retailer"],
-                    STOCK_FLAGS.get(page.stock)), True
+                    STOCK_FLAGS.get(page.stock), page.old_price), True
 
         price = self._extract(response.text, rule)
         if price is None:
@@ -346,9 +389,29 @@ def write_rule(sku: str, url: str, selector: str = "", regex: str = "") -> None:
     path.write_text(json.dumps(config, indent=2), encoding="utf-8")
 
 
-def build_sources(use_live: bool) -> List[PriceSource]:
-    """The live sources to poll - possibly none. The model is never one of them."""
-    if not use_live:
+def apply_page_reads(db, reads: List[PageRead]) -> int:
+    """Act on product pages read cleanly: each product is present (its absence
+    count resets, its GTIN is kept), and one not yet tied to the shop's id is
+    linked by it - merging the row a crawl made for it, if any. Returns links made."""
+    links = 0
+    for product_id, shop, shop_id, gtin, url in reads:
+        db.page_seen(product_id, gtin)
+        if not shop_id:
+            continue
+        row = db.product(product_id)
+        if row is not None and (row["shop"], row["shop_id"]) != (shop, shop_id):
+            db.link_shop_id(product_id, shop, shop_id, url)
+            links += 1
+    return links
+
+
+def build_sources(use_live: bool, discovery: bool = False,
+                  covered_since: Optional[str] = None) -> List[PriceSource]:
+    """The live sources to poll - possibly none. The model is never one of them.
+
+    use_live reads your sources.json; discovery reads the pages of products you
+    starred from a shop's listings. Either one alone is enough."""
+    if not (use_live or discovery):
         return []
-    http = HttpSource()
+    http = HttpSource(use_config=use_live, use_watched=discovery, covered_since=covered_since)
     return [http] if http.available() else []
