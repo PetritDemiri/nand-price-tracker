@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0
 
 Every price the app shows is now one a shop reported. The catalogue is
 discovered from a real shop's listings instead of shipped, and the modelled
