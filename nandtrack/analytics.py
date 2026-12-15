@@ -260,21 +260,22 @@ def category_stats(db: Database) -> List[CategoryStat]:
     return out
 
 
-def movers(db: Database, days: int = 7, limit: int = 8) -> List[Tuple[ProductStat, float]]:
+def movers(db: Database, days: int = 7,
+           limit: int = 8) -> List[Tuple[ProductStat, float, str]]:
     """Biggest moves over the window: real ones first, then the model's, each by size.
 
-    Each change is one kind throughout (see _change), and a model move never
-    outranks a real one however large it is.
+    Returns (stat, change %, kind). Each change is one kind throughout (see
+    _change), and a model move never outranks a real one however large it is.
     """
     then = db.price_between_map(*_window(days))
-    observed: List[Tuple[ProductStat, float]] = []
-    modelled: List[Tuple[ProductStat, float]] = []
+    observed: List[Tuple[ProductStat, float, str]] = []
+    modelled: List[Tuple[ProductStat, float, str]] = []
     for stat in product_stats(db):
         change, kind = _change(stat.model_params, stat.current, stat.current_kind,
                                then.get(stat.id), days)
         if change is None or abs(change) < 0.05:
             continue
-        (observed if kind == OBSERVED else modelled).append((stat, change))
+        (observed if kind == OBSERVED else modelled).append((stat, change, kind))
     for group in (observed, modelled):
         group.sort(key=lambda item: abs(item[1]), reverse=True)
     return (observed + modelled)[:limit]

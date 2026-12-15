@@ -152,11 +152,11 @@ class SettingsView(QWidget):
         layout.setSpacing(9)
 
         explain = QLabel(
-            "Out of the box the app runs on a modelled reconstruction of the "
-            "memory shortage, so the charts work offline and the numbers match "
-            "published contract-price data. Point it at real shops by writing a "
-            "sources.json file; live prices then take priority and are labelled "
-            "with the retailer's name."
+            "Out of the box the app draws a modelled reconstruction of the memory "
+            "shortage, so the charts work offline; its numbers are marked ~ as "
+            "estimates and are never stored. Point it at real shops by writing a "
+            "sources.json file: only what shops report is recorded, it replaces the "
+            "estimate wherever it exists, and the model stays behind it as context."
         )
         explain.setObjectName("CardFoot")
         explain.setWordWrap(True)

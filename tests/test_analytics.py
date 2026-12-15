@@ -126,16 +126,15 @@ class MoversTests(TempDb):
                                (small_real, ago(0.5), 101.0, "shop", True)])   # +1 %
         self.product("model-only")
         rows = analytics.movers(self.db, days=7, limit=10)
-        self.assertEqual(rows[0][0].id, small_real)
+        self.assertEqual((rows[0][0].id, rows[0][2]), (small_real, OBSERVED))
         self.assertAlmostEqual(rows[0][1], 1.0)
-        kinds = [s.week_kind for s, _ in rows]
-        self.assertEqual(kinds, sorted(kinds, key=lambda k: k != OBSERVED))
+        self.assertEqual([kind for _, _, kind in rows[1:]], [ESTIMATE] * (len(rows) - 1))
 
     def test_tiny_moves_are_left_out(self) -> None:
         pid = self.product("flat")
         self.db.insert_prices([(pid, ago(8), 100.0, "shop", True),
                                (pid, ago(0.5), 100.01, "shop", True)])
-        self.assertNotIn(pid, [s.id for s, _ in analytics.movers(self.db)])
+        self.assertNotIn(pid, [s.id for s, _, _ in analytics.movers(self.db)])
 
 
 class SummaryAndChartTests(TempDb):

@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QHeaderView,
 
 from .. import analytics
 from ..catalog import CATEGORIES, CATEGORY_ORDER
-from .charts import PriceChart, epoch
+from .charts import PriceChart, Series, epoch
 from .theme import change_colour, palette
-from .widgets import CategoryCard, StatBlock, format_change, num_font
+from .widgets import (ESTIMATE_CHANGE_TIP, ESTIMATE_INK, ESTIMATE_TIP, CategoryCard,
+                      StatBlock, estimated, format_change, num_font)
 
 
 class Dashboard(QWidget):
@@ -145,12 +146,15 @@ class Dashboard(QWidget):
 
         series = []
         for stat in cats:
+            # The lines are the model's category index; the dots on them are
+            # real shop prices, each as a share of its own product's baseline.
             points = [
                 (datetime.fromisoformat(day + "T12:00:00+00:00"), value * 100.0)
                 for day, value in stat.index_series
             ]
+            dots = [(when, value * 100.0) for when, value in stat.observed_points]
             if points:
-                series.append((stat.label, points, stat.colour))
+                series.append(Series(stat.label, points, stat.colour, dots=dots))
         self.chart.set_money_formatter(lambda v, d=1: f"{v:,.0f}")
         self.chart.set_series(series)
         self.chart.zoom_to_baseline()
@@ -159,61 +163,76 @@ class Dashboard(QWidget):
 
         summary = analytics.portfolio_summary(self.db)
         if summary["now"] and summary["then"]:
+            approx = bool(summary["estimated"])
             colour = change_colour(self.settings.theme, summary["change"])
             self.basket.set(
-                self.settings.money(summary["now"], 0),
+                estimated(self.settings.money(summary["now"], 0), approx),
                 f"was {self.settings.money(summary['then'], 0)} \u00b7 "
-                f"{format_change(summary['change'], 0)} \u00b7 32GB DDR5 + 2TB NVMe + RTX 5070",
+                f"{estimated(format_change(summary['change'], 0), approx)} \u00b7 "
+                "32GB DDR5 + 2TB NVMe + RTX 5070",
                 colour,
             )
+            self.basket.setToolTip(
+                "Includes model estimates for parts no shop has priced yet" if approx
+                else "From the latest shop prices for all three parts")
 
-        self._update_provenance()
+        self._update_provenance(cats)
 
         last = self.db.last_ts()
         worst = max((c.since_surge or 0) for c in cats) if cats else 0
         leader = next((c.label for c in cats if (c.since_surge or 0) == worst), "")
+        approx = any(c.estimated for c in cats)
         self.subtitle.setText(
             f"{leader} has moved furthest since the shortage began \u2014 "
-            f"{format_change(worst, 0)} across {sum(c.count for c in cats)} tracked products"
-            + (f" \u00b7 latest sample {last.astimezone().strftime('%d %b %H:%M')}" if last else "")
+            f"{estimated(format_change(worst, 0), approx)} across "
+            f"{sum(c.count for c in cats)} tracked products \u00b7 "
+            + (f"last shop price {last.astimezone().strftime('%d %b %H:%M')}" if last
+               else "no shop prices yet")
         )
 
-    def _update_provenance(self) -> None:
+    def _update_provenance(self, cats) -> None:
         """Say plainly where the numbers on this chart came from."""
-        base = ("100 = the cheapest price for that product on 1 September 2025. "
-                "Each line is the average across the products tracked in that category.")
         from .. import market
         from ..marketdata import LAST_REPORTED
         feed = self.db.get_meta("index_feed") if market.has_extension() else None
-        observed = sum(1 for n in self.db.observed_counts().values() if n)
-        bits = [base]
-        if feed:
-            bits.append(f"Modelled from published contract pricing to "
-                        f"{LAST_REPORTED.strftime('%d %B %Y')}, then driven by {feed}.")
-        else:
-            bits.append("Modelled throughout from published contract pricing.")
+        source = (f"published contract pricing to {LAST_REPORTED.strftime('%d %B %Y')} "
+                  f"and {feed} since" if feed else "published contract pricing")
+        bits = [f"100 = the September 2025 price. Lines are the modelled category "
+                f"index, from {source}."]
+        observed = sum(c.observed for c in cats)
         if observed:
-            bits.append(f"{observed} product(s) also carry real quotes from your own sources.")
+            bits.append(f"Dots are real shop prices ({observed} product(s) so far), "
+                        "each against its own product's September price.")
+        else:
+            bits.append("No shop prices yet: turn on live sources to put real prices "
+                        "on top of the model.")
+        bits.append("~ marks a model estimate.")
         self.legend_note.setText(" ".join(bits))
 
     def _fill_movers(self) -> None:
         rows = analytics.movers(self.db, days=7, limit=10)
         self.movers.setRowCount(len(rows))
-        for r, (stat, change) in enumerate(rows):
+        for r, (stat, change, kind) in enumerate(rows):
             name = QTableWidgetItem(stat.name)
             name.setData(Qt.UserRole, stat.id)
             name.setToolTip(f"{stat.brand} \u00b7 {stat.interface}\nDouble-click to open the chart")
             dot = QColor(CATEGORIES[stat.category]["colour"])
             name.setForeground(QBrush(dot.lighter(120)))
 
-            price = QTableWidgetItem(self.settings.money(stat.current))
+            price = QTableWidgetItem(estimated(self.settings.money(stat.current), stat.is_estimate))
             price.setFont(num_font(10))
             price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            if stat.is_estimate:
+                price.setForeground(QBrush(QColor(ESTIMATE_INK)))
+                price.setToolTip(ESTIMATE_TIP)
 
-            pct = QTableWidgetItem(format_change(change))
+            model_move = kind == analytics.ESTIMATE
+            pct = QTableWidgetItem(estimated(format_change(change), model_move))
             pct.setFont(num_font(10, QFont.DemiBold))
             pct.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             pct.setForeground(QBrush(QColor(change_colour(self.settings.theme, change))))
+            if model_move:
+                pct.setToolTip(ESTIMATE_CHANGE_TIP)
 
             self.movers.setItem(r, 0, name)
             self.movers.setItem(r, 1, price)

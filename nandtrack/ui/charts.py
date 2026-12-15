@@ -4,12 +4,19 @@ pyqtgraph rather than QtCharts: it draws a year of daily points for a dozen
 overlaid SKUs without dropping frames, and pan/zoom come for free. Wheel zooms,
 drag pans, right-drag scales one axis, and the crosshair reads out the exact
 date and price of the nearest sample.
+
+A series has up to three layers. Its points are the data - real prices on a
+product chart - drawn solid with a marker on each one. Its backdrop is context
+- the modelled curve - drawn thin, dashed and faded behind them, kept out of the
+legend, and read out with a "~". Its dots are extra observations shown as
+points only (the dashboard puts real prices over the model's index this way).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
@@ -32,6 +39,43 @@ def epoch(dt: datetime) -> float:
     return dt.replace(tzinfo=dt.tzinfo or timezone.utc).timestamp()
 
 
+# Within this distance of the cursor a real price is read out; further away
+# the readout falls back to the backdrop and marks it as an estimate.
+READOUT_REACH_SECONDS = 3 * 86400
+# Draw a marker on every real price while there are few enough to see.
+MARKER_LIMIT = 250
+
+
+@dataclass
+class Series:
+    label: str
+    points: Sequence[tuple] = ()                                # (when, value[, in_stock])
+    colour: Optional[str] = None
+    backdrop: Sequence[Tuple[datetime, float]] = ()             # context, never data
+    baseline: Optional[float] = None                            # percent mode's zero
+    dots: Sequence[Tuple[datetime, float]] = ()                 # points-only extras
+
+
+@dataclass
+class _Prepared:
+    xs: List[float]
+    ys: List[float]
+    colour: str
+    stock: List[Optional[bool]]
+    bx: List[float] = field(default_factory=list)
+    by: List[float] = field(default_factory=list)
+    dx: List[float] = field(default_factory=list)
+    dy: List[float] = field(default_factory=list)
+    baseline: Optional[float] = None
+
+    def reference(self) -> Optional[float]:
+        """What percent mode measures from: the baseline, else the first value."""
+        if self.baseline:
+            return self.baseline
+        first = self.ys[0] if self.ys else (self.by[0] if self.by else None)
+        return first or None
+
+
 class PriceChart(QWidget):
     """Overlay chart with price / percent-change modes and a crosshair readout."""
 
@@ -42,8 +86,7 @@ class PriceChart(QWidget):
         self._theme = theme
         self._mode = "price"          # price | percent
         self._log = False
-        self._series: Dict[str, Tuple[List[float], List[float], str]] = {}
-        self._stock: Dict[str, List[Optional[bool]]] = {}   # per point; False = out of stock
+        self._series: Dict[str, _Prepared] = {}
         self._curves: Dict[str, pg.PlotDataItem] = {}
         self._money = lambda v, d=2: f"{v:,.2f}"
 
@@ -117,31 +160,42 @@ class PriceChart(QWidget):
 
     def _relabel_axis(self) -> None:
         c = palette(self._theme)
-        label = "change since baseline (%)" if self._mode == "percent" else "cheapest price"
+        label = "change since 1 Sep 2025 (%)" if self._mode == "percent" else "cheapest price"
         self.plot.setLabel("left", label, color=c["ink_dim"], size="9pt")
 
     # -- data -------------------------------------------------------------
-    def set_series(self, series: Sequence[Tuple[str, Sequence[tuple], Optional[str]]]) -> None:
-        """series: (label, points, colour or None).
+    def set_series(self, series: Sequence[Union[Series, tuple]]) -> None:
+        """Each item is a Series, or a (label, points, colour) tuple.
 
         Points are (datetime, price) or (datetime, price, in_stock). Points with
         in_stock False stay on the line and get a hollow marker.
         """
         self._series.clear()
-        self._stock.clear()
-        for i, (label, points, colour) in enumerate(series):
-            if not points:
+        for i, item in enumerate(series):
+            s = item if isinstance(item, Series) else Series(*item)
+            if not s.points and not s.backdrop:
                 continue
-            xs = [epoch(p[0]) for p in points]
-            ys = [p[1] for p in points]
-            self._series[label] = (xs, ys, colour or SERIES_COLOURS[i % len(SERIES_COLOURS)])
-            self._stock[label] = [p[2] if len(p) > 2 else None for p in points]
+            self._series[s.label] = _Prepared(
+                xs=[epoch(p[0]) for p in s.points],
+                ys=[p[1] for p in s.points],
+                colour=s.colour or SERIES_COLOURS[i % len(SERIES_COLOURS)],
+                stock=[p[2] if len(p) > 2 else None for p in s.points],
+                bx=[epoch(p[0]) for p in s.backdrop],
+                by=[p[1] for p in s.backdrop],
+                dx=[epoch(p[0]) for p in s.dots],
+                dy=[p[1] for p in s.dots],
+                baseline=s.baseline,
+            )
         self._rebuild()
 
     def clear(self) -> None:
         self._series.clear()
-        self._stock.clear()
         self._rebuild()
+
+    def _scaled(self, values: List[float], ref: Optional[float]) -> List[float]:
+        if self._mode == "percent" and ref:
+            return [(v - ref) / ref * 100.0 for v in values]
+        return values
 
     def _rebuild(self) -> None:
         for curve in self._curves.values():
@@ -152,30 +206,56 @@ class PriceChart(QWidget):
         except Exception:                       # pyqtgraph version differences
             pass
 
-        for label, (xs, ys, colour) in self._series.items():
-            values = ys
-            if self._mode == "percent" and ys and ys[0]:
-                values = [(y - ys[0]) / ys[0] * 100.0 for y in ys]
+        panel = palette(self._theme)["panel"]
+        for label, s in self._series.items():
+            ref = s.reference()
+
+            if s.bx:
+                # Context only: unnamed so it stays out of the legend, faded and
+                # dashed so it never reads as data, and underneath everything.
+                faded = QColor(s.colour)
+                faded.setAlpha(90)
+                backdrop = self.plot.plot(
+                    s.bx, self._scaled(s.by, ref),
+                    pen=pg.mkPen(faded, width=1.2, style=Qt.DashLine),
+                    autoDownsample=True,
+                )
+                backdrop.setZValue(-5)
+                self._curves[f"__model__{label}"] = backdrop
+
+            values = self._scaled(s.ys, ref)
+            few = len(s.xs) <= MARKER_LIMIT
+            # Always plotted, even with no points, so the legend names the series.
             curve = self.plot.plot(
-                xs, values, name=label,
-                pen=pg.mkPen(colour, width=1.8),
-                autoDownsample=True,
+                s.xs, values, name=label,
+                pen=pg.mkPen(s.colour, width=1.8),
+                symbol="o" if few else None, symbolSize=5,
+                symbolPen=pg.mkPen(s.colour), symbolBrush=pg.mkBrush(s.colour),
+                autoDownsample=not few,
             )
             self._curves[label] = curve
 
-            flags = self._stock.get(label, [])
-            out = [i for i, flag in enumerate(flags) if flag is False]
+            out = [i for i, flag in enumerate(s.stock) if flag is False]
             if out:
                 # No name: markers stay out of the legend; the note under the
                 # chart explains them.
                 marks = self.plot.plot(
-                    [xs[i] for i in out], [values[i] for i in out],
-                    pen=None, symbol="o", symbolSize=7,
-                    symbolPen=pg.mkPen(colour, width=1.5),
-                    symbolBrush=pg.mkBrush(palette(self._theme)["panel"]),
+                    [s.xs[i] for i in out], [values[i] for i in out],
+                    pen=None, symbol="o", symbolSize=8,
+                    symbolPen=pg.mkPen(s.colour, width=1.5),
+                    symbolBrush=pg.mkBrush(panel),
                 )
                 marks.setZValue(10)
                 self._curves[f"__out__{label}"] = marks
+
+            if s.dx:
+                dots = self.plot.plot(
+                    s.dx, self._scaled(s.dy, ref),
+                    pen=None, symbol="o", symbolSize=6,
+                    symbolPen=pg.mkPen(panel, width=1), symbolBrush=pg.mkBrush(s.colour),
+                )
+                dots.setZValue(12)
+                self._curves[f"__dots__{label}"] = dots
 
         if self._mode == "percent":
             zero = pg.InfiniteLine(pos=0, angle=0, movable=False,
@@ -220,19 +300,32 @@ class PriceChart(QWidget):
 
         lines: List[str] = []
         stamp = ""
-        for label, (xs, ys, _colour) in self._series.items():
-            idx = min(range(len(xs)), key=lambda i: abs(xs[i] - x))
-            value = ys[idx]
-            if self._mode == "percent" and ys[0]:
-                shown = f"{(value - ys[0]) / ys[0] * 100.0:+.1f}%"
+        for label, s in self._series.items():
+            ref = s.reference()
+            idx = min(range(len(s.xs)), key=lambda i: abs(s.xs[i] - x)) if s.xs else None
+            near = idx is not None and (not s.bx or
+                                        abs(s.xs[idx] - x) <= READOUT_REACH_SECONDS)
+            if near:
+                at, value, prefix = s.xs[idx], s.ys[idx], ""
+            elif s.bx:
+                b = min(range(len(s.bx)), key=lambda i: abs(s.bx[i] - x))
+                at, value, prefix = s.bx[b], s.by[b], "~"        # the model, marked
             else:
-                shown = self._money(value)
+                continue
+            if self._mode == "percent" and ref:
+                shown = prefix + f"{(value - ref) / ref * 100.0:+.1f}%"
+            else:
+                shown = prefix + self._money(value)
             name = label if len(label) <= 34 else label[:33] + "\u2026"
-            flags = self._stock.get(label)
-            if flags and flags[idx] is False:
+            if near and s.stock[idx] is False:
                 shown += "  out of stock"
             lines.append(f"{name}  {shown}")
-            stamp = datetime.fromtimestamp(xs[idx], tz=timezone.utc).strftime("%d %b %Y, %H:%M")
+            # A real price is stamped to the minute; a model value is a day.
+            fmt = "%d %b %Y, %H:%M" if near else "%d %b %Y"
+            stamp = datetime.fromtimestamp(at, tz=timezone.utc).strftime(fmt)
+        if not lines:
+            self.readout.hide()
+            return
         text = stamp + "\n" + "\n".join(lines[:10])
         if len(lines) > 10:
             text += f"\n+{len(lines) - 10} more"
