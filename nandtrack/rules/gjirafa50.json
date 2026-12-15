@@ -155,14 +155,26 @@
     ],
     "categories": {
       "ram": {
-        "says": ["^(memorie|moduli?\\s+i\\s+memories|ram)\\b"],
+        "says": ["^(memor(ie|je|ja)|modul[ie]?\\s+(i\\s+|t[eë]\\s+)?(memor\\w*|ram)|set\\s+memorie|ram)\\b"],
         "requires": {"DDR4 or DDR5 generation": "\\bddr\\s?[45]\\b"},
-        "rejects": {"an SSD or memory card": "\\b(ssd|nvme|sdxc|sdhc|microsd(xc|hc)?|usb|flash)\\b|kart[eë]\\s+memorie"},
-        "out_of_scope": {"older (DDR3 or earlier) memory": "\\bddr\\s?[123]\\b"}
+        "rejects": {"an SSD or flash storage": "\\b(ssd|nvme|usb|flash)\\b",
+                    "a laptop SO-DIMM": "\\bso-?dimm\\b|\\blaptop\\w*|\\bnotebook\\b",
+                    "server or ECC memory": "(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b|\\b(rdimm|lrdimm|registered|server\\w*|serverike)\\b"},
+        "out_of_scope": {"older (DDR3 or earlier) memory": "\\bddr\\s?[123][a-z]?\\b",
+                         "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash"}
+      },
+      "ram_sodimm": {
+        "says": ["^(memor(ie|je|ja)|modul[ie]?\\s+(i\\s+|t[eë]\\s+)?(memor\\w*|ram)|set\\s+memorie|ram)\\b"],
+        "requires": {"DDR4 or DDR5 generation": "\\bddr\\s?[45]\\b",
+                     "SO-DIMM or laptop": "\\bso-?dimm\\b|\\blaptop\\w*|\\bnotebook\\b"},
+        "rejects": {"an SSD or flash storage": "\\b(ssd|nvme|usb|flash)\\b",
+                    "server or ECC memory": "(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b|\\b(rdimm|lrdimm|registered|server\\w*|serverike)\\b"},
+        "out_of_scope": {"older (DDR3 or earlier) memory": "\\bddr\\s?[123][a-z]?\\b",
+                         "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash"}
       },
       "gpu": {
         "says": ["^(kartel[eë]|kart[eë]|karta|karte)\\s+grafike\\b", "^vga\\b", "-\\s*graphics card\\s*$"],
-        "requires": {"GPU chip": "\\b(geforce|radeon|quadro)\\b|\\b(rtx|gtx|gt)\\s?-?(pro\\s|a)?\\d{3,4}|\\brx\\s?\\d{3,4}(xtx|xt|gre)?\\b|\\barc\\s?(pro\\s?)?[ab]\\d{2,3}\\b"},
+        "requires": {"GPU chip": "\\b(geforce|radeon|quadro)\\b|\\b(rtx|gtx|gt)\\s?-?(pro\\s|a)?\\d{3,4}|\\brx\\s?\\d{3,4}(xtx|xt|gre)?\\b|\\barc\\s?(pro\\s?)?[ab]\\d{2,3}\\b|\\b(a2|a10|a16|a30|a40|a100|a800|h100|h200|l4|l40s?|t4|t400e?|t600|t1000)\\b|\\br\\d{4}s?\\s+ai\\s+pro\\b"},
         "rejects": {"a laptop or PC": "\\b(laptop|notebook|desktop)\\b",
                     "an accessory": "\\b(mbajt\\w*|bracket|riser|kabllo\\w*|ftoh\\w*|waterblock|backplate|adapter)\\b"}
       },
@@ -183,7 +195,7 @@
     },
     "ignore": {
       "a hard drive": "\\bhdd\\b|^hard\\s?disk\\b",
-      "a memory card": "^kart[eë]\\s+memorie\\b|\\bmicro\\s?sd(xc|hc)?\\b",
+      "a memory card": "^kart[eë](l[eë])?\\s+(e\\s+)?memor\\w*|\\bmicro\\s?sd(xc|hc)?\\b",
       "a cable or adapter": "^(kabllo\\w*|set\\s+kabllor|adapter|p[eë]rshtat[eë]s|konvert(or|ues))\\b",
       "a GPU holder or bracket": "^(mbajt\\w*|kllapa)\\b|\\bbracket\\b",
       "cooling or thermal": "^(ftoh[eë]s|past[eë]\\s+termale|garnitur[eë])\\b",

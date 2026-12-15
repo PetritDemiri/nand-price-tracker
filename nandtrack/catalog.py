@@ -12,13 +12,15 @@ from __future__ import annotations
 from typing import Dict, FrozenSet
 
 CATEGORIES: Dict[str, dict] = {
-    "ram": {"label": "RAM", "blurb": "DDR4 and DDR5 modules", "colour": "#F2994A"},
+    "ram": {"label": "Desktop RAM", "blurb": "DDR4 and DDR5 DIMMs", "colour": "#F2994A"},
+    # Laptop modules are their own category so desktop RAM's figures stay desktop-only.
+    "ram_sodimm": {"label": "Laptop RAM", "blurb": "DDR4 and DDR5 SO-DIMMs", "colour": "#E8C547"},
     "gpu": {"label": "Graphics cards", "blurb": "GDDR6 / GDDR7 board pricing", "colour": "#B47DE8"},
     "sata_ssd": {"label": "SATA SSDs", "blurb": "2.5-inch TLC and QLC drives", "colour": "#4EA8FF"},
     "nvme_ssd": {"label": "NVMe SSDs", "blurb": "M.2 PCIe 4.0 and 5.0 drives", "colour": "#3ECFB0"},
 }
 
-CATEGORY_ORDER = ["ram", "gpu", "sata_ssd", "nvme_ssd"]
+CATEGORY_ORDER = ["ram", "ram_sodimm", "gpu", "sata_ssd", "nvme_ssd"]
 
 # Frozen: the SKUs v1.2 and earlier shipped. Never add to this.
 RETIRED_SKUS: FrozenSet[str] = frozenset({

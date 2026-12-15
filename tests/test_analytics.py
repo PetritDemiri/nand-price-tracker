@@ -178,5 +178,18 @@ class AlertTests(TempDb):
         self.assertEqual([h.product_id for h in hits], [real])
 
 
+
+class LaptopRamModelTests(unittest.TestCase):
+    def test_laptop_ram_follows_the_ram_curve_not_a_fallback(self) -> None:
+        from datetime import date
+        from nandtrack import market
+        for day in (date(2025, 12, 1), date(2026, 6, 1), date(2026, 3, 7)):   # incl. a promo
+            with self.subTest(day=day):
+                self.assertEqual(market.category_index("ram_sodimm", day),
+                                 market.category_index("ram", day))
+        self.assertNotEqual(market.category_index("ram_sodimm", date(2026, 6, 1)),
+                            market.category_index("nvme_ssd", date(2026, 6, 1)))
+
+
 if __name__ == "__main__":
     unittest.main()

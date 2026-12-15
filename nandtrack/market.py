@@ -111,6 +111,15 @@ PROMOS: Dict[str, List[Tuple[date, int, float]]] = {
 }
 
 
+# Categories that share another's market: laptop SO-DIMMs are the same DRAM
+# chips as desktop modules, so they follow RAM's modelled curve and feed.
+MODEL_OF: Dict[str, str] = {"ram_sodimm": "ram"}
+
+
+def model_category(category: str) -> str:
+    return MODEL_OF.get(category, category)
+
+
 def _interp(anchors: Sequence[Tuple[date, float]], day: date) -> float:
     if day <= anchors[0][0]:
         return anchors[0][1]
@@ -140,7 +149,7 @@ def set_extension(extension: Dict[str, List[Tuple[date, float]]]) -> None:
 
 
 def extension_range(category: str) -> Optional[Tuple[date, date]]:
-    points = _EXTENSION.get(category)
+    points = _EXTENSION.get(model_category(category))
     return (points[0][0], points[-1][0]) if points else None
 
 
@@ -154,6 +163,7 @@ def category_index(category: str, day: date, dynamic: bool = True) -> float:
     With dynamic=False you always get the shipped anchors, which is what the
     elasticity fit needs so it is not measuring itself.
     """
+    category = model_category(category)
     if dynamic:
         points = _EXTENSION.get(category)
         if points and day >= points[0][0]:
@@ -163,7 +173,7 @@ def category_index(category: str, day: date, dynamic: bool = True) -> float:
 
 def _promo_factor(category: str, day: date) -> float:
     factor = 1.0
-    for start, days, depth in PROMOS.get(category, []):
+    for start, days, depth in PROMOS.get(model_category(category), []):
         if start <= day < start + timedelta(days=days):
             factor *= depth
     return factor

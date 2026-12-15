@@ -451,7 +451,7 @@ class SamplePageTests(unittest.TestCase):
             self.assertTrue(result.complete, discovery.summary(result.report))
             self.assertEqual(result.report["in_stock/gpu"]["unique"], 213)
             self.assertEqual(result.report["all/gpu"]["unique"], 564)
-            self.assertEqual(result.report["all/gpu"]["classified"].get("gpu"), 501)
+            self.assertEqual(result.report["all/gpu"]["classified"].get("gpu"), 505)
             stock = {r[0]: r[1] for r in db.conn.execute(
                 "SELECT p.shop_id, pr.in_stock FROM prices pr "
                 "JOIN products p ON p.id = pr.product_id")}

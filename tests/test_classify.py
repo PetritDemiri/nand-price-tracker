@@ -33,7 +33,21 @@ PLACED = {
         "Moduli i memories PATRIOT VIPER Venom, DDR5, 32GB (2x16GB), 6000MHz, CL30, XMP 3.0",
         "Ram DDR5 G.Skill Flare X5, 16GB 6000MHz, AMD EXPO, i zi",
         "Memorie G.Skill Trident Z RGB, DDR4, 16 GB, 3600 MHz, CL16, F4-3600C16D-16GTZRC",
+        # Spellings the shop also uses (real names, 2026-12-15 crawl).
+        "Modul memorie G.Skill Flare X5 F5-6000J3038F8GH1-FX5, 8GB DDR5 6000 MT/s",
+        "Memorje operative G.Skill Ripjaws V, DDR4, 16 GB,3600MHz, CL16",
+        "Set memorie për kompjuter G. Skill Trident Z Neo, DDR4, 128GB, 3600MHz, CL18",
+        # "Non ECC" and on-die ECC are ordinary desktop memory.
+        "Memorie RAM Crucial DDR4, 16GB, 3200MHz, Non ECC",
+        "Memorie RAM Silicon Power DDR5 32GB Kit, 4800MHz, DIMM 288-pin, on-die ECC",
+    ],
+    # Laptop modules: their own category, so desktop RAM's figures stay desktop-only.
+    "ram_sodimm": [
         "Ram laptopi Origin Storage 16GB, DDR5 5600MHz, SODIMM",
+        "Memorie RAM Kingston ValueRAM, SODIMM, DDR5, 32 GB, 4800 MHz, CL40",
+        "Memorie për laptop Lexar SODIMM DDR4, 8GB, 3200MHz, CL22",
+        "Module të memories Transcend 32GB DDR5 4800 CL40 SO-DIMM",
+        "Memorja Kingston SO-DIMM DDR5, 16GB, 5600MHz, CL46",
     ],
     "gpu": [
         "Kartelë grafike Palit GeForce RTX 4070 Ti SUPER JetStream OC, 16GB GDDR6X, 8448 CUDA, e zezë",
@@ -42,6 +56,11 @@ PLACED = {
         "Kartelë grafike Intel Arc Pro B50, 16GB, Ray Tracing, e zezë",
         "VGA Zotac RTX5060 8GB Twin Edge OC GDDR7",
         "MSI RTX 5060 8G INSPIRE 2X OC 8GB GDDR7 - Graphics card",
+        # Data-centre and workstation boards, named by chip alone.
+        "Kartelë grafike PNY L40S 48GB GDDR6",
+        "Kartelë grafike NVIDIA A2 16GB GDDR6",
+        "Kartelë grafike HP T400E, 4GB GDDR6",
+        "Kartelë grafike PowerColor R9700S AI PRO 32GB GDDR6, pasive",
     ],
     "nvme_ssd": [
         "SSD Samsung 9100 PRO, 1TB, PCIe 5.0 NVMe M.2",
@@ -86,6 +105,17 @@ NOT_PLACED = {
     "Kartelë grafike AVerMedia Live Gamer 4K (61GC5730A0AS)": (UNCLASSIFIED, "GPU chip"),
     "Memorie RAM Kingston 8GB DDR3 1600MHz": (IGNORED, "DDR3"),
     "Memorie RAM Kingston 16GB, 3200MHz": (UNCLASSIFIED, "DDR4 or DDR5"),
+    "Memorie RAM AFOX SO-DIMM, 8GB, DDR3L, 1333MHz": (IGNORED, "DDR3"),
+    "Memorie RAM CoreParts MMD8804, 16GB DDR3L 1600MHz ECC": (IGNORED, "DDR3"),
+    "Kartë memorje SDHC Intenso 32 GB, Klasa 10": (IGNORED, "memory card"),
+    "Kartë e memories Intenso SDHC, 4 GB, 24 x 32 x 2.1 mm": (IGNORED, "memory card"),
+    "Memorie Imro MicroSDXC, 128 GB": (IGNORED, "memory card"),
+    # Server and ECC modules are not desktop memory: reviewed, never averaged in.
+    "Memorie RAM Lenovo RDIMM, 32GB DDR4, 3200MHz, jeshile": (UNCLASSIFIED, "server or ECC"),
+    "Memorie RAM Synology, 8GB DDR4 2666MHz ECC UDIMM": (UNCLASSIFIED, "server or ECC"),
+    "Memorie RAM Synology D4ES04-4G, 4GB DDR4 ECC SODIMM": (UNCLASSIFIED, "server or ECC"),
+    # Matrox boards: a graphics card, but no chip the rules know - reviewed.
+    "Kartelë grafike Matrox M9120, 512MB DDR2": (UNCLASSIFIED, "GPU chip"),
     "": (UNCLASSIFIED, "no name"),
 }
 
@@ -162,7 +192,8 @@ class AttributeTests(unittest.TestCase):
         self.check("Memorie RAM G.Skill Trident Z Neo 32GB DDR4-3600, i zi",
                    "ram", brand="G.Skill", capacity_gb=32, interface="DDR4-3600")
         self.check("Ram laptopi Origin Storage 16GB, DDR5 5600MHz, SODIMM",
-                   "ram", brand="Origin Storage", form_factor="SO-DIMM")
+                   "ram_sodimm", brand="Origin Storage", form_factor="SO-DIMM",
+                   capacity_gb=16, interface="DDR5-5600")
         # No size in the name: None, not a guess.
         self.check("Memorie RAM Kingston FURY Renegade DDR4 3200 MHz, CL16, DIMM",
                    "ram", capacity_gb=None, interface="DDR4-3200 CL16")
@@ -196,6 +227,11 @@ class AttributeTests(unittest.TestCase):
                    brand="XFX", model="Radeon AI Pro R9700")
         self.check("Kartelë grafike Zotac GeForce GT 710 2GB DDR3", "gpu",
                    model="GT 710", interface="DDR3")
+        self.check("Kartelë grafike PNY L40S 48GB GDDR6", "gpu",
+                   brand="PNY", vendor="NVIDIA", model="L40S", capacity_gb=48)
+        self.check("Kartelë grafike HP T400E, 4GB GDDR6", "gpu", vendor="NVIDIA", model="T400E")
+        self.check("Kartelë grafike PowerColor R9700S AI PRO 32GB GDDR6, pasive", "gpu",
+                   vendor="AMD", model="Radeon AI Pro R9700S")
 
 
 class RulesTests(unittest.TestCase):
@@ -233,6 +269,8 @@ class SampleTests(unittest.TestCase):
     """Every listing tile saved on 2026-12-15. A rule change that moves these
     numbers should be a deliberate one: update them with the reason."""
 
+    maxDiff = None
+
     def test_saved_listings(self) -> None:
         pages = {"gpu": sorted(SAMPLES.glob("discovery/gpu-all-p*.html")),
                  "ram": [SAMPLES / "discovery" / "ram-p1.html"],
@@ -251,16 +289,19 @@ class SampleTests(unittest.TestCase):
         for feed, name in seen.values():
             result = C.classify(name)
             tally[(feed, result.status, result.category)] += 1
-            if result.category and result.category != {"gpu": "gpu", "ram": "ram"}.get(
-                    feed, result.category):
+            if result.category and result.category not in {"gpu": {"gpu"}, "ram": {"ram", "ram_sodimm"}}.get(
+                    feed, {result.category}):
                 self.fail(f"{name!r} from the {feed} listing classified as {result.category}")
             if feed == "disk" and result.status == CLASSIFIED:
                 self.assertNotRegex(name.lower(), r"\bhdd\b|hard ?disk", name)
         self.assertEqual(dict(tally), {
-            ("gpu", CLASSIFIED, "gpu"): 501, ("gpu", IGNORED, None): 53,
-            ("gpu", UNCLASSIFIED, None): 10,
-            ("ram", CLASSIFIED, "ram"): 19, ("ram", IGNORED, None): 3,
-            ("ram", UNCLASSIFIED, None): 1,                      # the washing machine
+            # +4 GPUs: data-centre boards (A2, L40S, T400E, R9700S AI PRO).
+            ("gpu", CLASSIFIED, "gpu"): 505, ("gpu", IGNORED, None): 53,
+            ("gpu", UNCLASSIFIED, None): 6,
+            # The SO-DIMM is laptop RAM; the Viper Venom ECC module awaits review.
+            ("ram", CLASSIFIED, "ram"): 17, ("ram", CLASSIFIED, "ram_sodimm"): 1,
+            ("ram", IGNORED, None): 3,
+            ("ram", UNCLASSIFIED, None): 2,                      # + the washing machine
             ("disk", CLASSIFIED, "nvme_ssd"): 25, ("disk", CLASSIFIED, "sata_ssd"): 10,
             ("disk", IGNORED, None): 13, ("disk", UNCLASSIFIED, None): 4,
         })

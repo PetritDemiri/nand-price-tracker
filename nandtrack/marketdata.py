@@ -33,7 +33,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .catalog import CATEGORY_ORDER
-from .market import ANCHORS, BASELINE_DATE, category_index
+from .market import ANCHORS, BASELINE_DATE, MODEL_OF, category_index
 
 # The last anchor that reflects something somebody actually published. Anything
 # after this in ANCHORS is a tail put there so the curve keeps running, and it
@@ -286,6 +286,8 @@ def refresh(db, settings) -> Tuple[int, str]:
     written = 0
     problems: List[str] = []
     for category in CATEGORY_ORDER:
+        if category in MODEL_OF:
+            continue                    # follows another category's series
         try:
             points = feed.fetch(category)
         except Exception as exc:                        # noqa: BLE001
@@ -314,6 +316,8 @@ def load_into_curve(db) -> Dict[str, str]:
 
     extension: Dict[str, List[Tuple[date, float]]] = {}
     for category in CATEGORY_ORDER:
+        if category in MODEL_OF:
+            continue                    # follows another category's series
         series = db.index_series(category, feed)
         if not series:
             continue

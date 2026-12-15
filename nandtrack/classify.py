@@ -171,7 +171,7 @@ def classify(name: str, rules: Classifier) -> Classification:
         return Classification(UNCLASSIFIED, reason="the product has no name")
 
     passed: List[str] = []
-    claimed: List[Tuple[str, str]] = []           # (category, why it failed)
+    claimed: List[Tuple[str, str]] = []           # (category, what it lacks or mentions)
     outside: List[Tuple[str, str]] = []           # (category, what it is instead)
     refuted: List[str] = []                       # met the requirements, then rejected
     for cat in rules.categories:
@@ -187,9 +187,9 @@ def classify(name: str, rules: Classifier) -> Classification:
             # Had everything it needs and was still ruled out: the most telling reason.
             refuted.append(f"looks like {cat.name} but mentions {rejected[0]}")
         elif missing:
-            claimed.append((cat.name, f"looks like {cat.name} but names no {missing[0]}"))
+            claimed.append((cat.name, f"names no {missing[0]}"))
         elif rejected:
-            claimed.append((cat.name, f"looks like {cat.name} but mentions {rejected[0]}"))
+            claimed.append((cat.name, f"mentions {rejected[0]}"))
         else:
             passed.append(cat.name)
 
@@ -204,13 +204,19 @@ def classify(name: str, rules: Classifier) -> Classification:
             # drive as far as the SSD categories go - confidently not ours.
             return Classification(IGNORED, reason=outside[0][1])
         if refuted:
-            return Classification(UNCLASSIFIED, reason=refuted[0])
-        if len(claimed) > 1:
-            # "Disk SSD GoodRam PX500, 512GB": an SSD, but neither SATA nor NVMe.
-            return Classification(UNCLASSIFIED, reason="looks like "
-                                  + " or ".join(c for c, _ in claimed)
-                                  + " but the name doesn't settle which")
-        return Classification(UNCLASSIFIED, reason=claimed[0][1])
+            # Every category it met and was ruled out of, so the reviewer sees all of
+            # it: "looks like ram but mentions a laptop SO-DIMM; looks like ram_sodimm
+            # but mentions server or ECC memory".
+            return Classification(UNCLASSIFIED, reason="; ".join(refuted))
+        cats = " or ".join(c for c, _ in claimed)
+        gaps = {gap for _, gap in claimed}
+        if len(gaps) == 1:
+            # One thing missing whichever it is - "Memorie RAM ..., 16GB, 3200MHz"
+            # names no DDR generation, desktop or laptop: say that.
+            return Classification(UNCLASSIFIED, reason=f"looks like {cats} but {gaps.pop()}")
+        # "Disk SSD GoodRam PX500, 512GB": an SSD, but neither SATA nor NVMe.
+        return Classification(UNCLASSIFIED, reason=f"looks like {cats} but the name "
+                                                   f"doesn't settle which")
     if outside:
         return Classification(IGNORED, reason=outside[0][1])
     for label, p in rules.ignore:
@@ -249,6 +255,12 @@ _GPU_MODELS = [
      lambda m: " ".join(filter(None, ["RX", m.group(1), (m.group(2) or "").upper() or None]))),
     ("Intel", re.compile(r"\barc\s?(pro\s?)?([ab]\d{2,3})\b", re.I),
      lambda m: "Arc " + ("Pro " if m.group(1) else "") + m.group(2).upper()),
+    # Data-centre and workstation boards, named by chip alone ("PNY L40S", "HP T400E").
+    ("NVIDIA", re.compile(r"\b(a2|a10|a16|a30|a40|a100|a800|h100|h200|l4|l40s?|t4|t400e?"
+                          r"|t600|t1000)\b", re.I),
+     lambda m: m.group(1).upper()),
+    ("AMD", re.compile(r"\b(r\d{4}s?)\s+ai\s+pro\b", re.I),
+     lambda m: f"Radeon AI Pro {m.group(1).upper()}"),
 ]
 _VENDOR_WORDS = [("NVIDIA", re.compile(r"\b(nvidia|geforce|quadro)\b", re.I)),
                  ("AMD", re.compile(r"\b(amd|radeon)\b", re.I)),
@@ -282,7 +294,7 @@ def attributes(name: str, category: Optional[str], rules: Classifier) -> Attribu
     capacity the name doesn't give is None, not a guess."""
     text = normalise(name)
     brand = _brand(text, rules)
-    if category == "ram":
+    if category in ("ram", "ram_sodimm"):
         return _ram(text, brand)
     if category in ("nvme_ssd", "sata_ssd"):
         return _ssd(text, brand, category)
