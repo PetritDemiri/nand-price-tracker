@@ -353,33 +353,48 @@ class Database:
             for r in self.conn.execute(sql)
         }
 
-    def baseline_map(self, ts: str) -> dict:
-        """product_id -> first recorded price at/after `ts`."""
+    def price_between_map(self, oldest: str, newest: str) -> dict:
+        """product_id -> the cheapest price at the latest observation in [oldest, newest].
+
+        Used to find "the price a week ago": a product with nothing reported in
+        that window has no entry, rather than borrowing a reading from another
+        time and calling it a week.
+        """
         sql = """
             SELECT p.product_id AS pid, MIN(p.price) AS price
             FROM prices p
-            JOIN (SELECT product_id, MIN(ts) AS mts FROM prices WHERE ts>=? GROUP BY product_id) m
+            JOIN (SELECT product_id, MAX(ts) AS mts FROM prices
+                  WHERE ts>=? AND ts<=? GROUP BY product_id) m
               ON m.product_id = p.product_id AND m.mts = p.ts
             GROUP BY p.product_id
         """
-        return {int(r["pid"]): float(r["price"]) for r in self.conn.execute(sql, (ts,))}
+        return {int(r["pid"]): float(r["price"])
+                for r in self.conn.execute(sql, (oldest, newest))}
+
+    def range_map(self) -> dict:
+        """product_id -> (lowest, highest) price ever reported."""
+        return {
+            int(r["pid"]): (float(r["lo"]), float(r["hi"]))
+            for r in self.conn.execute(
+                "SELECT product_id pid, MIN(price) lo, MAX(price) hi FROM prices "
+                "GROUP BY product_id")
+        }
+
+    def category_observations(self, category: str) -> List[Tuple[datetime, int, float]]:
+        """(when, product_id, cheapest price) for every observation in a category."""
+        sql = """
+            SELECT pr.ts AS ts, pr.product_id AS pid, MIN(pr.price) AS price
+            FROM prices pr JOIN products p ON p.id = pr.product_id
+            WHERE p.category = ? AND p.active = 1
+            GROUP BY pr.product_id, pr.ts ORDER BY pr.ts
+        """
+        return [(parse_iso(r["ts"]), int(r["pid"]), float(r["price"]))
+                for r in self.conn.execute(sql, (category,))]
 
     def last_ts(self) -> Optional[datetime]:
         """When a source last reported anything; None if nothing ever has."""
         row = self.conn.execute("SELECT MAX(ts) m FROM prices").fetchone()
         return parse_iso(row["m"]) if row and row["m"] else None
-
-    def category_index(self, category: str) -> List[Tuple[str, float]]:
-        """Daily average of each product's price relative to its own baseline."""
-        sql = """
-            SELECT substr(pr.ts,1,10) AS d,
-                   AVG(pr.price / p.baseline) AS idx
-            FROM prices pr
-            JOIN products p ON p.id = pr.product_id
-            WHERE p.category = ? AND p.active = 1 AND p.baseline > 0
-            GROUP BY d ORDER BY d
-        """
-        return [(r["d"], float(r["idx"])) for r in self.conn.execute(sql, (category,))]
 
     # -- external index feed ----------------------------------------------
     def store_index(self, category: str, feed: str,

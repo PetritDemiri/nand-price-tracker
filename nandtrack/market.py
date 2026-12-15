@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import math
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Dict, List, Optional, Sequence, Tuple
 
 BASELINE_DATE = date(2025, 9, 1)
@@ -127,12 +128,15 @@ def _interp(anchors: Sequence[Tuple[date, float]], day: date) -> float:
 # Filled in by marketdata.load_into_curve() when a live index is configured.
 # Empty means the shipped anchors are all there is, which is the offline case.
 _EXTENSION: Dict[str, List[Tuple[date, float]]] = {}
+# Bumped whenever the extension changes, so caches keyed on it can't go stale.
+_GENERATION = 0
 
 
 def set_extension(extension: Dict[str, List[Tuple[date, float]]]) -> None:
     """Hand the curve a data-driven tail. Pass {} to go back to the anchors."""
-    global _EXTENSION
+    global _EXTENSION, _GENERATION
     _EXTENSION = {k: sorted(v) for k, v in (extension or {}).items() if v}
+    _GENERATION += 1
 
 
 def extension_range(category: str) -> Optional[Tuple[date, date]]:
@@ -165,8 +169,14 @@ def _promo_factor(category: str, day: date) -> float:
     return factor
 
 
+@lru_cache(maxsize=1 << 17)
 def _seeded(sku: str, day: date, salt: str = "") -> float:
-    """Deterministic pseudo-random in [0,1) - same SKU and day, same value."""
+    """Deterministic pseudo-random in [0,1) - same SKU and day, same value.
+
+    Cached: the curve is computed on every refresh rather than stored, and this
+    hash is most of its cost. It depends on nothing but its arguments, so the
+    cache never goes stale; 128k entries is a few years of a large catalogue.
+    """
     h = hashlib.sha256(f"{sku}|{day.isoformat()}|{salt}".encode()).digest()
     return int.from_bytes(h[:6], "big") / float(1 << 48)
 
@@ -218,6 +228,26 @@ def model_series(product: dict, start: date = BASELINE_DATE,
         out.append((day, price_for(product, day)))
         day += timedelta(days=1)
     return out
+
+
+def model_range(product: dict, end: Optional[date] = None) -> Tuple[float, float]:
+    """(lowest, highest) modelled price from the baseline date to `end` (today).
+
+    Every view refresh asks for this for every product without real prices, and
+    it takes a whole series to answer, so it is cached on everything the answer
+    depends on: the SKU, category, baseline, trend factor, the day, and the
+    extension generation.
+    """
+    return _model_range(product["sku"], product["category"], float(product["baseline"]),
+                        float(product.get("surge_scale", 1.0)), end or today(), _GENERATION)
+
+
+@lru_cache(maxsize=1024)
+def _model_range(sku: str, category: str, baseline: float, scale: float,
+                 end: date, _generation: int) -> Tuple[float, float]:
+    params = {"sku": sku, "category": category, "baseline": baseline, "surge_scale": scale}
+    values = [p for _, p in model_series(params, BASELINE_DATE, end)]
+    return min(values), max(values)
 
 
 def implied_baseline(category: str, price_today: float, scale: float = 1.0,

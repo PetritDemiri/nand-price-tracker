@@ -92,6 +92,26 @@ class ModelFunctionTests(unittest.TestCase):
     def test_deterministic(self) -> None:
         self.assertEqual(market.model_series(self.PRODUCT), market.model_series(self.PRODUCT))
 
+    def test_cached_range_matches_the_series(self) -> None:
+        values = [p for _, p in market.model_series(self.PRODUCT)]
+        self.assertEqual(market.model_range(self.PRODUCT), (min(values), max(values)))
+
+    def test_cached_range_follows_a_refit(self) -> None:
+        before = market.model_range(self.PRODUCT)
+        refit = dict(self.PRODUCT, baseline=240.0)
+        after = market.model_range(refit)
+        self.assertAlmostEqual(after[1] / before[1], 2.0, delta=0.05)
+
+    def test_cached_range_follows_the_extension(self) -> None:
+        before = market.model_range(self.PRODUCT)
+        try:
+            market.set_extension({"nvme_ssd": [(date(2026, 1, 1), 9.0),
+                                               (market.today(), 9.0)]})
+            self.assertGreater(market.model_range(self.PRODUCT)[1], before[1] * 1.5)
+        finally:
+            market.set_extension({})
+        self.assertEqual(market.model_range(self.PRODUCT), before)
+
 
 if __name__ == "__main__":
     unittest.main()

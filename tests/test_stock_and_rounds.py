@@ -225,30 +225,38 @@ class StockStorageTests(TempDb):
 
 
 class CheapestAvailableTests(TempDb):
+    """Only real prices are "available"; out of stock never wins; estimates never do."""
+
     def setUp(self) -> None:
         super().setUp()
         now = "2026-12-15T00:00:00+00:00"
         self.cheap_out = product(self.db, "cheap-out")
         self.mid_unknown = product(self.db, "mid-unknown")
         self.dear_in = product(self.db, "dear-in")
+        # No observations, and a tiny baseline: its estimate is the lowest number here.
+        self.model_only = product(self.db, "model-only", baseline=1.0)
         self.db.insert_prices([
             (self.cheap_out, now, 50.0, "shop", False),
-            (self.mid_unknown, now, 70.0, "modelled", None),
+            (self.mid_unknown, now, 70.0, "selector-shop", None),   # real, stock unknown
             (self.dear_in, now, 90.0, "shop", True),
         ])
 
-    def test_out_of_stock_never_wins_but_unknown_can(self) -> None:
+    def test_out_of_stock_and_estimates_never_win_but_unknown_stock_can(self) -> None:
         stats = analytics.product_stats(self.db)
         by_id = {s.id: s for s in stats}
         self.assertIs(by_id[self.cheap_out].in_stock, False)
         self.assertIsNone(by_id[self.mid_unknown].in_stock)
+        model = by_id[self.model_only]
+        self.assertTrue(model.is_estimate)
+        self.assertLess(model.current, 50.0)                  # cheapest number on screen...
+        self.assertFalse(model.available)                     # ...but never "available"
         self.assertEqual(analytics.cheapest_available(stats).id, self.mid_unknown)
 
-    def test_category_card_uses_cheapest_available(self) -> None:
+    def test_category_card(self) -> None:
         card = next(c for c in analytics.category_stats(self.db) if c.key == "nvme_ssd")
         self.assertEqual((card.lowest, card.lowest_name), (70.0, "MID-UNKNOWN"))
-        self.assertEqual(card.count, 3)                       # still counted and averaged
-        self.assertAlmostEqual(card.average, 70.0)
+        self.assertEqual((card.count, card.observed), (4, 3))
+        self.assertTrue(card.estimated)                       # the average includes one
 
     def test_nothing_available(self) -> None:
         self.db.insert_prices([
@@ -257,7 +265,11 @@ class CheapestAvailableTests(TempDb):
         ])
         self.assertIsNone(analytics.cheapest_available(analytics.product_stats(self.db)))
         card = next(c for c in analytics.category_stats(self.db) if c.key == "nvme_ssd")
-        self.assertEqual((card.lowest, card.lowest_name), (None, ""))
+        self.assertEqual((card.lowest, card.lowest_name, card.observed), (None, "", 3))
+
+    def test_category_with_no_real_prices(self) -> None:
+        card = next(c for c in analytics.category_stats(self.db) if c.key == "ram")
+        self.assertEqual((card.count, card.observed, card.lowest), (0, 0, None))
 
 
 def product_page(price: str, availability: str = "InStock") -> bytes:
