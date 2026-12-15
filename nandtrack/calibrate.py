@@ -13,6 +13,12 @@ which is linear in `baseline` and `baseline * scale`, so it fits in closed form
 with no solver. One observation pins the baseline against the assumed scale; a
 handful spread over a few weeks pins both, and the typed-in numbers get
 overwritten by measurement.
+
+Everything in `prices` is an observation, so that is all this reads. What it
+writes - the two parameters - is what ties the modelled curve to reality: the
+backdrop drawn behind the real prices, the estimate shown before a product's
+first observation, and the "since September 2025" change, which is measured
+against the fitted baseline.
 """
 
 from __future__ import annotations
@@ -128,15 +134,15 @@ def fit_product(db: Database, product_id: int,
                points=len(points), span_days=span, residual_pct=residual, full=full)
 
 
-def apply_fit(db: Database, fit: Fit, rewrite_history: bool = True) -> None:
-    """Store the fit and, optionally, redraw the modelled history under it."""
+def apply_fit(db: Database, fit: Fit) -> None:
+    """Store the fitted baseline and trend factor.
+
+    That is all: the modelled curve is computed from these two numbers when it
+    is drawn, so it follows the fit at once, and `prices` - which only holds
+    what sources reported - is never touched.
+    """
     db.set_fit(fit.product_id, fit.baseline, fit.scale,
                datetime.now(timezone.utc).isoformat())
-    if not rewrite_history:
-        return
-    from .seed import rebuild_modelled
-
-    rebuild_modelled(db, fit.product_id)
 
 
 def calibrate_all(db: Database, min_days: int = MIN_DAYS) -> List[Fit]:

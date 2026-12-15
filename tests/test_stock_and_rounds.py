@@ -64,17 +64,113 @@ class MigrationTests(unittest.TestCase):
         cols = {r["name"]: r for r in db.conn.execute("PRAGMA table_info(prices)")}
         self.assertIn("in_stock", cols)
         self.assertEqual(cols["in_stock"]["notnull"], 0)            # nullable
-        rows = db.conn.execute("SELECT price, in_stock FROM prices ORDER BY ts").fetchall()
-        self.assertEqual([(r["price"], r["in_stock"]) for r in rows], [(61.5, None), (62.5, None)])
+        # The modelled row is split out; the real quote stays, stock unknown.
+        rows = db.conn.execute("SELECT price, source, in_stock FROM prices").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [(62.5, "shop", None)])
         db.close()
         Database(str(path)).close()                                  # second open is a no-op
+
+
+class SplitMigrationTests(unittest.TestCase):
+    """Modelled rows leave `prices` once, after a backup, and never come back."""
+
+    def make_v1_2(self) -> Path:
+        path = Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"
+        db = Database(str(path))
+        db.conn.execute("DELETE FROM meta WHERE key='prices_observed_only'")   # pre-split state
+        db.conn.commit()
+        pid = product(db, "a")
+        db.insert_prices([
+            (pid, "2026-12-01T12:00:00+00:00", 100.0, "modelled"),
+            (pid, "2026-12-02T12:00:00+00:00", 101.0, "modelled"),
+            (pid, "2026-12-02T12:07:00+00:00", 99.0, "gjirafa50", True),
+        ])
+        db.close()
+        return path
+
+    def test_only_observations_remain_and_a_backup_is_kept(self) -> None:
+        path = self.make_v1_2()
+        db = Database(str(path))
+        rows = db.conn.execute("SELECT source, price, in_stock FROM prices").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("gjirafa50", 99.0, 1)])
+        self.assertEqual(db.get_meta("prices_observed_only"), "1")
+        db.close()
+
+        backup = Path(str(path) + ".pre-split.bak")
+        self.assertTrue(backup.exists())
+        old = sqlite3.connect(backup)
+        self.assertEqual(old.execute("SELECT COUNT(*) FROM prices WHERE source='modelled'")
+                         .fetchone()[0], 2)                          # the way back is intact
+        old.close()
+
+    def test_runs_once(self) -> None:
+        path = self.make_v1_2()
+        Database(str(path)).close()
+        backup = Path(str(path) + ".pre-split.bak")
+        stamp = backup.stat().st_mtime_ns
+        db = Database(str(path))
+        # A row with the legacy name written after the split is not swept again.
+        db.insert_prices([(1, "2026-12-03T00:00:00+00:00", 5.0, "modelled")])
+        db.close()
+        db = Database(str(path))
+        self.assertEqual(db.conn.execute("SELECT COUNT(*) c FROM prices").fetchone()["c"], 2)
+        self.assertEqual(backup.stat().st_mtime_ns, stamp)            # not overwritten
+        db.close()
+
+    def test_fresh_database_needs_no_backup(self) -> None:
+        path = Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"
+        Database(str(path)).close()
+        self.assertFalse(Path(str(path) + ".pre-split.bak").exists())
+
+    def test_no_backup_no_delete(self) -> None:
+        path = self.make_v1_2()
+        real_connect = sqlite3.connect
+
+        def connect(target, *args, **kwargs):
+            if ".pre-split.bak" in str(target):
+                raise sqlite3.OperationalError("disk full")
+            return real_connect(target, *args, **kwargs)
+
+        with mock.patch("nandtrack.db.sqlite3.connect", side_effect=connect), \
+                self.assertLogs("nandtrack.db", "ERROR"):
+            db = Database(str(path))
+        self.assertEqual(db.conn.execute(
+            "SELECT COUNT(*) c FROM prices WHERE source='modelled'").fetchone()["c"], 2)
+        self.assertIsNone(db.get_meta("prices_observed_only"))        # tries again next time
+        db.close()
+
+    def test_a_backup_that_dies_half_way_is_never_trusted(self) -> None:
+        path = self.make_v1_2()
+        real_connect = sqlite3.connect
+
+        def broken_target(target, *args, **kwargs):
+            conn = real_connect(target, *args, **kwargs)
+            if ".pre-split.bak" in str(target):
+                conn.execute("CREATE TABLE junk(x)")                   # a file now exists
+                conn.close()                                           # backup() into it fails
+            return conn
+
+        with mock.patch("nandtrack.db.sqlite3.connect", side_effect=broken_target), \
+                self.assertLogs("nandtrack.db", "ERROR"):
+            Database(str(path)).close()
+        self.assertFalse(Path(str(path) + ".pre-split.bak").exists())
+        self.assertFalse(Path(str(path) + ".pre-split.bak.partial").exists())
+
+        db = Database(str(path))                                       # next start: real backup
+        self.assertEqual(db.conn.execute(
+            "SELECT COUNT(*) c FROM prices WHERE source='modelled'").fetchone()["c"], 0)
+        db.close()
+        old = sqlite3.connect(str(path) + ".pre-split.bak")
+        self.assertEqual(old.execute("SELECT COUNT(*) FROM prices WHERE source='modelled'")
+                         .fetchone()[0], 2)
+        old.close()
 
 
 class StockStorageTests(TempDb):
     def test_four_and_five_field_rows_both_insert(self) -> None:
         pid = product(self.db, "a")
         self.db.insert_prices([
-            (pid, "2026-12-01T00:00:00+00:00", 10.0, "modelled"),
+            (pid, "2026-12-01T00:00:00+00:00", 10.0, "selector-shop"),
             (pid, "2026-12-02T00:00:00+00:00", 11.0, "shop", True),
             (pid, "2026-12-03T00:00:00+00:00", 12.0, "shop", False),
             (pid, "2026-12-04T00:00:00+00:00", 13.0, "shop", None),
@@ -87,10 +183,10 @@ class StockStorageTests(TempDb):
         pid = product(self.db, "a")
         ts = "2026-12-05T10:00:00+00:00"
         self.db.insert_prices([
-            (pid, ts, 100.0, "modelled", None),
+            (pid, ts, 100.0, "selector-shop", None),
             (pid, ts, 90.0, "shop", False),      # cheapest at this moment, out of stock
             (pid, "2026-12-06T10:00:00+00:00", 95.0, "shop", True),
-            (pid, "2026-12-07T10:00:00+00:00", 80.0, "modelled", None),
+            (pid, "2026-12-07T10:00:00+00:00", 80.0, "selector-shop", None),
             (pid, "2026-12-07T10:00:00+00:00", 85.0, "shop", False),
         ])
         marked = [(p, s) for _, p, s in self.db.history_marked(pid)]
@@ -102,10 +198,11 @@ class StockStorageTests(TempDb):
         a, b, c = product(self.db, "a"), product(self.db, "b"), product(self.db, "c")
         self.db.insert_prices([
             (a, "2026-12-01T00:00:00+00:00", 10.0, "shop", False),
-            (a, "2026-12-09T00:00:00+00:00", 10.0, "modelled", None),   # can't mask it
+            # A later quote from a source that reports no stock can't mask it.
+            (a, "2026-12-09T00:00:00+00:00", 10.0, "selector-shop", None),
             (b, "2026-12-01T00:00:00+00:00", 10.0, "shop", False),
             (b, "2026-12-02T00:00:00+00:00", 10.0, "shop", True),       # back in stock
-            (c, "2026-12-01T00:00:00+00:00", 10.0, "modelled", None),   # never checked
+            (c, "2026-12-01T00:00:00+00:00", 10.0, "selector-shop", None),  # never known
         ])
         stock = {pid: flag for pid, (_, flag) in self.db.stock_map().items()}
         self.assertEqual(stock, {a: False, b: True})
@@ -121,7 +218,7 @@ class StockStorageTests(TempDb):
         self.db.insert_prices([
             (a, "2026-12-01T00:00:00+00:00", 10.0, "shop", True),
             (a, "2026-12-02T00:00:00+00:00", 11.0, "shop", False),
-            (a, "2026-12-03T00:00:00+00:00", 12.0, "modelled", None),
+            (a, "2026-12-03T00:00:00+00:00", 12.0, "selector-shop", None),
         ])
         self.assertEqual([(r[3], r[4]) for r in self.db.export_rows([a])],
                          [(10.0, "in_stock"), (11.0, "out_of_stock"), (12.0, "")])

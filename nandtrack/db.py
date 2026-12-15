@@ -1,13 +1,26 @@
-"""SQLite storage. One connection per thread, WAL mode, no ORM."""
+"""SQLite storage. One connection per thread, WAL mode, no ORM.
+
+`prices` holds observations only: what a source actually reported. The
+modelled curve is never stored; market.price_for() computes it on demand.
+"""
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 from .paths import db_path
+
+log = logging.getLogger("nandtrack.db")
+
+# Up to v1.2 the modelled curve was written into `prices` under this source.
+LEGACY_MODELLED_SOURCE = "modelled"
+SPLIT_META_KEY = "prices_observed_only"
+SPLIT_BACKUP_SUFFIX = ".pre-split.bak"
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -121,6 +134,51 @@ class Database:
         if "in_stock" not in price_columns:
             # Existing rows become NULL: nobody checked their stock.
             self.conn.execute("ALTER TABLE prices ADD COLUMN in_stock INTEGER")
+        self._split_out_modelled()
+
+    def _split_out_modelled(self) -> None:
+        """One-off: take the modelled curve out of `prices`.
+
+        Copies the database to prices.db.pre-split.bak first - the only way back
+        to a version that expects modelled rows here - and deletes nothing if
+        that copy cannot be made; it simply tries again on the next start.
+        Called with the write lock held, so it writes meta directly.
+        """
+        done = self.conn.execute(
+            "SELECT value FROM meta WHERE key=?", (SPLIT_META_KEY,)).fetchone()
+        if done and done["value"] == "1":
+            return
+        count = self.conn.execute(
+            "SELECT COUNT(*) c FROM prices WHERE source=?",
+            (LEGACY_MODELLED_SOURCE,)).fetchone()["c"]
+        if count:
+            backup = Path(self.path + SPLIT_BACKUP_SUFFIX)
+            partial = Path(str(backup) + ".partial")
+            try:
+                if not backup.exists():
+                    # Copy to a side file and rename only once it is complete, so
+                    # a backup that died half way can never pass for a real one.
+                    partial.unlink(missing_ok=True)
+                    target = sqlite3.connect(str(partial))
+                    try:
+                        self.conn.commit()
+                        self.conn.backup(target)
+                    finally:
+                        target.close()
+                    partial.replace(backup)
+            except (OSError, sqlite3.Error) as exc:
+                try:
+                    partial.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                log.error("could not back up %s before removing modelled rows (%s); "
+                          "leaving them in place for now", self.path, exc)
+                return
+            self.conn.execute("DELETE FROM prices WHERE source=?", (LEGACY_MODELLED_SOURCE,))
+            log.info("moved %d modelled row(s) out of prices; backup at %s", count, backup)
+        self.conn.execute(
+            "INSERT INTO meta(key,value) VALUES(?, '1') "
+            "ON CONFLICT(key) DO UPDATE SET value='1'", (SPLIT_META_KEY,))
 
     def close(self) -> None:
         conn = getattr(self._local, "conn", None)
@@ -295,14 +353,6 @@ class Database:
             for r in self.conn.execute(sql)
         }
 
-    def price_on_or_after(self, product_id: int, ts: str) -> Optional[float]:
-        row = self.conn.execute(
-            "SELECT MIN(price) p FROM prices WHERE product_id=? AND ts>=? "
-            "AND ts=(SELECT MIN(ts) FROM prices WHERE product_id=? AND ts>=?)",
-            (product_id, ts, product_id, ts),
-        ).fetchone()
-        return float(row["p"]) if row and row["p"] is not None else None
-
     def baseline_map(self, ts: str) -> dict:
         """product_id -> first recorded price at/after `ts`."""
         sql = """
@@ -315,19 +365,9 @@ class Database:
         return {int(r["pid"]): float(r["price"]) for r in self.conn.execute(sql, (ts,))}
 
     def last_ts(self) -> Optional[datetime]:
+        """When a source last reported anything; None if nothing ever has."""
         row = self.conn.execute("SELECT MAX(ts) m FROM prices").fetchone()
         return parse_iso(row["m"]) if row and row["m"] else None
-
-    def daily_series(self, product_id: int) -> List[Tuple[str, float]]:
-        """One point per calendar day (the day's low) - used for sparklines."""
-        return [
-            (r["d"], float(r["p"]))
-            for r in self.conn.execute(
-                "SELECT substr(ts,1,10) d, MIN(price) p FROM prices "
-                "WHERE product_id=? GROUP BY d ORDER BY d",
-                (product_id,),
-            )
-        ]
 
     def category_index(self, category: str) -> List[Tuple[str, float]]:
         """Daily average of each product's price relative to its own baseline."""
@@ -374,22 +414,18 @@ class Database:
             self.conn.execute("DELETE FROM index_points WHERE feed=?", (feed,))
             self.conn.commit()
 
-    # -- observed (non-modelled) prices ------------------------------------
-    def observed(self, product_id: int, exclude: str = "modelled") -> List[Tuple[datetime, float]]:
-        """Real quotes only - what a source actually reported, never the curve."""
-        return [
-            (parse_iso(r["ts"]), float(r["p"]))
-            for r in self.conn.execute(
-                "SELECT ts, MIN(price) p FROM prices WHERE product_id=? AND source<>? "
-                "GROUP BY ts ORDER BY ts", (product_id, exclude))
-        ]
+    # -- observations -----------------------------------------------------
+    def observed(self, product_id: int) -> List[Tuple[datetime, float]]:
+        """Every reported price, cheapest per timestamp. Same as history()."""
+        return self.history(product_id)
 
-    def observed_counts(self, exclude: str = "modelled") -> dict:
+    def observed_counts(self) -> dict:
+        """product_id -> number of distinct days with at least one observation."""
         return {
             int(r["pid"]): int(r["n"])
             for r in self.conn.execute(
                 "SELECT product_id pid, COUNT(DISTINCT substr(ts,1,10)) n FROM prices "
-                "WHERE source<>? GROUP BY product_id", (exclude,))
+                "GROUP BY product_id")
         }
 
     def set_fit(self, product_id: int, baseline: float, scale: float, when: str) -> None:
@@ -398,14 +434,6 @@ class Database:
                 "UPDATE products SET baseline=?, surge_scale=?, fitted=1, fitted_at=? WHERE id=?",
                 (round(baseline, 2), round(scale, 4), when, product_id))
             self.conn.commit()
-
-    def drop_modelled_after(self, day: str, source: str = "modelled") -> int:
-        """Throw away the modelled tail so it can be rewritten against a new curve."""
-        with self._write_lock:
-            cur = self.conn.execute(
-                "DELETE FROM prices WHERE source=? AND ts>=?", (source, day))
-            self.conn.commit()
-        return cur.rowcount or 0
 
     # -- alerts -----------------------------------------------------------
     def alerts(self, enabled_only: bool = True) -> List[sqlite3.Row]:

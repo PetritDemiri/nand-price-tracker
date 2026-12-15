@@ -1,10 +1,10 @@
 """Add a product without touching the code.
 
 You give it a name and what the part costs today; it works the September 2025
-baseline backwards off the category curve, writes the product, and backfills a
-year of history so the new line starts where every other line starts. If you
-also paste a shop URL it registers the scraping rule, so the part picks up live
-prices on the next poll.
+baseline backwards off the category curve and writes the product. Its modelled
+history is computed from that baseline when it is drawn, so the new line starts
+where every other line starts. If you also paste a shop URL it registers the
+scraping rule, so the part picks up real prices on the next poll.
 """
 
 from __future__ import annotations
@@ -210,16 +210,15 @@ class AddProductDialog(QDialog):
                 if self.price_when.currentData() == "today" else "")
         self.preview.setText(
             f"Starts from {money(values['baseline'])} on 1 September 2025{tail}. "
-            f"About {days} days of history will be filled in so it lines up with "
-            f"everything else."
+            f"The modelled curve behind it covers all {days} days since, so it lines "
+            f"up with everything else; real prices replace the estimate as they arrive."
         )
 
     def _accept(self) -> None:
         values = self._values()
         if not values["name"] or self.db.sku_exists(values["sku"]):
             return
-        from ..seed import backfill          # imported late to avoid a cycle
-
+        # Nothing to backfill: the modelled history is computed when it is drawn.
         self.db.upsert_product(values)
         row = self.db.conn.execute(
             "SELECT id FROM products WHERE sku=?", (values["sku"],)).fetchone()
@@ -227,7 +226,6 @@ class AddProductDialog(QDialog):
             self.reject()
             return
         self.created_id = int(row["id"])
-        backfill(self.db)
         if self.watch.isChecked():
             self.db.set_watched(self.created_id, True)
         if self.live_group.isChecked() and self.url.text().strip():

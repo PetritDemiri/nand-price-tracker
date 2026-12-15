@@ -1,9 +1,8 @@
-"""Where live prices come from.
+"""Where observed prices come from.
 
-Two sources ship with the app:
-
-ModelledSource   Always available. Continues the shipped curve to the current
-                 minute so the dashboard visibly ticks without any network.
+Every source here reports what a shop actually asks. The modelled curve is not
+a source: it is never written to the database, and market.py computes it when it
+is drawn. With no live source configured a poll fetches nothing.
 
 HttpSource       Reads sources.json from the data directory and scrapes real
                  retailer pages you nominate. Nothing is hard-coded to a
@@ -50,7 +49,6 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 from . import scrape
-from .market import intraday_price
 from .paths import sources_path
 from .scrape import to_float as _to_float
 
@@ -98,23 +96,6 @@ class PriceSource:
 
     def describe(self) -> str:
         return self.name
-
-
-class ModelledSource(PriceSource):
-    """Offline ticker that follows the shipped surge curve."""
-
-    name = "modelled"
-
-    def fetch(self, products: List[dict]) -> List[PriceQuote]:
-        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-        stamp = now.isoformat()
-        quotes: List[PriceQuote] = []
-        for p in products:
-            quotes.append((p["id"], stamp, intraday_price(p, now), self.name, None))
-        return quotes
-
-    def describe(self) -> str:
-        return "Modelled curve (offline)"
 
 
 class HttpSource(PriceSource):
@@ -366,9 +347,8 @@ def write_rule(sku: str, url: str, selector: str = "", regex: str = "") -> None:
 
 
 def build_sources(use_live: bool) -> List[PriceSource]:
-    sources: List[PriceSource] = [ModelledSource()]
-    if use_live:
-        http = HttpSource()
-        if http.available():
-            sources.insert(0, http)
-    return sources
+    """The live sources to poll - possibly none. The model is never one of them."""
+    if not use_live:
+        return []
+    http = HttpSource()
+    return [http] if http.available() else []

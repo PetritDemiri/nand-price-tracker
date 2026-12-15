@@ -1,4 +1,4 @@
-"""The price curves behind the backfilled history.
+"""The modelled price curves drawn behind the real data.
 
 NANDTrack ships with a modelled reconstruction of the memory shortage rather
 than scraped retailer archives, because no free public API serves a year of
@@ -21,16 +21,18 @@ receipt:
     launch price to 4,300 in June 2026 and past 5,000 by September; RTX 5080
     from 1,199 to about 1,595; RX 9070 XT from 599 to about 1,037.
 
-Everything written by this module is tagged with the source name "modelled" in
-the database, and the UI labels it as such. Live points fetched later carry the
-name of the retailer they came from, so the two never get confused.
+Nothing this module computes is ever stored. The curve is a pure function of a
+product's baseline and trend factor, the anchors below and any live index
+extension, so it is computed when it is drawn: the database only holds what a
+retailer actually reported, and the UI marks every modelled number as an
+estimate.
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
 BASELINE_DATE = date(2025, 9, 1)
@@ -197,13 +199,25 @@ def price_for(product: dict, day: date) -> float:
     return _retail_round(max(raw, 1.0))
 
 
-def intraday_price(product: dict, when: datetime) -> float:
-    """A live-looking quote: the day's modelled price plus a small tick."""
-    day = when.date()
-    base = price_for(product, day)
-    slot = when.hour * 6 + when.minute // 10
-    wobble = (_seeded(product["sku"], day, f"h{slot}") - 0.5) * 0.012
-    return _retail_round(base * (1.0 + wobble))
+def today() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+def today_estimate(product: dict) -> float:
+    """The model's price for today - an estimate, never an observation."""
+    return price_for(product, today())
+
+
+def model_series(product: dict, start: date = BASELINE_DATE,
+                 end: Optional[date] = None) -> List[Tuple[date, float]]:
+    """(day, modelled price) for every day in [start, end]; end defaults to today."""
+    end = end or today()
+    out: List[Tuple[date, float]] = []
+    day = start
+    while day <= end:
+        out.append((day, price_for(product, day)))
+        day += timedelta(days=1)
+    return out
 
 
 def implied_baseline(category: str, price_today: float, scale: float = 1.0,
@@ -218,13 +232,3 @@ def implied_baseline(category: str, price_today: float, scale: float = 1.0,
     scaled = 1.0 + (idx - 1.0) * float(scale)
     return max(price_today / max(scaled, 0.01), 0.01)
 
-
-def daily_points(product: dict, start: date, end: date) -> List[Tuple[str, float]]:
-    """(ISO timestamp, price) for every day in [start, end], stamped at 12:00 UTC."""
-    out: List[Tuple[str, float]] = []
-    day = start
-    while day <= end:
-        ts = datetime.combine(day, time(12, 0), tzinfo=timezone.utc).isoformat()
-        out.append((ts, price_for(product, day)))
-        day += timedelta(days=1)
-    return out

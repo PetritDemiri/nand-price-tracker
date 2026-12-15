@@ -113,16 +113,11 @@ class FetchWorker(QObject):
         written, problem = marketdata.refresh(self._db, settings)
         if not written:
             return ""
+        # Installing the extension is all it takes: the curve is computed when
+        # it is drawn, so there is no stored history to redraw.
         report = marketdata.load_into_curve(self._db)
         if not report:
             return ""
-
-        # Only redraw the modelled tail when the feed genuinely moved it.
-        signature = "|".join(f"{k}:{v}" for k, v in sorted(report.items()))
-        if signature != (self._db.get_meta("index_signature") or ""):
-            from .seed import refresh_tail
-            refresh_tail(self._db, marketdata.LAST_REPORTED)
-            self._db.set_meta("index_signature", signature)
         return self._db.get_meta("index_feed") or "index"
 
     def _maybe_calibrate(self) -> int:
@@ -156,7 +151,10 @@ class FetchWorker(QObject):
                 pid: price for pid, (_, price) in self._db.latest_map().items()
             }
             quotes = []
-            for source in build_sources(self._use_live):
+            live = build_sources(self._use_live)
+            if not live:
+                labels.append("No live sources · showing the modelled curve")
+            for source in live:
                 if self._cancel.is_set():
                     break
                 try:
