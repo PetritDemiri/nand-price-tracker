@@ -59,8 +59,16 @@ this build you should know before you trust a number on screen.
 No free public API serves a year of per-SKU retail history. PCPartPicker has no
 public API and blocks scrapers, Keepa charges for one, and Amazon and Newegg
 both forbid scraping in their terms. So `nandtrack/market.py` reconstructs the
-period from published contract-price data instead, and every point it writes is
-tagged `modelled` in the database and labelled as such in the status bar.
+period from published contract-price data instead.
+
+The model and real prices are kept apart. The database stores only what a shop
+actually reported; the modelled curve is computed when it is drawn and is never
+written down. Where a product has a real price, that is the number you see, and
+the model is drawn behind it as a faded dashed line for context. Where it has
+none yet, the model's estimate stands in and is marked with **~** (dim, with a
+tooltip saying so). An estimate never counts as in stock, never fires an alert,
+and is never mixed with a real price in one figure: a week's change is real to
+real when both ends were seen, otherwise model to model, and marked.
 
 The curves are anchored to real figures:
 
@@ -115,22 +123,24 @@ have arrived from your own sources, the app fits
     price = baseline × (1 + scale × (index − 1))
 
 against them and replaces both numbers with measured ones. Products whose
-figures came from measurement rather than assumption are marked with ◉ in the
-tables.
+model has been fitted rather than assumed are marked with ◉ in the tables.
 
 Separating the starting price from the trend factor needs the curve to have
 moved while the app was watching — a few percent is enough. On a flat month it
 corrects the price, leaves the trend alone, and says so rather than returning a
-confident wrong answer. Modelled points get redrawn under the new parameters;
-observed prices are never touched, so a re-fit can't quietly rewrite something
-a retailer actually reported.
+confident wrong answer. The fit only stores the two numbers: the backdrop
+curve, the estimates shown before a product's first real price, and the
+"since September 2025" change all follow it at once, and the stored prices are
+never touched, so a re-fit can't rewrite something a retailer reported.
 
 ## Wiring up real prices
 
 Settings → Price sources → **Create a starter sources.json**, then fill in URLs
-for the shops you actually buy from. Live quotes take priority over the model,
-get stored alongside it, and are labelled with the retailer's name in the status
-bar. `sources.example.json` in this folder shows the format:
+for the shops you actually buy from. Real quotes are the only thing stored,
+replace the model's estimate wherever they exist, and are labelled with the
+retailer's name in the status bar. With no live sources a poll fetches nothing
+and the status bar says the app is showing the modelled curve.
+`sources.example.json` in this folder shows the format:
 
 ```json
 {
@@ -181,7 +191,10 @@ out-of-stock price is still recorded — it is what the shop is asking — but i
 is flagged: the price table marks it with ⊘, the chart draws a hollow marker on
 those points, CSV exports carry a `stock` column, and "cheapest available" on
 the dashboard cards and category summaries leaves it out. A pre-order counts as
-out of stock. Products whose stock has never been checked count as available.
+out of stock. A real price from a source that does not report stock counts as
+available; a model estimate never does. A card reads "none in stock" when every
+real price in the category is out of stock, and "model only" when there are no
+real prices yet.
 
 Polling rounds are paced (2–3 seconds between Gjirafa50 requests) and capped
 at three quarters of the polling interval. When a round runs out of time it
@@ -203,17 +216,19 @@ a CSV a colleague maintains — write a class with `available()`, `fetch()` and
 ## What's in the window
 
 **Dashboard** — one card per category with the current average, the cheapest
-tracked product, the change since 1 September 2025 and a sparkline; a combined
-index chart where 100 is each product's own baseline price; the ten products
-that moved most this week; and what a mid-range build's memory bill now costs
-against what it cost a year ago.
+product in stock, the change since 1 September 2025 and a sparkline; a combined
+chart of the modelled category index (100 = September 2025) with real prices as
+dots on it; the ten products that moved most this week, real moves first; and
+what a mid-range build's memory bill now costs against what it cost a year ago.
 
 **Category views** (RAM, graphics cards, SATA SSDs, NVMe SSDs) — a sortable
 table with filters for brand, capacity and form factor, and a chart that
-overlays every row you select, up to ten at once. Switch between absolute price
-and percentage change, turn on a log scale, drag to pan, scroll to zoom, and
-hover for the exact price and date of the nearest sample. Export the selection
-as CSV or save the chart as a PNG.
+overlays every row you select, up to ten at once: real prices solid with a
+marker on each, the modelled curve dashed and faded behind them. Switch between
+absolute price and change since September 2025, turn on a log scale, drag to
+pan, scroll to zoom, and hover for the nearest real price (or the model's value,
+marked ~, where there is none close by). Export the real prices as CSV or save
+the chart as a PNG.
 
 **Watchlist** — the products you starred, same view.
 
@@ -223,7 +238,9 @@ currency symbol, notifications, live sources, and your armed alerts.
 Alerts: select one product, press *Alert me when this moves*, and set a
 percentage. It fires a Windows notification when the price moves that far from
 where it was when you set it, then re-arms from the new price — so a drifting
-price notifies you once per threshold crossed rather than once per poll.
+price notifies you once per threshold crossed rather than once per poll. Alerts
+only watch real prices; a product with only a model estimate needs a live
+source first.
 
 ---
 
@@ -232,29 +249,29 @@ price notifies you once per threshold crossed rather than once per poll.
 ```
 run.py                  launcher
 nandtrack/
-  app.py                startup, first-run backfill, splash
+  app.py                startup: open the database, load the catalogue, show the window
   paths.py              where data lives (%APPDATA%\NANDTrack)
   config.py             settings, saved as JSON in %APPDATA%
-  db.py                 SQLite: products, prices, alerts (WAL, one conn per thread)
+  db.py                 SQLite: products, real prices only, alerts (WAL, one conn per thread)
   catalog.py            the 29 tracked SKUs and their September 2025 baselines
-  market.py             the surge curves and where each anchor comes from
+  market.py             the modelled curves, computed on demand, and their anchors
   marketdata.py         FRED / CSV index feeds that carry the curve past its anchors
   calibrate.py          fits baseline and trend factor from observed prices
-  seed.py               first-run backfill, and the top-up on every later launch
-  sources.py            ModelledSource and HttpSource, both pluggable
+  seed.py               loads the catalogue into the database on every launch
+  sources.py            HttpSource and the plug-in point for other real sources
   scrape.py             rule-driven extraction: loads rules, logs every miss
   rules/gjirafa50.json  Gjirafa50 extraction rules (data, overridable)
   logsetup.py           nandtrack.log in %APPDATA%, rotated at 1 MB
   fetcher.py            QThread worker, polls on a timer, reports what moved
   alerts.py             threshold rules
-  analytics.py          category stats, movers, index series
+  analytics.py          what each view shows: real price or marked estimate, never mixed
   ui/
     theme.py            palette and Qt stylesheet for both themes
     widgets.py          sparkline, category card, change pill
     charts.py           pyqtgraph chart: overlay, crosshair, log/percent modes
     dashboard.py        the landing view
     category.py         table + chart, used for all four categories and the watchlist
-    add_product.py      the Add product dialog: back-solves the baseline, backfills
+    add_product.py      the Add product dialog: back-solves the baseline from today's price
     settings_view.py    settings and alert management
     main_window.py      shell, navigation, status strip, tray
 ```
@@ -265,14 +282,23 @@ ticker, because on this screen a rising line is the bad news. Prices and
 percentages are set in a tabular monospace so decimal points line up down a
 column; everything else uses the system UI face.
 
-Backfilling a year of daily history for 29 products takes about a tenth of a
-second and lands at roughly 11,000 rows, and pyqtgraph draws ten overlaid
-year-long series without dropping frames. The database grows by 29 rows per
-poll, so at the default ten-minute interval that's about 1.5 MB a month.
+Nothing is built on first launch. The modelled curve for the whole catalogue is
+computed on the first refresh of the day in about a third of a second and
+cached until the day, a fit or the index feed changes it; after that a refresh
+takes a few tens of milliseconds. The database grows only by real quotes - one
+row per product per shop per poll - and pyqtgraph draws ten overlaid year-long
+series without dropping frames.
+
+Databases from v1.2 and earlier held the model's points in the same table as
+real prices. On first start the app copies the database to
+`prices.db.pre-split.bak` and then removes those points, once; real prices are
+kept as they are. If the copy cannot be made, nothing is removed and it tries
+again next time. To go back to v1.2, restore that file.
 
 Network failures, unreadable pages, a missing `sources.json` and a read-only
-profile are all handled quietly: the app falls back to the modelled curve, says
-so in the status bar, and keeps the charts up.
+profile are all handled quietly: the charts keep showing the model, the status
+bar says why there are no new real prices, and nothing is made up to fill the
+gap.
 
 ---
 
@@ -280,9 +306,10 @@ so in the status bar, and keeps the charts up.
 
 Press **Add product** in any category view. Give it a name and what the part
 costs today, and it works the September 2025 baseline backwards off that
-category's curve, then backfills a year of history so the new line starts where
-every other line starts. Paste a shop URL in the optional live-price box and it
-registers the scraping rule for you as well.
+category's curve; its modelled history follows from that, so the new line
+starts where every other line starts. Paste a shop URL in the optional
+live-price box and it registers the scraping rule for you as well, and real
+prices replace the estimate as they arrive.
 
 Products you add yourself can be removed again with the **Remove** button next
 to it. The ones that ship with the app can't — they're rebuilt from
@@ -298,7 +325,7 @@ _p("nvme-990evo-1tb", "Samsung 990 EVO 1TB", "nvme_ssd",
 
 `baseline` is what it cost on 1 September 2025; `surge_scale` is how hard it
 rides its category curve — `1.0` tracks it exactly, `0.5` moves half as far
-above the baseline, `1.9` nearly twice as far. Restart, and history is
-backfilled for the new entry automatically.
+above the baseline, `1.9` nearly twice as far. Restart, and the new entry has
+its modelled history like every other.
 
 Licence: MIT. Do what you like with it.

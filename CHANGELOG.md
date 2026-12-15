@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **Real prices and the model are stored apart.** The price table holds only
+  what shops reported; the modelled curve is computed when it is drawn and
+  never written. Previously the model wrote a point for every product on every
+  poll, so within minutes of a real quote the model's value had replaced it as
+  "the current price".
+- Where a product has a real price, that is what is shown, with the model drawn
+  faded and dashed behind it. Where it has none, the model's estimate stands in,
+  marked ~ in the tables, cards, movers and memory bill.
+- A 7- or 30-day change is real to real when both ends were seen, otherwise
+  model to model and marked; the two are never mixed. "Since September 2025"
+  is measured against the product's (fitted) baseline.
+- "Cheapest available", alerts and calibration only ever use real prices.
+  Alerts on products with no real price stay silent (before, they could fire on
+  the model's noise); asking for one explains that it needs a live source.
+- First launch no longer builds a year of history, and the startup splash is
+  gone. The database only grows by real quotes.
+- A re-fit stores the new baseline and trend factor and nothing else; the curve
+  follows at once.
+- Upgrading: on first start an older database is copied to
+  `prices.db.pre-split.bak`, then its modelled rows are removed, once. Nothing
+  is removed if the copy fails. v1.2 opening a migrated database will see only
+  the real prices; restore the backup to go back.
+- The category table keeps product names readable (they collapsed to "..."
+  next to the wider numbers) and scrolls sideways in a narrow window.
 - Gjirafa50 adapter: name, current price, old price, stock and canonical URL
   from product pages (schema.org microdata first, price cross-checked against
   the visible price), and product tiles from category pages. Tile stock is
