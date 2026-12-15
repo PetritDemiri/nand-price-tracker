@@ -15,7 +15,6 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import calibrate, market, sources  # noqa: E402
 from nandtrack.db import Database  # noqa: E402
-from nandtrack.seed import ensure_catalog  # noqa: E402
 
 
 def price_rows(db: Database) -> int:
@@ -31,9 +30,8 @@ class TempDb(unittest.TestCase):
 
 
 class NothingWritesTheModelTests(TempDb):
-    def test_catalogue_writes_products_and_no_prices(self) -> None:
-        ensure_catalog(self.db)
-        self.assertEqual(self.db.product_count(), 29)
+    def test_a_fresh_database_ships_no_products_and_no_prices(self) -> None:
+        self.assertEqual(self.db.product_count(), 0)        # products are discovered
         self.assertEqual(price_rows(self.db), 0)
         self.assertIsNone(self.db.last_ts())                # nothing observed yet
 

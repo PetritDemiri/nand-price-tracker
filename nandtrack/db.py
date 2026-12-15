@@ -22,32 +22,62 @@ LEGACY_MODELLED_SOURCE = "modelled"
 SPLIT_META_KEY = "prices_observed_only"
 SPLIT_BACKUP_SUFFIX = ".pre-split.bak"
 
+# The catalogue is discovered from what shops list, not shipped. Databases from
+# before that had baseline/surge_scale NOT NULL; the products table is rebuilt
+# once (after a backup) to this layout, and the shipped products are retired.
+DISCOVERY_BACKUP_SUFFIX = ".pre-discovery.bak"
+RETIRED_META_KEY = "builtins_retired"
+
+# Product status: `listed` - a shop lists it (or a product you added yourself);
+# `delisted` - gone from the shop's listings; `retired` - shipped by an older
+# version, hidden, kept so history and a downgrade still work.
+LISTED, DELISTED, RETIRED = "listed", "delisted", "retired"
+
+PRODUCTS_TABLE = """
+CREATE TABLE IF NOT EXISTS {name} (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    sku           TEXT UNIQUE NOT NULL,
+    name          TEXT NOT NULL,
+    category      TEXT NOT NULL,
+    brand         TEXT NOT NULL DEFAULT '',
+    capacity_gb   INTEGER,
+    form_factor   TEXT,
+    interface     TEXT,
+    baseline      REAL,                 -- products you added, and retired ones only
+    surge_scale   REAL,
+    watched       INTEGER NOT NULL DEFAULT 0,
+    active        INTEGER NOT NULL DEFAULT 1,
+    custom        INTEGER NOT NULL DEFAULT 0,
+    fitted        INTEGER NOT NULL DEFAULT 0,
+    fitted_at     TEXT,
+    shop          TEXT,                 -- the shop that lists it, e.g. gjirafa50
+    shop_id       TEXT,                 -- that shop's own product id
+    url           TEXT,
+    status        TEXT NOT NULL DEFAULT 'listed',
+    first_seen    TEXT,
+    last_seen     TEXT,
+    missed_crawls INTEGER NOT NULL DEFAULT 0,
+    gtin          TEXT,
+    UNIQUE (shop, shop_id)
+);
+"""
+
+# Columns a pre-discovery products table can have, in the order they are copied.
+_LEGACY_PRODUCT_COLUMNS = ("id", "sku", "name", "category", "brand", "capacity_gb",
+                           "form_factor", "interface", "baseline", "surge_scale",
+                           "watched", "active", "custom", "fitted", "fitted_at")
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
-
-CREATE TABLE IF NOT EXISTS products (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    sku         TEXT UNIQUE NOT NULL,
-    name        TEXT NOT NULL,
-    category    TEXT NOT NULL,
-    brand       TEXT NOT NULL,
-    capacity_gb INTEGER,
-    form_factor TEXT,
-    interface   TEXT,
-    baseline    REAL NOT NULL,          -- street price on the baseline date
-    surge_scale REAL NOT NULL DEFAULT 1.0,
-    watched     INTEGER NOT NULL DEFAULT 0,
-    active      INTEGER NOT NULL DEFAULT 1,
-    custom      INTEGER NOT NULL DEFAULT 0
-);
-
+""" + PRODUCTS_TABLE.format(name="products") + """
 CREATE TABLE IF NOT EXISTS prices (
     product_id INTEGER NOT NULL,
     ts         TEXT NOT NULL,           -- ISO-8601, UTC
     price      REAL NOT NULL,
     source     TEXT NOT NULL,
     in_stock   INTEGER,                 -- 1 buyable now, 0 not, NULL unknown
+    old_price  REAL,                    -- the crossed-out price, when discounted
     PRIMARY KEY (product_id, ts, source),
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
@@ -134,51 +164,136 @@ class Database:
         if "in_stock" not in price_columns:
             # Existing rows become NULL: nobody checked their stock.
             self.conn.execute("ALTER TABLE prices ADD COLUMN in_stock INTEGER")
+        if "old_price" not in price_columns:
+            self.conn.execute("ALTER TABLE prices ADD COLUMN old_price REAL")
         self._split_out_modelled()
+        if self._rebuild_products():
+            self._retire_builtins()
+
+    def _meta_done(self, key: str) -> bool:
+        row = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return bool(row and row["value"] == "1")
+
+    def _mark_done(self, key: str) -> None:
+        # Called with the write lock held, so this writes meta directly.
+        self.conn.execute(
+            "INSERT INTO meta(key,value) VALUES(?, '1') "
+            "ON CONFLICT(key) DO UPDATE SET value='1'", (key,))
+
+    def _backup_once(self, suffix: str, why: str) -> bool:
+        """Copy the database to <path><suffix> unless that copy already exists.
+
+        Written to a side file and renamed only once complete, so a backup that
+        died half way can never pass for a real one. False if it could not be
+        made: the caller then changes nothing and tries again next start.
+        """
+        backup = Path(self.path + suffix)
+        partial = Path(str(backup) + ".partial")
+        try:
+            if not backup.exists():
+                partial.unlink(missing_ok=True)
+                target = sqlite3.connect(str(partial))
+                try:
+                    self.conn.commit()
+                    self.conn.backup(target)
+                finally:
+                    target.close()
+                partial.replace(backup)
+            return True
+        except (OSError, sqlite3.Error) as exc:
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError:
+                pass
+            log.error("could not back up %s before %s (%s); leaving it as it is for now",
+                      self.path, why, exc)
+            return False
 
     def _split_out_modelled(self) -> None:
         """One-off: take the modelled curve out of `prices`.
 
-        Copies the database to prices.db.pre-split.bak first - the only way back
-        to a version that expects modelled rows here - and deletes nothing if
-        that copy cannot be made; it simply tries again on the next start.
-        Called with the write lock held, so it writes meta directly.
+        Backs up to prices.db.pre-split.bak first - the only way back to a
+        version that expects modelled rows here - and deletes nothing if that
+        copy cannot be made; it simply tries again on the next start.
         """
-        done = self.conn.execute(
-            "SELECT value FROM meta WHERE key=?", (SPLIT_META_KEY,)).fetchone()
-        if done and done["value"] == "1":
+        if self._meta_done(SPLIT_META_KEY):
             return
         count = self.conn.execute(
             "SELECT COUNT(*) c FROM prices WHERE source=?",
             (LEGACY_MODELLED_SOURCE,)).fetchone()["c"]
         if count:
-            backup = Path(self.path + SPLIT_BACKUP_SUFFIX)
-            partial = Path(str(backup) + ".partial")
-            try:
-                if not backup.exists():
-                    # Copy to a side file and rename only once it is complete, so
-                    # a backup that died half way can never pass for a real one.
-                    partial.unlink(missing_ok=True)
-                    target = sqlite3.connect(str(partial))
-                    try:
-                        self.conn.commit()
-                        self.conn.backup(target)
-                    finally:
-                        target.close()
-                    partial.replace(backup)
-            except (OSError, sqlite3.Error) as exc:
-                try:
-                    partial.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                log.error("could not back up %s before removing modelled rows (%s); "
-                          "leaving them in place for now", self.path, exc)
+            if not self._backup_once(SPLIT_BACKUP_SUFFIX, "removing modelled rows"):
                 return
             self.conn.execute("DELETE FROM prices WHERE source=?", (LEGACY_MODELLED_SOURCE,))
-            log.info("moved %d modelled row(s) out of prices; backup at %s", count, backup)
-        self.conn.execute(
-            "INSERT INTO meta(key,value) VALUES(?, '1') "
-            "ON CONFLICT(key) DO UPDATE SET value='1'", (SPLIT_META_KEY,))
+            log.info("moved %d modelled row(s) out of prices; backup at %s%s",
+                     count, self.path, SPLIT_BACKUP_SUFFIX)
+        self._mark_done(SPLIT_META_KEY)
+
+    def _rebuild_products(self) -> bool:
+        """One-off: bring a pre-discovery products table to the current layout.
+
+        SQLite cannot relax NOT NULL in place, so the table is rebuilt the way
+        its documentation prescribes: new table, copy, drop, rename - with
+        foreign keys off, or dropping the old table would cascade-delete every
+        price and alert. Row ids are copied, so prices and alerts still point
+        at the right products. Backs up first; if that fails nothing changes.
+        True when the table is in the current layout.
+        """
+        columns = [r["name"] for r in self.conn.execute("PRAGMA table_info(products)")]
+        if "status" in columns:
+            return True
+        if not self._backup_once(DISCOVERY_BACKUP_SUFFIX, "rebuilding the products table"):
+            return False
+        copied = ", ".join(c for c in _LEGACY_PRODUCT_COLUMNS if c in columns)
+        conn = self.conn
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=OFF")    # only takes effect outside a transaction
+        try:
+            conn.execute("BEGIN")
+            conn.execute("DROP TABLE IF EXISTS products_rebuild")
+            conn.execute(PRODUCTS_TABLE.format(name="products_rebuild"))
+            conn.execute(f"INSERT INTO products_rebuild ({copied}) "
+                         f"SELECT {copied} FROM products")
+            conn.execute("DROP TABLE products")
+            conn.execute("ALTER TABLE products_rebuild RENAME TO products")
+            broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if broken:
+                raise sqlite3.IntegrityError(f"{len(broken)} dangling reference(s)")
+            conn.commit()
+        except sqlite3.Error as exc:
+            conn.rollback()
+            log.error("could not rebuild the products table (%s); left as it was", exc)
+            return False
+        finally:
+            conn.execute("PRAGMA foreign_keys=ON")
+        log.info("rebuilt the products table for discovery; backup at %s%s",
+                 self.path, DISCOVERY_BACKUP_SUFFIX)
+        return True
+
+    def _retire_builtins(self) -> None:
+        """One-off: hide the products older versions shipped in catalog.py.
+
+        Nobody sells them where this app looks, so they could never have a real
+        price. Their rows stay - status `retired`, inactive, alerts disabled -
+        so nothing that points at them breaks. A product you added yourself is
+        never retired, even if it reused one of those SKUs.
+        """
+        if self._meta_done(RETIRED_META_KEY):
+            return
+        from .catalog import RETIRED_SKUS          # plain data; no import cycle
+        marks = ",".join("?" * len(RETIRED_SKUS))
+        skus = sorted(RETIRED_SKUS)
+        ids = [r["id"] for r in self.conn.execute(
+            f"SELECT id FROM products WHERE custom=0 AND sku IN ({marks})", skus)]
+        if ids:
+            id_marks = ",".join("?" * len(ids))
+            self.conn.execute(
+                f"UPDATE products SET status=?, active=0 WHERE id IN ({id_marks})",
+                [RETIRED, *ids])
+            self.conn.execute(
+                f"UPDATE alerts SET enabled=0 WHERE product_id IN ({id_marks})", ids)
+            log.info("retired %d built-in product(s)", len(ids))
+        self._mark_done(RETIRED_META_KEY)
 
     def close(self) -> None:
         conn = getattr(self._local, "conn", None)
@@ -235,10 +350,6 @@ class Database:
             ).fetchone()
             return int(row["id"])
         return 0
-
-    def skus(self) -> set:
-        """Every SKU in the database, whatever its state."""
-        return {r["sku"] for r in self.conn.execute("SELECT sku FROM products")}
 
     def products(self, category: Optional[str] = None, watched_only: bool = False) -> List[sqlite3.Row]:
         sql = "SELECT * FROM products WHERE active=1"

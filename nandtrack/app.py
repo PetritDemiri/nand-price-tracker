@@ -1,7 +1,7 @@
-"""Start-up: open the database, load the catalogue, then show the window.
+"""Start-up: open the database, then show the window.
 
-Nothing has to be built first. The modelled history is computed when it is
-drawn, so first launch is as quick as every other.
+Nothing has to be built first, and nothing is shipped: products come from what
+the shop lists, and the modelled curve is computed when it is drawn.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from . import APP_NAME, ORG_NAME, VERSION
 from .config import Settings
 from .db import Database
-from .seed import ensure_catalog
 from .ui.main_window import MainWindow, app_icon
 from .ui.theme import stylesheet
 
@@ -40,7 +39,6 @@ def main() -> int:
 
     try:
         db = Database()                       # also migrates older databases in place
-        ensure_catalog(db)
     except Exception as exc:                  # noqa: BLE001
         QMessageBox.critical(None, APP_NAME,
                              f"The price database could not be opened.\n\n{exc}")
