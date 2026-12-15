@@ -26,6 +26,9 @@ exports/
 # Your own retailer URLs - keep them out of the repo
 sources.json
 
+# Raw retailer HTML saved for selector work
+samples/
+
 # Editors and OS
 .vscode/
 .idea/
