@@ -191,13 +191,15 @@ class CategoryCard(QFrame):
         self.pill.set_value(stat.since_surge)
         self.spark.set_values([v for _, v in stat.index_series])
         self.spark._colour = stat.colour
-        cheapest = money(stat.lowest, 0) if stat.lowest else "\u2014"
+        # Short enough to stay on one line; the tooltip carries the detail.
+        in_stock = f"{money(stat.lowest, 0)} in stock" if stat.lowest else "none in stock"
         week = format_change(stat.week)
         self.foot.setText(
-            f"{stat.count} tracked \u00b7 cheapest available {cheapest} \u00b7 {week} this week"
+            f"{stat.count} tracked \u00b7 {in_stock} \u00b7 {week} this week"
         )
         self.foot.setToolTip(
-            f"Cheapest available: {stat.lowest_name}" if stat.lowest_name
+            f"Cheapest available: {stat.lowest_name} at {money(stat.lowest)}"
+            if stat.lowest_name
             else "Nothing in this category is in stock at the last check")
         self.value.setToolTip("Average of the cheapest current price for each tracked product")
 
