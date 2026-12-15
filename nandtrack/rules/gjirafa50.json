@@ -115,5 +115,65 @@
         "check": {"greater_than": "price", "on_fail": "drop"}
       }
     }
+  },
+
+  "classify": {
+    "_notes": [
+      "Never guess (see nandtrack/classify.py). A category needs: a 'says' pattern",
+      "(what the name states it is - Albanian names lead with the type), every",
+      "'requires' check, and no 'rejects'. Exactly one category must pass, or the",
+      "product is unclassified and kept out of every average until reviewed.",
+      "'out_of_scope' and 'ignore' only ever drop things; they never place one.",
+      "Weak words such as 'rpm' appear only in rejects: a washing machine",
+      "('Lavatrice ... 1200rpm') sat in the RAM listing on 2026-12-15.",
+      "Labels are shown to the reviewer: 'looks like ram but names no <requires label>'."
+    ],
+    "categories": {
+      "ram": {
+        "says": ["^(memorie|moduli?\\s+i\\s+memories|ram)\\b"],
+        "requires": {"DDR4 or DDR5 generation": "\\bddr\\s?[45]\\b"},
+        "rejects": {"an SSD or memory card": "\\b(ssd|nvme|sdxc|sdhc|microsd(xc|hc)?|usb|flash)\\b|kart[eë]\\s+memorie"},
+        "out_of_scope": {"older (DDR3 or earlier) memory": "\\bddr\\s?[123]\\b"}
+      },
+      "gpu": {
+        "says": ["^(kartel[eë]|kart[eë]|karta|karte)\\s+grafike\\b", "^vga\\b", "-\\s*graphics card\\s*$"],
+        "requires": {"GPU chip": "\\b(geforce|radeon|quadro)\\b|\\b(rtx|gtx|gt)\\s?-?(pro\\s|a)?\\d{3,4}|\\brx\\s?\\d{3,4}(xtx|xt|gre)?\\b|\\barc\\s?(pro\\s?)?[ab]\\d{2,3}\\b"},
+        "rejects": {"a laptop or PC": "\\b(laptop|notebook|desktop)\\b",
+                    "an accessory": "\\b(mbajt\\w*|bracket|riser|kabllo\\w*|ftoh\\w*|waterblock|backplate|adapter)\\b"}
+      },
+      "nvme_ssd": {
+        "says": ["\\bssd\\b", "\\bnvme\\b"],
+        "requires": {"NVMe or PCIe interface": "\\bnvme\\b|\\bpci[\\s-]?e|pci express"},
+        "rejects": {"a hard drive": "\\bhdd\\b|hard\\s?dis[kc]|\\d\\s?rpm\\b",
+                    "SATA as well": "\\bsata"},
+        "out_of_scope": {"an external drive or enclosure": "\\b(external|portable|usb|enclosure|box)\\b|i\\s+jasht[eë]m"}
+      },
+      "sata_ssd": {
+        "says": ["\\bssd\\b"],
+        "requires": {"SATA interface": "\\bsata"},
+        "rejects": {"a hard drive": "\\bhdd\\b|hard\\s?dis[kc]|\\d\\s?rpm\\b",
+                    "NVMe or PCIe as well": "\\bnvme\\b|\\bpci[\\s-]?e|pci express"},
+        "out_of_scope": {"an external drive or enclosure": "\\b(external|portable|usb|enclosure|box)\\b|i\\s+jasht[eë]m"}
+      }
+    },
+    "ignore": {
+      "a hard drive": "\\bhdd\\b|^hard\\s?disk\\b",
+      "a memory card": "^kart[eë]\\s+memorie\\b|\\bmicro\\s?sd(xc|hc)?\\b",
+      "a cable or adapter": "^(kabllo\\w*|set\\s+kabllor|adapter|p[eë]rshtat[eë]s|konvert(or|ues))\\b",
+      "a GPU holder or bracket": "^(mbajt\\w*|kllapa)\\b|\\bbracket\\b",
+      "cooling or thermal": "^(ftoh[eë]s|past[eë]\\s+termale|garnitur[eë])\\b",
+      "another PC component": "^(procesor|motherboard|pllak[eë]\\s+am[eë])\\b",
+      "a peripheral": "^(monitor\\w*|speakerfon|switch|usb|hub|lexues|kuti)\\b"
+    },
+    "brands": [
+      "ASUS", "MSI", "Gigabyte", "Zotac", "Palit", "XFX", "Sapphire", "PowerColor",
+      "ASRock", "Inno3D", "PNY", "Gainward", "KFA2", "Galax", "Arktek", "Manli", "Biostar",
+      "AFOX", "Sparkle", "Leadtek", "Onix", "Dell", "HP",
+      "Kingston", "Corsair", "G.Skill", "Crucial", "ADATA", "Patriot", "GoodRam",
+      "TeamGroup", "Lexar", "Origin Storage", "Samsung", "Western Digital", "WD",
+      "SanDisk", "Seagate", "Toshiba", "Verbatim", "Silicon Power", "Hiksemi", "Hynix",
+      "Apacer", "KLEVV", "Transcend", "Intenso", "Lenovo",
+      "NVIDIA", "AMD", "Intel"
+    ]
   }
 }

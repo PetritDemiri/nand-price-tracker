@@ -154,6 +154,13 @@ def validate(rules: Dict) -> None:
         if not isinstance(rules["listing"].get("item"), str):
             raise RulesError("listing: 'item' must be a selector")
         _validate_fields(rules["listing"].get("fields"), "listing", allow_self=True)
+    if "classify" in rules:
+        from . import classify                    # pure; imports nothing of ours
+        from .catalog import CATEGORIES
+        try:
+            classify.build(rules, set(CATEGORIES))
+        except classify.ClassifyRulesError as exc:
+            raise RulesError(str(exc)) from None
 
 
 def _read_json(path: Path) -> Dict:

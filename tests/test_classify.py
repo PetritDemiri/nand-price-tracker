@@ -1,0 +1,270 @@
+"""Classifying shop products by name: positive evidence only, never a guess.
+
+The inline names are real Gjirafa50 tile names from 2026-12-15 and run
+anywhere. The sample test reads every listing page saved in samples/
+(gitignored) and skips without them.
+
+Run from the project root:  python -m unittest discover -s tests -t .
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import unittest
+from collections import Counter
+from pathlib import Path
+
+from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+
+from nandtrack import classify, scrape  # noqa: E402
+from nandtrack.catalog import CATEGORIES  # noqa: E402
+from nandtrack.classify import CLASSIFIED, IGNORED, UNCLASSIFIED  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES = Path(os.environ.get("NANDTRACK_SAMPLES", ROOT / "samples"))
+
+RULES = scrape.load_rules("gjirafa50")
+C = classify.build(RULES, set(CATEGORIES))
+
+PLACED = {
+    "ram": [
+        "Memorie RAM Kingston FURY Beast, 16GB DDR5 5600MT/s, Kit 2x8GB, e zezë",
+        "Moduli i memories PATRIOT VIPER Venom, DDR5, 32GB (2x16GB), 6000MHz, CL30, XMP 3.0",
+        "Ram DDR5 G.Skill Flare X5, 16GB 6000MHz, AMD EXPO, i zi",
+        "Memorie G.Skill Trident Z RGB, DDR4, 16 GB, 3600 MHz, CL16, F4-3600C16D-16GTZRC",
+        "Ram laptopi Origin Storage 16GB, DDR5 5600MHz, SODIMM",
+    ],
+    "gpu": [
+        "Kartelë grafike Palit GeForce RTX 4070 Ti SUPER JetStream OC, 16GB GDDR6X, 8448 CUDA, e zezë",
+        "Kartë grafike XFX Mercury AMD Radeon RX 9060 XT OC Gaming, 16GB",
+        "Kartelë grafike Asrock Challenger RX9070XT 16GB",
+        "Kartelë grafike Intel Arc Pro B50, 16GB, Ray Tracing, e zezë",
+        "VGA Zotac RTX5060 8GB Twin Edge OC GDDR7",
+        "MSI RTX 5060 8G INSPIRE 2X OC 8GB GDDR7 - Graphics card",
+    ],
+    "nvme_ssd": [
+        "SSD Samsung 9100 PRO, 1TB, PCIe 5.0 NVMe M.2",
+        "Disk Silicon Power P34A60 M.2, 512GB, PCI Express SLC NVMe",
+        "Disk SSD HYNIX PC801, 512GB, PCIe 4.0",
+        "Dysk SSD SanDisk Green SN3000 500GB M.2 2280 PCI-E x4 Gen4 NVMe (WDS500G4G0E)",
+    ],
+    "sata_ssd": [
+        "Disk SSD Samsung 870 EVO 1TB, 2.5\", SATA 6 Gbps",
+        # Starts like RAM ("Memorie"), but the SSD word rules RAM out.
+        "Memorie SSD Kingston A400 240 GB SATA3 2.5″ – 500/350 MB/s, TLC, 80 TBW",
+        "Disk SSD Hiksemi (Hikvision) HS-SSD-E100 128Gb – 2.5″ SATA III, i brendshëm",
+    ],
+}
+
+# name -> (status, reason fragment)
+NOT_PLACED = {
+    # The washing machine that sat in the RAM listing. "rpm" is a hard-drive
+    # word, but no rule ever places anything on it: unclassified, not an HDD.
+    "Lavatriçe Electrolux 600 SensiCare EWS6307BE, 7kg, 1200rpm, e bardhë":
+        (UNCLASSIFIED, "does not say"),
+    "Hard disk i brendshëm Seagate BarraCuda, 24TB, SATA III 7200RPM, i gjelbër":
+        (IGNORED, "hard drive"),
+    "Disk HDD WD Blue, 2TB, 3.5\" SATA III (WD20EARZ)": (IGNORED, "hard drive"),
+    "Kartë memorie SanDisk Extreme PRO SDXC, 128GB, Class 10 UHS I U3 V30":
+        (IGNORED, "memory card"),
+    "Kabllo PremiumCord HDMI 10 m, e zezë": (IGNORED, "cable"),
+    # Says "Kartel Grafike", but not at the start: a holder for one.
+    "NZXT H7 Series - GPU bracket kit, Mbajtese per Kartel Grafike": (IGNORED, "bracket"),
+    "Mbajtës kartele grafike ASUS ROG Herculx, i rregullueshëm, me ndriçim RGB, i bardhë":
+        (IGNORED, "holder"),
+    # DDR5 and PCIe 5.0, but a motherboard is neither RAM nor a GPU.
+    "Motherboard GIGABYTE X870 AORUS STEALTH ICE, AMD Ryzen 9000, DDR5, PCIe 5.0, e bardhë":
+        (IGNORED, "component"),
+    "Samsung T7 MU-PC1T0H 1TB USB 3.2, SSD External": (IGNORED, "external"),
+    "Disk Icy Box for M.2 NVMe SSD - USB-C 3.1": (IGNORED, "enclosure"),
+    # An SSD, but SATA or NVMe? The name doesn't say, so neither.
+    "Disk SSD GoodRam PX500 Gen3, 512GB": (UNCLASSIFIED, "doesn't settle which"),
+    # Probably an SSD, but the name never says so.
+    "Disk Patriot Burst Elite, 2.5 \"- 480GB": (UNCLASSIFIED, "does not say"),
+    # Says it is a graphics card, names no GPU: a capture card. Reviewed, not dropped.
+    "Kartelë grafike AVerMedia Live Gamer 4K (61GC5730A0AS)": (UNCLASSIFIED, "GPU chip"),
+    "Memorie RAM Kingston 8GB DDR3 1600MHz": (IGNORED, "DDR3"),
+    "Memorie RAM Kingston 16GB, 3200MHz": (UNCLASSIFIED, "DDR4 or DDR5"),
+    "": (UNCLASSIFIED, "no name"),
+}
+
+
+class PlacementTests(unittest.TestCase):
+    def test_real_products_land_in_their_category(self) -> None:
+        for category, names in PLACED.items():
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertEqual(C.classify(name),
+                                     classify.Classification(CLASSIFIED, category))
+
+    def test_everything_else_is_never_guessed_in(self) -> None:
+        for name, (status, why) in NOT_PLACED.items():
+            with self.subTest(name=name):
+                result = C.classify(name)
+                self.assertEqual(result.status, status, result.reason)
+                self.assertIsNone(result.category)
+                self.assertIn(why, result.reason)
+
+    def test_unclassified_is_kept_ignored_is_not(self) -> None:
+        self.assertTrue(C.classify("Disk SSD GoodRam PX500 Gen3, 512GB").tracked)
+        self.assertFalse(C.classify("Kabllo PremiumCord HDMI 10 m, e zezë").tracked)
+
+    def test_rpm_places_nothing(self) -> None:
+        for name in ("Lavatriçe Beko 1400rpm", "Ventilator Arctic P12, 1800 rpm",
+                     "Disk Toshiba 7200rpm 2TB"):
+            with self.subTest(name=name):
+                result = C.classify(name)
+                self.assertNotEqual(result.status, CLASSIFIED)
+                if result.status == IGNORED:
+                    self.assertNotIn("hard drive", result.reason)   # not on rpm alone
+
+    def test_rpm_still_rejects_an_ssd_claim(self) -> None:
+        result = C.classify("Disk SSD hibrid Seagate 1TB SATA 5400rpm")
+        self.assertEqual(result.status, UNCLASSIFIED)
+        self.assertIn("hard drive", result.reason)
+
+    def test_a_claim_is_never_dropped_on_an_incidental_word(self) -> None:
+        # Starts like a GPU and mentions a cable: reviewed, not silently ignored.
+        result = C.classify("Kartelë grafike MSI RTX 5060 8GB, me kabllo")
+        self.assertEqual(result.status, UNCLASSIFIED)
+
+    def test_two_passing_categories_is_unclassified(self) -> None:
+        rules = {"classify": {"categories": {
+            "nvme_ssd": {"says": ["ssd"], "requires": {"capacity": r"\dTB"}},
+            "sata_ssd": {"says": ["ssd"], "requires": {"capacity": r"\dTB"}}}}}
+        result = classify.build(rules).classify("SSD 1TB")
+        self.assertEqual(result.status, UNCLASSIFIED)
+        self.assertIn("more than one", result.reason)
+
+    def test_invisible_characters_and_marks_do_not_matter(self) -> None:
+        self.assertEqual(C.classify("Kartelë Grafike ASUS TUF Gaming GeForce RTX® 4080 "
+                                    "16GB GDDR6X").category, "gpu")
+        self.assertEqual(C.attributes("Kartelë Grafike ASUS TUF Gaming GeForce RTX® 4080 "
+                                      "16GB GDDR6X", "gpu").model, "RTX 4080")
+        self.assertEqual(C.classify("Kabllo PremiumCord HDMI High Speed ​​+ "
+                                    "Ethernet, 2 m").status, IGNORED)
+
+
+class AttributeTests(unittest.TestCase):
+    def check(self, name: str, category: str, **expected) -> None:
+        got = C.attributes(name, category)
+        for key, value in expected.items():
+            with self.subTest(name=name, field=key):
+                self.assertEqual(getattr(got, key), value)
+
+    def test_ram(self) -> None:
+        self.check("Memorie RAM Kingston FURY Beast, 16GB DDR5 5600MT/s, Kit 2x8GB, e zezë",
+                   "ram", brand="Kingston", capacity_gb=16, modules=2, module_gb=8,
+                   form_factor="DIMM", interface="DDR5-5600")
+        self.check("Moduli i memories PATRIOT VIPER Venom, DDR5, 32GB (2x16GB), 6000MHz, CL30",
+                   "ram", brand="Patriot", capacity_gb=32, interface="DDR5-6000 CL30")
+        self.check("Memorie RAM G.Skill Trident Z Neo 32GB DDR4-3600, i zi",
+                   "ram", brand="G.Skill", capacity_gb=32, interface="DDR4-3600")
+        self.check("Ram laptopi Origin Storage 16GB, DDR5 5600MHz, SODIMM",
+                   "ram", brand="Origin Storage", form_factor="SO-DIMM")
+        # No size in the name: None, not a guess.
+        self.check("Memorie RAM Kingston FURY Renegade DDR4 3200 MHz, CL16, DIMM",
+                   "ram", capacity_gb=None, interface="DDR4-3200 CL16")
+        self.check("Memorie RAM Corsair DDR5, 64GB KIT 2x32GB, 5600MT/s",
+                   "ram", brand="Corsair", capacity_gb=64, modules=2, module_gb=32)
+
+    def test_ssd(self) -> None:
+        self.check("SSD Kingston NV3 2TB M.2 2280 PCIe 4.0 NVMe – 6000 / 5000 MB/s, 640 TBW",
+                   "nvme_ssd", brand="Kingston", capacity_gb=2000, form_factor="M.2 2280",
+                   interface="PCIe 4.0")                  # 640 TBW is endurance, not size
+        self.check("Disk SSD Kingston Technology 500G NV3 M.2 2280 NVMe",
+                   "nvme_ssd", capacity_gb=500, interface="PCIe")
+        self.check("Disk SSD Verbatim Vi3000 512GB M.2 2280 PCI-E x4 Gen4 NVMe",
+                   "nvme_ssd", interface="PCIe 4.0")
+        self.check("Disk SSD Samsung 990 PCIe 4.0x4 NVMe M.2", "nvme_ssd",
+                   capacity_gb=None, form_factor="M.2")
+        self.check("Memorie SSD Samsung 870 QVO 1TB 2.5\" SATA III", "sata_ssd",
+                   brand="Samsung", capacity_gb=1000, form_factor='2.5"', interface="SATA III")
+
+    def test_gpu(self) -> None:
+        self.check("Kartelë grafike Palit GeForce RTX 4070 Ti SUPER JetStream OC, 16GB GDDR6X",
+                   "gpu", brand="Palit", vendor="NVIDIA", model="RTX 4070 Ti SUPER",
+                   capacity_gb=16, interface="GDDR6X")
+        self.check("Kartelë grafike Asrock Challenger RX9070XT 16GB", "gpu",
+                   brand="ASRock", vendor="AMD", model="RX 9070 XT", capacity_gb=16)
+        self.check("Kartelë grafike NVIDIA RTX Pro 5000 Blackwell, 48G", "gpu",
+                   brand="NVIDIA", model="RTX Pro 5000", capacity_gb=48)
+        self.check("Kartelë grafike Intel Arc Pro B50, 16GB", "gpu",
+                   vendor="Intel", model="Arc Pro B50")
+        self.check("Kartelë grafike XFX AMD Radeon AI Pro R9700, 32GB GDDR6", "gpu",
+                   brand="XFX", model="Radeon AI Pro R9700")
+        self.check("Kartelë grafike Zotac GeForce GT 710 2GB DDR3", "gpu",
+                   model="GT 710", interface="DDR3")
+
+
+class RulesTests(unittest.TestCase):
+    def test_shipped_rules_compile(self) -> None:
+        self.assertEqual({c.name for c in C.categories}, set(CATEGORIES))
+
+    def test_unknown_category_is_an_error(self) -> None:
+        rules = {"classify": {"categories": {"hdd": {"says": ["x"], "requires": {"y": "y"}}}}}
+        with self.assertRaisesRegex(classify.ClassifyRulesError, "not one of"):
+            classify.build(rules, set(CATEGORIES))
+
+    def test_a_category_needs_evidence(self) -> None:
+        for spec, msg in (({"says": [], "requires": {"y": "y"}}, "says"),
+                          ({"says": ["x"]}, "requires"),
+                          ({"says": ["("], "requires": {"y": "y"}}, "bad regex")):
+            with self.subTest(msg=msg), self.assertRaisesRegex(classify.ClassifyRulesError, msg):
+                classify.build({"classify": {"categories": {"gpu": spec}}})
+
+    def test_broken_override_falls_back_to_shipped_rules(self) -> None:
+        folder = scrape.user_rules_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        override = folder / "gjirafa50.json"
+        override.write_text(json.dumps({"classify": {"categories": {
+            "gpu": {"says": ["("]}}}}), encoding="utf-8")
+        try:
+            with self.assertLogs("nandtrack", "ERROR"):
+                rules = scrape.load_rules("gjirafa50")
+            self.assertNotIn("_override", rules)
+            self.assertEqual(classify.build(rules).classify(PLACED["gpu"][0]).category, "gpu")
+        finally:
+            override.unlink()
+
+
+class SampleTests(unittest.TestCase):
+    """Every listing tile saved on 2026-12-15. A rule change that moves these
+    numbers should be a deliberate one: update them with the reason."""
+
+    def test_saved_listings(self) -> None:
+        pages = {"gpu": sorted(SAMPLES.glob("discovery/gpu-all-p*.html")),
+                 "ram": [SAMPLES / "discovery" / "ram-p1.html"],
+                 "disk": sorted(SAMPLES.glob("listing-p*.html"))
+                 + sorted(SAMPLES.glob("discovery/disk-*-p1.html"))}
+        if not all(p.exists() for ps in pages.values() for p in ps) or len(pages["gpu"]) < 26:
+            self.skipTest(f"listing samples not found under {SAMPLES}")
+        seen = {}
+        for feed, paths in pages.items():
+            for path in paths:
+                listing = scrape.parse_listing(path.read_bytes(), RULES, path.name)
+                self.assertTrue(listing.ok, path.name)
+                for tile in listing.tiles:
+                    seen.setdefault(tile.id, (feed, tile.name))
+        tally = Counter()
+        for feed, name in seen.values():
+            result = C.classify(name)
+            tally[(feed, result.status, result.category)] += 1
+            if result.category and result.category != {"gpu": "gpu", "ram": "ram"}.get(
+                    feed, result.category):
+                self.fail(f"{name!r} from the {feed} listing classified as {result.category}")
+            if feed == "disk" and result.status == CLASSIFIED:
+                self.assertNotRegex(name.lower(), r"\bhdd\b|hard ?disk", name)
+        self.assertEqual(dict(tally), {
+            ("gpu", CLASSIFIED, "gpu"): 501, ("gpu", IGNORED, None): 53,
+            ("gpu", UNCLASSIFIED, None): 10,
+            ("ram", CLASSIFIED, "ram"): 19, ("ram", IGNORED, None): 3,
+            ("ram", UNCLASSIFIED, None): 1,                      # the washing machine
+            ("disk", CLASSIFIED, "nvme_ssd"): 25, ("disk", CLASSIFIED, "sata_ssd"): 10,
+            ("disk", IGNORED, None): 13, ("disk", UNCLASSIFIED, None): 4,
+        })
+
+
+if __name__ == "__main__":
+    unittest.main()
