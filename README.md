@@ -1,6 +1,6 @@
 # NANDTrack
 
-[![Build Windows executable](https://github.com/YOUR-USERNAME/nand-price-tracker/actions/workflows/build-windows.yml/badge.svg)](https://github.com/YOUR-USERNAME/nand-price-tracker/actions/workflows/build-windows.yml)
+[![Build Windows executable](https://github.com/PetritDemiri/nand-price-tracker/actions/workflows/build-windows.yml/badge.svg)](https://github.com/PetritDemiri/nand-price-tracker/actions/workflows/build-windows.yml)
 
 A Windows desktop app that tracks what the memory shortage has done to PC
 hardware prices since September 2025 — RAM, graphics cards, SATA SSDs and NVMe
@@ -18,7 +18,7 @@ Grab `NANDTrack.exe` from the [Releases](../../releases) page, or from the
 latest green run on the [Actions](../../actions) tab if you want the newest
 build. One file, nothing to install, no Python needed.
 
-Or build it yourself:
+Or build it yourself, as described next.
 
 ---
 
@@ -186,10 +186,13 @@ price notifies you once per threshold crossed rather than once per poll.
 run.py                  launcher
 nandtrack/
   app.py                startup, first-run backfill, splash
+  paths.py              where data lives (%APPDATA%\NANDTrack)
   config.py             settings, saved as JSON in %APPDATA%
   db.py                 SQLite: products, prices, alerts (WAL, one conn per thread)
   catalog.py            the 29 tracked SKUs and their September 2025 baselines
   market.py             the surge curves and where each anchor comes from
+  marketdata.py         FRED / CSV index feeds that carry the curve past its anchors
+  calibrate.py          fits baseline and trend factor from observed prices
   seed.py               first-run backfill, and the top-up on every later launch
   sources.py            ModelledSource and HttpSource, both pluggable
   fetcher.py            QThread worker, polls on a timer, reports what moved
@@ -201,6 +204,7 @@ nandtrack/
     charts.py           pyqtgraph chart: overlay, crosshair, log/percent modes
     dashboard.py        the landing view
     category.py         table + chart, used for all four categories and the watchlist
+    add_product.py      the Add product dialog: back-solves the baseline, backfills
     settings_view.py    settings and alert management
     main_window.py      shell, navigation, status strip, tray
 ```
