@@ -80,6 +80,16 @@ class LogScaleTests(unittest.TestCase):
                                   lambda: self.chart.set_mode("percent"))
         self.assertEqual(caught, [])
 
+    def test_a_single_price_shows_a_week_not_seconds(self) -> None:
+        when = datetime(2026, 12, 15, 11, 23, tzinfo=timezone.utc)
+        self.chart.set_series([Series("one", [(when, 236.5, False)])])
+        for step in (lambda: None, lambda: self.chart.zoom_to_days(None)):
+            step()
+            self.app.processEvents()
+            low, high = self.chart.plot.getPlotItem().vb.viewRange()[0]
+            self.assertGreaterEqual(high - low, 7 * 86400 - 1)
+            self.assertTrue(low < when.timestamp() < high)
+
 
 if __name__ == "__main__":
     unittest.main()

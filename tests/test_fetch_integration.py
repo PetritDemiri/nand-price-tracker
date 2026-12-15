@@ -13,7 +13,7 @@ from pathlib import Path
 
 from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
-from nandtrack import analytics, calibrate, discovery  # noqa: E402
+from nandtrack import analytics, discovery  # noqa: E402
 from nandtrack.db import DELISTED, Database, iso  # noqa: E402
 from nandtrack.discovery import DAILY, WEEKLY  # noqa: E402
 from nandtrack.sources import HttpSource  # noqa: E402
@@ -126,8 +126,7 @@ class RunDueTests(Base):
 
 
 class ListedProductsInAnalyticsTests(Base):
-    """Products from a shop's listings have no modelled baseline: the app must
-    show their real figures and never invent a model figure for them."""
+    """Products from a shop's listings show their real figures, and only those."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -138,21 +137,17 @@ class ListedProductsInAnalyticsTests(Base):
 
     def test_stats_are_real_only(self) -> None:
         [stat] = analytics.product_stats(self.db, category="gpu")
-        self.assertEqual((stat.current, stat.current_kind), (650.0, analytics.OBSERVED))
-        self.assertIsNone(stat.baseline)
-        self.assertIsNone(stat.since_surge)
+        self.assertEqual((stat.current, stat.first), (650.0, 700.0))
+        self.assertAlmostEqual(stat.since_first, -100 * 50 / 700)
         self.assertAlmostEqual(stat.week, -100 * 50 / 700)
         self.assertIsNone(stat.month)                     # no reading 30 days back: no guess
 
-    def test_category_card_movers_chart_and_calibration_cope(self) -> None:
+    def test_category_card_movers_and_chart(self) -> None:
         gpu = next(c for c in analytics.category_stats(self.db) if c.key == "gpu")
-        self.assertEqual((gpu.count, gpu.average), (1, 650.0))
+        self.assertEqual((gpu.listed, gpu.in_stock, gpu.lowest), (1, 1, 650.0))
+        self.assertEqual(gpu.index, [])                   # no complete crawls here
         self.assertEqual([m[0].id for m in analytics.movers(self.db)], [self.pid])
-        layers = analytics.chart_layers(self.db, self.pid)
-        self.assertEqual((layers.backdrop, layers.baseline), ([], None))
-        self.assertEqual(len(layers.observed), 2)
-        self.assertIsNone(calibrate.fit_product(self.db, self.pid))
-        self.assertEqual(calibrate.calibrate_all(self.db, min_days=1), [])
+        self.assertEqual(len(analytics.chart_layers(self.db, self.pid).observed), 2)
 
     def test_the_old_price_is_stored(self) -> None:
         row = self.db.conn.execute("SELECT old_price FROM prices WHERE product_id=? "
@@ -164,7 +159,7 @@ class ListedProductsInAnalyticsTests(Base):
         self.db.insert_prices([(self.db.shop_product("gjirafa50", "9")["id"], iso(NOW),
                                 45.0, "gjirafa50", True)])
         cats = {c.key: c for c in analytics.category_stats(self.db)}
-        self.assertEqual((cats["ram_sodimm"].count, cats["ram"].count), (1, 0))
+        self.assertEqual((cats["ram_sodimm"].listed, cats["ram"].listed), (1, 0))
 
 
 if __name__ == "__main__":

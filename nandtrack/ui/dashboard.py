@@ -1,9 +1,8 @@
-"""Dashboard: where every category stands, and what moved this week."""
+"""Dashboard: where every category's real index stands, and what moved this week."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Dict
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
@@ -13,10 +12,9 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QHeaderView,
 
 from .. import analytics
 from ..catalog import CATEGORIES, CATEGORY_ORDER
-from .charts import PriceChart, Series, epoch
-from .theme import change_colour, palette
-from .widgets import (ESTIMATE_CHANGE_TIP, ESTIMATE_INK, ESTIMATE_TIP, CategoryCard,
-                      StatBlock, estimated, format_change, num_font)
+from .charts import PriceChart, Series
+from .theme import change_colour
+from .widgets import CategoryCard, StatBlock, format_change, num_font
 
 
 class Dashboard(QWidget):
@@ -82,7 +80,7 @@ class Dashboard(QWidget):
         layout.setSpacing(8)
 
         head = QHBoxLayout()
-        title = QLabel("Every category against its September 2025 price")
+        title = QLabel("Every category\u2019s price index")
         title.setObjectName("Heading")
         title.setStyleSheet("font-size:15px;")
         head.addWidget(title)
@@ -97,6 +95,7 @@ class Dashboard(QWidget):
 
         self.chart = PriceChart(self.settings.theme)
         self.chart.set_mode("price")
+        self.chart.set_value_label("index (100 = first crawl)")
         layout.addWidget(self.chart, 1)
 
         self.legend_note = QLabel()
@@ -144,95 +143,85 @@ class Dashboard(QWidget):
         for stat in cats:
             self._cards[stat.key].update_stat(stat, money)
 
-        series = []
-        for stat in cats:
-            # The lines are the model's category index; the dots on them are
-            # real shop prices, each as a share of its own product's baseline.
-            points = [
-                (datetime.fromisoformat(day + "T12:00:00+00:00"), value * 100.0)
-                for day, value in stat.index_series
-            ]
-            dots = [(when, value * 100.0) for when, value in stat.observed_points]
-            if points:
-                series.append(Series(stat.label, points, stat.colour, dots=dots))
-        self.chart.set_money_formatter(lambda v, d=1: f"{v:,.0f}")
+        # Solid: the real index from the shop's crawls. Dashed, behind it: the
+        # modelled curve, rebased to the same day, for the shortage's shape.
+        series = [Series(stat.label, [(p.when, p.value) for p in stat.index], stat.colour,
+                         backdrop=stat.modelled)
+                  for stat in cats]
+        self.chart.set_money_formatter(lambda v, d=1: f"{v:,.1f}")
         self.chart.set_series(series)
         self.chart.zoom_to_baseline()
 
         self._fill_movers()
-
-        summary = analytics.portfolio_summary(self.db)
-        if summary["now"] and summary["then"]:
-            approx = bool(summary["estimated"])
-            colour = change_colour(self.settings.theme, summary["change"])
-            self.basket.set(
-                estimated(self.settings.money(summary["now"], 0), approx),
-                f"was {self.settings.money(summary['then'], 0)} \u00b7 "
-                f"{estimated(format_change(summary['change'], 0), approx)} \u00b7 "
-                "32GB DDR5 + 2TB NVMe + RTX 5070",
-                colour,
-            )
-            self.basket.setToolTip(
-                "Includes model estimates for parts no shop has priced yet" if approx
-                else "From the latest shop prices for all three parts")
-
+        self._fill_bill()
         self._update_provenance(cats)
 
         last = self.db.last_ts()
-        worst = max((c.since_surge or 0) for c in cats) if cats else 0
-        leader = next((c.label for c in cats if (c.since_surge or 0) == worst), "")
-        approx = any(c.estimated for c in cats)
+        listed = sum(c.listed for c in cats)
+        in_stock = sum(c.in_stock for c in cats)
         self.subtitle.setText(
-            f"{leader} has moved furthest since the shortage began \u2014 "
-            f"{estimated(format_change(worst, 0), approx)} across "
-            f"{sum(c.count for c in cats)} tracked products \u00b7 "
+            f"{listed:,} products listed \u00b7 {in_stock:,} in stock \u00b7 "
             + (f"last shop price {last.astimezone().strftime('%d %b %H:%M')}" if last
                else "no shop prices yet")
         )
 
+    def _fill_bill(self) -> None:
+        bill = analytics.memory_bill(self.db)
+        parts = " + ".join(line.part for line in bill.lines)
+        if bill.total is None:
+            missing = [line.part for line in bill.lines if line.price is None]
+            self.basket.set("\u2014", f"{parts} \u00b7 nothing in stock yet for "
+                            + ", ".join(missing))
+            self.basket.setToolTip("The cheapest in-stock match for each part, from the "
+                                   "latest complete crawl.")
+            return
+        money = self.settings.money
+        colour = change_colour(self.settings.theme, bill.month) if bill.month is not None else None
+        self.basket.set(money(bill.total, 0),
+                        f"{format_change(bill.month, 1)} in 30 days \u00b7 {parts}", colour)
+        self.basket.setToolTip(
+            "The cheapest in-stock match for each part, from the crawl of "
+            f"{bill.when.astimezone().strftime('%d %b %Y')}:\n"
+            + "\n".join(f"{line.part}: {line.name} at {money(line.price)}"
+                        for line in bill.lines))
+
     def _update_provenance(self, cats) -> None:
-        """Say plainly where the numbers on this chart came from."""
+        """Say plainly where the lines on this chart came from."""
         from .. import market
         from ..marketdata import LAST_REPORTED
+        started = [c.started for c in cats if c.started]
+        if started:
+            first = min(started).astimezone().strftime("%d %b %Y")
+            real = (f"Solid lines are real price indexes from the shop\u2019s crawls: the same "
+                    f"products compared crawl to crawl, 100 on the first ({first}).")
+        else:
+            real = ("No real index yet: it starts once two complete crawls have priced the "
+                    "same products. Turn on shop discovery in Settings.")
         feed = self.db.get_meta("index_feed") if market.has_extension() else None
         source = (f"published contract pricing to {LAST_REPORTED.strftime('%d %B %Y')} "
                   f"and {feed} since" if feed else "published contract pricing")
-        bits = [f"100 = the September 2025 price. Lines are the modelled category "
-                f"index, from {source}."]
-        observed = sum(c.observed for c in cats)
-        if observed:
-            bits.append(f"Dots are real shop prices ({observed} product(s) so far), "
-                        "each against its own product's September price.")
-        else:
-            bits.append("No shop prices yet: turn on live sources to put real prices "
-                        "on top of the model.")
-        bits.append("~ marks a model estimate.")
-        self.legend_note.setText(" ".join(bits))
+        self.legend_note.setText(
+            f"{real} Dashed lines are the modelled category curve from {source}, rebased "
+            "to the same day, to show the shortage\u2019s shape; they are context, not prices.")
 
     def _fill_movers(self) -> None:
         rows = analytics.movers(self.db, days=7, limit=10)
         self.movers.setRowCount(len(rows))
-        for r, (stat, change, kind) in enumerate(rows):
+        for r, (stat, change) in enumerate(rows):
             name = QTableWidgetItem(stat.name)
             name.setData(Qt.UserRole, stat.id)
             name.setToolTip(f"{stat.brand} \u00b7 {stat.interface}\nDouble-click to open the chart")
             dot = QColor(CATEGORIES[stat.category]["colour"])
             name.setForeground(QBrush(dot.lighter(120)))
 
-            price = QTableWidgetItem(estimated(self.settings.money(stat.current), stat.is_estimate))
+            price = QTableWidgetItem(self.settings.money(stat.current))
             price.setFont(num_font(10))
             price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            if stat.is_estimate:
-                price.setForeground(QBrush(QColor(ESTIMATE_INK)))
-                price.setToolTip(ESTIMATE_TIP)
 
-            model_move = kind == analytics.ESTIMATE
-            pct = QTableWidgetItem(estimated(format_change(change), model_move))
+            pct = QTableWidgetItem(format_change(change))
             pct.setFont(num_font(10, QFont.DemiBold))
             pct.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             pct.setForeground(QBrush(QColor(change_colour(self.settings.theme, change))))
-            if model_move:
-                pct.setToolTip(ESTIMATE_CHANGE_TIP)
 
             self.movers.setItem(r, 0, name)
             self.movers.setItem(r, 1, price)

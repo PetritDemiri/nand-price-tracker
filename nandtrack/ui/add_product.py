@@ -1,36 +1,24 @@
-"""Add a product without touching the code.
+"""Add a product the shop crawl doesn't cover, such as one from another shop.
 
-You give it a name and what the part costs today; it works the September 2025
-baseline backwards off the category curve and writes the product. Its modelled
-history is computed from that baseline when it is drawn, so the new line starts
-where every other line starts. If you also paste a shop URL it registers the
-scraping rule, so the part picks up real prices on the next poll.
+It is a name, a category and a shop page: no price is typed in and nothing is
+modelled, so the product shows nothing until its page reports a price. The URL
+and price element are saved into sources.json, which the next check reads.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import datetime, timezone
 from typing import Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QDoubleSpinBox, QFormLayout, QGroupBox, QLabel,
-                               QLineEdit, QSpinBox, QVBoxLayout, QWidget)
+                               QFormLayout, QGroupBox, QLabel, QLineEdit, QSpinBox,
+                               QVBoxLayout, QWidget)
 
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..db import Database
-from ..market import BASELINE_DATE, implied_baseline
 from ..sources import write_rule
-
-# How hard a part rides its category's curve, in plain words.
-TREND_CHOICES = [
-    ("Moves with the rest of the category", 1.0),
-    ("Moves less than the rest \u2014 older or budget parts", 0.65),
-    ("Moves more than the rest \u2014 high capacity or halo parts", 1.45),
-]
-
 
 def slugify(*parts: str) -> str:
     text = " ".join(p for p in parts if p)
@@ -69,7 +57,6 @@ class AddProductDialog(QDialog):
         if category:
             index = self.category.findData(category)
             self.category.setCurrentIndex(max(index, 0))
-        self.category.currentIndexChanged.connect(self._update_preview)
         form.addRow("Category", self.category)
 
         self.brand = QLineEdit()
@@ -94,35 +81,15 @@ class AddProductDialog(QDialog):
         self.interface.setPlaceholderText("PCIe 5.0 x4")
         form.addRow("Specification", self.interface)
 
-        self.price = QDoubleSpinBox()
-        self.price.setRange(0.01, 99999.0)
-        self.price.setDecimals(2)
-        self.price.setValue(199.0)
-        self.price.setPrefix(self.settings.symbol)
-        self.price.valueChanged.connect(self._update_preview)
-        form.addRow("Price", self.price)
-
-        self.price_when = QComboBox()
-        self.price_when.addItem("is what it costs today", "today")
-        self.price_when.addItem("is what it cost on 1 September 2025", "baseline")
-        self.price_when.currentIndexChanged.connect(self._update_preview)
-        form.addRow("That price", self.price_when)
-
-        self.trend = QComboBox()
-        for label, scale in TREND_CHOICES:
-            self.trend.addItem(label, scale)
-        self.trend.currentIndexChanged.connect(self._update_preview)
-        form.addRow("History", self.trend)
-
         self.sku = QLineEdit()
         self.sku.setPlaceholderText("generated from the name")
         form.addRow("Short id", self.sku)
 
         layout.addLayout(form)
 
-        self.live_group = QGroupBox("Live price (optional)")
+        self.live_group = QGroupBox("Where its price comes from")
         self.live_group.setCheckable(True)
-        self.live_group.setChecked(False)
+        self.live_group.setChecked(True)
         live_form = QFormLayout(self.live_group)
         self.url = QLineEdit()
         self.url.setPlaceholderText("https://shop.example/samsung-9100-pro-2tb")
@@ -171,30 +138,19 @@ class AddProductDialog(QDialog):
         self._update_preview()
 
     def _values(self) -> dict:
-        category = self.category.currentData()
-        scale = float(self.trend.currentData())
-        price = float(self.price.value())
-        if self.price_when.currentData() == "today":
-            baseline = implied_baseline(category, price, scale)
-        else:
-            baseline = price
         return {
             "sku": self.sku.text().strip() or self._suggested_sku(),
             "name": self.name.text().strip(),
-            "category": category,
+            "category": self.category.currentData(),
             "brand": self.brand.text().strip() or "Unbranded",
             "capacity_gb": self.capacity.value() or None,
             "form_factor": self.form_factor.currentText().strip(),
             "interface": self.interface.text().strip(),
-            "baseline": round(baseline, 2),
-            "surge_scale": scale,
             "custom": 1,
         }
 
     def _update_preview(self) -> None:
         values = self._values()
-        days = (datetime.now(timezone.utc).date() - BASELINE_DATE).days
-        money = self.settings.money
         problem = ""
         if not values["name"]:
             problem = "Give it a name first."
@@ -204,21 +160,15 @@ class AddProductDialog(QDialog):
         if problem:
             self.preview.setText(problem)
             return
-        change = (self.price.value() / values["baseline"] - 1.0) * 100.0 \
-            if self.price_when.currentData() == "today" else 0.0
-        tail = (f" \u2014 a rise of {change:+.0f}% over the period"
-                if self.price_when.currentData() == "today" else "")
         self.preview.setText(
-            f"Starts from {money(values['baseline'])} on 1 September 2025{tail}. "
-            f"The modelled curve behind it covers all {days} days since, so it lines "
-            f"up with everything else; real prices replace the estimate as they arrive."
-        )
+            "It shows no price until its shop page reports one: give the page and "
+            "turn on live sources in Settings. Products Gjirafa50 lists don't need "
+            "adding; shop discovery finds them.")
 
     def _accept(self) -> None:
         values = self._values()
         if not values["name"] or self.db.sku_exists(values["sku"]):
             return
-        # Nothing to backfill: the modelled history is computed when it is drawn.
         self.db.upsert_product(values)
         row = self.db.conn.execute(
             "SELECT id FROM products WHERE sku=?", (values["sku"],)).fetchone()

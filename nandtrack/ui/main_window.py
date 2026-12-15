@@ -315,7 +315,7 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         state = getattr(self, "_status_state", "ok")
         detail = getattr(self, "_status_detail", "")
-        source = getattr(self, "_source_label", "") or "modelled curve"
+        source = getattr(self, "_source_label", "") or "no live sources"
         if state == "checking":
             self.status_text.setText("Checking prices\u2026")
             return

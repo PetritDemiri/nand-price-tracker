@@ -21,11 +21,10 @@ from nandtrack import analytics, sources  # noqa: E402
 from nandtrack.db import Database  # noqa: E402
 
 
-def product(db: Database, sku: str, baseline: float = 100.0) -> int:
+def product(db: Database, sku: str) -> int:
     return db.upsert_product({
         "sku": sku, "name": sku.upper(), "category": "nvme_ssd", "brand": "Brand",
         "capacity_gb": 1000, "form_factor": "M.2 2280", "interface": "PCIe 4.0 x4",
-        "baseline": baseline, "surge_scale": 1.0,
     })
 
 
@@ -225,7 +224,7 @@ class StockStorageTests(TempDb):
 
 
 class CheapestAvailableTests(TempDb):
-    """Only real prices are "available"; out of stock never wins; estimates never do."""
+    """Out of stock never wins; a product with no price never does either."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -233,30 +232,26 @@ class CheapestAvailableTests(TempDb):
         self.cheap_out = product(self.db, "cheap-out")
         self.mid_unknown = product(self.db, "mid-unknown")
         self.dear_in = product(self.db, "dear-in")
-        # No observations, and a tiny baseline: its estimate is the lowest number here.
-        self.model_only = product(self.db, "model-only", baseline=1.0)
+        self.unpriced = product(self.db, "unpriced")
         self.db.insert_prices([
             (self.cheap_out, now, 50.0, "shop", False),
             (self.mid_unknown, now, 70.0, "selector-shop", None),   # real, stock unknown
             (self.dear_in, now, 90.0, "shop", True),
         ])
 
-    def test_out_of_stock_and_estimates_never_win_but_unknown_stock_can(self) -> None:
+    def test_out_of_stock_never_wins_but_unknown_stock_can(self) -> None:
         stats = analytics.product_stats(self.db)
         by_id = {s.id: s for s in stats}
         self.assertIs(by_id[self.cheap_out].in_stock, False)
         self.assertIsNone(by_id[self.mid_unknown].in_stock)
-        model = by_id[self.model_only]
-        self.assertTrue(model.is_estimate)
-        self.assertLess(model.current, 50.0)                  # cheapest number on screen...
-        self.assertFalse(model.available)                     # ...but never "available"
+        self.assertIsNone(by_id[self.unpriced].current)
+        self.assertFalse(by_id[self.unpriced].available)
         self.assertEqual(analytics.cheapest_available(stats).id, self.mid_unknown)
 
     def test_category_card(self) -> None:
         card = next(c for c in analytics.category_stats(self.db) if c.key == "nvme_ssd")
         self.assertEqual((card.lowest, card.lowest_name), (70.0, "MID-UNKNOWN"))
-        self.assertEqual((card.count, card.observed), (4, 3))
-        self.assertTrue(card.estimated)                       # the average includes one
+        self.assertEqual((card.listed, card.priced, card.in_stock), (4, 3, 1))
 
     def test_nothing_available(self) -> None:
         self.db.insert_prices([
@@ -265,11 +260,11 @@ class CheapestAvailableTests(TempDb):
         ])
         self.assertIsNone(analytics.cheapest_available(analytics.product_stats(self.db)))
         card = next(c for c in analytics.category_stats(self.db) if c.key == "nvme_ssd")
-        self.assertEqual((card.lowest, card.lowest_name, card.observed), (None, "", 3))
+        self.assertEqual((card.lowest, card.lowest_name, card.in_stock), (None, "", 0))
 
     def test_category_with_no_real_prices(self) -> None:
         card = next(c for c in analytics.category_stats(self.db) if c.key == "ram")
-        self.assertEqual((card.count, card.observed, card.lowest), (0, 0, None))
+        self.assertEqual((card.listed, card.priced, card.lowest), (0, 0, None))
 
 
 def product_page(price: str, availability: str = "InStock") -> bytes:

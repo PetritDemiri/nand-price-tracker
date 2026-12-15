@@ -303,6 +303,19 @@ def attributes(name: str, category: Optional[str], rules: Classifier) -> Attribu
     return Attributes(brand=brand)
 
 
+def specs(name: str, category: Optional[str]) -> Attributes:
+    """attributes() without the brand, which needs a shop's rules: what the
+    name says about capacity, kit, generation and GPU chip."""
+    text = normalise(name)
+    if category in ("ram", "ram_sodimm"):
+        return _ram(text, "")
+    if category in ("nvme_ssd", "sata_ssd"):
+        return _ssd(text, "", category)
+    if category == "gpu":
+        return _gpu(text, "")
+    return Attributes()
+
+
 def _ram(text: str, brand: str) -> Attributes:
     kit = _KIT.search(text)
     modules = module_gb = None

@@ -89,16 +89,18 @@ class RebuildTests(unittest.TestCase):
             self.assertIn(name, cols)
         self.assertEqual(cols["baseline"]["notnull"], 0)
         self.assertEqual(cols["surge_scale"]["notnull"], 0)
+        self.assertNotIn("fitted", cols)                  # the per-product model's fit
+        self.assertNotIn("fitted_at", cols)
         prices = {r["name"] for r in self.db.conn.execute("PRAGMA table_info(prices)")}
         self.assertIn("old_price", prices)
 
     def test_every_row_kept_with_its_id(self) -> None:
-        self.assertEqual(self.rows("SELECT id, sku, baseline, watched, custom, fitted "
+        self.assertEqual(self.rows("SELECT id, sku, baseline, watched, custom "
                                    "FROM products ORDER BY id"),
-                         [(1, "nvme-sn850x-2tb", 129.0, 1, 0, 0),
-                          (2, "gpu-rtx5070", 589.0, 0, 0, 0),
-                          (3, "nvme-9100pro-1tb", 55.0, 1, 1, 0),
-                          (4, "gpu-rtx5070ti", 800.0, 0, 1, 1)])
+                         [(1, "nvme-sn850x-2tb", 129.0, 1, 0),
+                          (2, "gpu-rtx5070", 589.0, 0, 0),
+                          (3, "nvme-9100pro-1tb", 55.0, 1, 1),
+                          (4, "gpu-rtx5070ti", 800.0, 0, 1)])
         self.assertEqual(self.rows("SELECT product_id, price FROM prices ORDER BY product_id"),
                          [(3, 249.5), (4, 999.0)])         # nothing cascaded away
         self.assertEqual(self.rows("SELECT product_id FROM alerts ORDER BY id"), [(1,), (3,)])

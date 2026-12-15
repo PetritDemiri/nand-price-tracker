@@ -4,7 +4,7 @@ Each rule stores the price it was last measured against, so a drifting price
 fires once per threshold crossed rather than once per poll.
 
 Only real prices can fire an alert: `latest_map` reads `prices`, which holds
-observations only. A product that has nothing but a model estimate is skipped.
+observations only. A product with no price yet is skipped.
 """
 
 from __future__ import annotations

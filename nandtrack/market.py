@@ -1,4 +1,4 @@
-"""The modelled price curves drawn behind the real data.
+"""The modelled category curves drawn behind the real data.
 
 NANDTrack ships with a modelled reconstruction of the memory shortage rather
 than scraped retailer archives, because no free public API serves a year of
@@ -21,19 +21,15 @@ receipt:
     launch price to 4,300 in June 2026 and past 5,000 by September; RTX 5080
     from 1,199 to about 1,595; RX 9070 XT from 599 to about 1,037.
 
-Nothing this module computes is ever stored. The curve is a pure function of a
-product's baseline and trend factor, the anchors below and any live index
-extension, so it is computed when it is drawn: the database only holds what a
-retailer actually reported, and the UI marks every modelled number as an
-estimate.
+Only the category curve is modelled; no product is. The curve is context:
+the dashboard draws it dashed behind the real index measured from what shops
+list, rebased to the day tracking began, so the shortage's shape is visible
+without any number in the app being an estimate. Nothing here is ever stored.
 """
 
 from __future__ import annotations
 
-import hashlib
-import math
-from datetime import date, datetime, timedelta, timezone
-from functools import lru_cache
+from datetime import date, datetime, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
 BASELINE_DATE = date(2025, 9, 1)
@@ -102,15 +98,6 @@ ANCHORS: Dict[str, List[Tuple[date, float]]] = {
     ],
 }
 
-# Short-lived retail events: (start, days, depth). Depth is multiplicative.
-PROMOS: Dict[str, List[Tuple[date, int, float]]] = {
-    "ram": [(date(2026, 3, 5), 9, 0.93), (date(2026, 7, 12), 6, 0.96)],
-    "nvme_ssd": [(date(2025, 11, 28), 5, 0.94), (date(2026, 3, 8), 7, 0.95)],
-    "sata_ssd": [(date(2025, 11, 28), 5, 0.93), (date(2026, 6, 1), 5, 0.96)],
-    "gpu": [(date(2026, 2, 10), 8, 0.97)],
-}
-
-
 # Categories that share another's market: laptop SO-DIMMs are the same DRAM
 # chips as desktop modules, so they follow RAM's modelled curve and feed.
 MODEL_OF: Dict[str, str] = {"ram_sodimm": "ram"}
@@ -171,104 +158,5 @@ def category_index(category: str, day: date, dynamic: bool = True) -> float:
     return _interp(ANCHORS.get(category, ANCHORS["nvme_ssd"]), day)
 
 
-def _promo_factor(category: str, day: date) -> float:
-    factor = 1.0
-    for start, days, depth in PROMOS.get(model_category(category), []):
-        if start <= day < start + timedelta(days=days):
-            factor *= depth
-    return factor
-
-
-@lru_cache(maxsize=1 << 17)
-def _seeded(sku: str, day: date, salt: str = "") -> float:
-    """Deterministic pseudo-random in [0,1) - same SKU and day, same value.
-
-    Cached: the curve is computed on every refresh rather than stored, and this
-    hash is most of its cost. It depends on nothing but its arguments, so the
-    cache never goes stale; 128k entries is a few years of a large catalogue.
-    """
-    h = hashlib.sha256(f"{sku}|{day.isoformat()}|{salt}".encode()).digest()
-    return int.from_bytes(h[:6], "big") / float(1 << 48)
-
-
-def _noise(sku: str, day: date) -> float:
-    """Slow-moving retailer-specific wobble, roughly +-2.5%."""
-    a = _seeded(sku, day, "a")
-    b = _seeded(sku, day - timedelta(days=1), "a")
-    c = _seeded(sku, day - timedelta(days=2), "a")
-    smooth = (0.5 * a + 0.3 * b + 0.2 * c) - 0.5   # in [-0.5, 0.5]
-    return 1.0 + smooth * 0.05
-
-
-def _retail_round(value: float) -> float:
-    """Retailers price to .99 / .95, and round harder as numbers get bigger."""
-    if value < 100:
-        return math.floor(value) + 0.99
-    if value < 1000:
-        return round(value / 5.0) * 5.0 - 0.01
-    return round(value / 10.0) * 10.0 - 0.01
-
-
-def price_for(product: dict, day: date) -> float:
-    """Modelled cheapest street price for one SKU on one day."""
-    idx = category_index(product["category"], day)
-    scaled = 1.0 + (idx - 1.0) * float(product.get("surge_scale", 1.0))
-    raw = float(product["baseline"]) * scaled
-    raw *= _promo_factor(product["category"], day)
-    raw *= _noise(product["sku"], day)
-    return _retail_round(max(raw, 1.0))
-
-
 def today() -> date:
     return datetime.now(timezone.utc).date()
-
-
-def today_estimate(product: dict) -> float:
-    """The model's price for today - an estimate, never an observation."""
-    return price_for(product, today())
-
-
-def model_series(product: dict, start: date = BASELINE_DATE,
-                 end: Optional[date] = None) -> List[Tuple[date, float]]:
-    """(day, modelled price) for every day in [start, end]; end defaults to today."""
-    end = end or today()
-    out: List[Tuple[date, float]] = []
-    day = start
-    while day <= end:
-        out.append((day, price_for(product, day)))
-        day += timedelta(days=1)
-    return out
-
-
-def model_range(product: dict, end: Optional[date] = None) -> Tuple[float, float]:
-    """(lowest, highest) modelled price from the baseline date to `end` (today).
-
-    Every view refresh asks for this for every product without real prices, and
-    it takes a whole series to answer, so it is cached on everything the answer
-    depends on: the SKU, category, baseline, trend factor, the day, and the
-    extension generation.
-    """
-    return _model_range(product["sku"], product["category"], float(product["baseline"]),
-                        float(product.get("surge_scale", 1.0)), end or today(), _GENERATION)
-
-
-@lru_cache(maxsize=1024)
-def _model_range(sku: str, category: str, baseline: float, scale: float,
-                 end: date, _generation: int) -> Tuple[float, float]:
-    params = {"sku": sku, "category": category, "baseline": baseline, "surge_scale": scale}
-    values = [p for _, p in model_series(params, BASELINE_DATE, end)]
-    return min(values), max(values)
-
-
-def implied_baseline(category: str, price_today: float, scale: float = 1.0,
-                     day: date | None = None) -> float:
-    """Work backwards: if it costs this much now, what did it cost at the baseline?
-
-    Most people know what a part costs today, not what it cost in September 2025,
-    so the add-product dialog asks for today's price and calls this.
-    """
-    day = day or datetime.now(timezone.utc).date()
-    idx = category_index(category, day)
-    scaled = 1.0 + (idx - 1.0) * float(scale)
-    return max(price_today / max(scaled, 0.01), 0.01)
-

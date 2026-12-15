@@ -5,11 +5,11 @@ overlaid SKUs without dropping frames, and pan/zoom come for free. Wheel zooms,
 drag pans, right-drag scales one axis, and the crosshair reads out the exact
 date and price of the nearest sample.
 
-A series has up to three layers. Its points are the data - real prices on a
-product chart - drawn solid with a marker on each one. Its backdrop is context
-- the modelled curve - drawn thin, dashed and faded behind them, kept out of the
-legend, and read out with a "~". Its dots are extra observations shown as
-points only (the dashboard puts real prices over the model's index this way).
+A series has up to three layers. Its points are the data - real prices, or a
+real index - drawn solid with a marker on each one. Its backdrop is context -
+the modelled category curve on the dashboard - drawn thin, dashed and faded
+behind them, kept out of the legend, and read out with a "~". Its dots are
+extra observations shown as points only.
 """
 
 from __future__ import annotations
@@ -45,6 +45,8 @@ def epoch(dt: datetime) -> float:
 READOUT_REACH_SECONDS = 3 * 86400
 # Draw a marker on every real price while there are few enough to see.
 MARKER_LIMIT = 250
+# The narrowest date range the chart shows.
+MIN_SPAN_SECONDS = 7 * 86400
 
 
 @dataclass
@@ -91,6 +93,7 @@ class PriceChart(QWidget):
         self._series: Dict[str, _Prepared] = {}
         self._curves: Dict[str, pg.PlotDataItem] = {}
         self._money = lambda v, d=2: f"{v:,.2f}"
+        self._value_label = "cheapest price"
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -186,9 +189,15 @@ class PriceChart(QWidget):
         if not wanted and bounds:
             self.plot.setYRange(bounds[0], bounds[1], padding=0.05)
 
+    def set_value_label(self, text: str) -> None:
+        """What the y axis measures in price mode (an index, on the dashboard)."""
+        self._value_label = text
+        self._relabel_axis()
+
     def _relabel_axis(self) -> None:
         c = palette(self._theme)
-        label = "change since 1 Sep 2025 (%)" if self._mode == "percent" else "cheapest price"
+        label = "change since the first price (%)" if self._mode == "percent" \
+            else self._value_label
         self.plot.setLabel("left", label, color=c["ink_dim"], size="9pt")
 
     # -- data -------------------------------------------------------------
@@ -294,15 +303,26 @@ class PriceChart(QWidget):
         self._relabel_axis()
         if self._series:
             self.plot.enableAutoRange()
+            self._widen_short_span()
+
+    def _widen_short_span(self) -> None:
+        """A single price (or a few within a day) would zoom the date axis into
+        seconds; show at least a week around them instead."""
+        xs = [x for s in self._series.values() for x in s.xs + s.bx + s.dx]
+        if xs and max(xs) - min(xs) < 2 * 86400:
+            middle = (max(xs) + min(xs)) / 2.0
+            self.plot.setXRange(middle - MIN_SPAN_SECONDS / 2, middle + MIN_SPAN_SECONDS / 2,
+                                padding=0)
 
     def reset_view(self) -> None:
         self.plot.enableAutoRange()
+        self._widen_short_span()
 
     def zoom_to_days(self, days: Optional[int]) -> None:
         if not self._series:
             return
         if days is None:
-            self.plot.enableAutoRange()
+            self.reset_view()
             return
         now = datetime.now(timezone.utc).timestamp()
         self.plot.setXRange(now - days * 86400, now, padding=0.02)

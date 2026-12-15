@@ -1,4 +1,4 @@
-"""Which number the views show, and where it comes from.
+"""The numbers the views show: real prices only, and the chained real index.
 
 Offline and Qt-free. Run from the project root:
     python -m unittest discover -s tests -t .
@@ -6,189 +6,314 @@ Offline and Qt-free. Run from the project root:
 
 from __future__ import annotations
 
+import math
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import alerts, analytics, market  # noqa: E402
-from nandtrack.analytics import ESTIMATE, OBSERVED  # noqa: E402
-from nandtrack.db import Database  # noqa: E402
+from nandtrack.analytics import IndexPoint, chain_index, index_change  # noqa: E402
+from nandtrack.db import Database, iso  # noqa: E402
+
+T0 = datetime(2026, 12, 1, 6, 0, tzinfo=timezone.utc)
 
 
 def ago(days: float) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
 
+def day(n: int) -> datetime:
+    return T0 + timedelta(days=n)
+
+
 class TempDb(unittest.TestCase):
     def setUp(self) -> None:
         self.db = Database(str(Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"))
+        self._shop_ids = 0
 
     def tearDown(self) -> None:
         self.db.close()
 
-    def product(self, sku: str, baseline: float = 100.0, category: str = "nvme_ssd",
-                scale: float = 1.0) -> int:
-        return self.db.upsert_product({
-            "sku": sku, "name": sku.upper(), "category": category, "brand": "B",
-            "capacity_gb": 1000, "form_factor": "M.2", "interface": "PCIe",
-            "baseline": baseline, "surge_scale": scale})
+    def product(self, sku: str, category: str = "nvme_ssd", name: str = "") -> int:
+        self._shop_ids += 1
+        return self.db.add_discovered({
+            "shop": "gjirafa50", "shop_id": str(self._shop_ids), "sku": sku,
+            "name": name or sku.upper(), "url": f"https://x/{sku}", "category": category,
+            "brand": "B", "capacity_gb": 1000, "form_factor": "M.2", "interface": "PCIe",
+            "seen": iso(T0), "review_reason": None})
 
     def stat(self, pid: int) -> analytics.ProductStat:
         return next(s for s in analytics.product_stats(self.db) if s.id == pid)
 
-    def params(self, pid: int) -> dict:
-        row = self.db.product(pid)
-        return {"sku": row["sku"], "category": row["category"],
-                "baseline": float(row["baseline"]), "surge_scale": float(row["surge_scale"])}
+    def crawl(self, when: datetime, prices: dict, complete: bool = True,
+              in_stock: bool = True) -> None:
+        """A finished crawl that recorded these {product_id: price}."""
+        stamp = iso(when)
+        crawl_id = self.db.start_crawl("gjirafa50", "daily", stamp, "{}")
+        self.db.insert_prices([(pid, stamp, price, "gjirafa50", in_stock)
+                               for pid, price in prices.items()])
+        self.db.end_crawl(crawl_id, "done", complete, stamp, "{}")
 
 
-class CurrentPriceTests(TempDb):
-    def test_a_real_price_wins(self) -> None:
-        pid = self.product("a")
-        self.db.insert_prices([(pid, ago(2), 300.0, "shop", True)])
-        s = self.stat(pid)
-        self.assertEqual((s.current, s.current_kind, s.is_estimate), (300.0, OBSERVED, False))
-        self.assertIsNotNone(s.updated)
-
-    def test_without_one_the_estimate_stands_in_and_says_so(self) -> None:
-        pid = self.product("a")
-        s = self.stat(pid)
-        self.assertEqual(s.current, market.today_estimate(self.params(pid)))
-        self.assertEqual((s.current_kind, s.is_estimate, s.updated), (ESTIMATE, True, None))
-        self.assertIsNone(s.in_stock)
+# -- products ---------------------------------------------------------------------
+class ProductStatTests(TempDb):
+    def test_no_price_shows_nothing(self) -> None:
+        s = self.stat(self.product("a"))
+        self.assertEqual((s.current, s.updated, s.week, s.since_first, s.peak), (None,) * 5)
         self.assertFalse(s.available)
+        self.assertFalse(hasattr(s, "is_estimate"))
+        self.assertFalse(hasattr(s, "baseline"))
 
-    def test_since_surge_is_against_the_products_baseline(self) -> None:
-        pid = self.product("a", baseline=100.0)
-        self.db.insert_prices([(pid, ago(1), 450.0, "shop", True)])
-        self.assertAlmostEqual(self.stat(pid).since_surge, 350.0)
-
-
-class NeverMixKindsTests(TempDb):
-    def test_observed_at_both_ends_gives_an_observed_change(self) -> None:
+    def test_real_figures(self) -> None:
         pid = self.product("a")
-        self.db.insert_prices([(pid, ago(8), 200.0, "shop", True),
-                               (pid, ago(0.5), 220.0, "shop", True)])
+        self.db.insert_prices([(pid, ago(50), 200.0, "shop", True),
+                               (pid, ago(8), 250.0, "shop", True),
+                               (pid, ago(1), 300.0, "shop", True)])
         s = self.stat(pid)
-        self.assertEqual(s.week_kind, OBSERVED)
-        self.assertAlmostEqual(s.week, 10.0)
+        self.assertEqual((s.current, s.first, s.peak, s.trough), (300.0, 200.0, 300.0, 200.0))
+        self.assertAlmostEqual(s.since_first, 50.0)
+        self.assertAlmostEqual(s.week, 20.0)
+        self.assertIsNone(s.month)          # 50 days is past the 30-day window's 45
 
-    def test_a_real_price_is_never_set_against_the_model(self) -> None:
+    def test_a_single_price_has_no_change_since_first(self) -> None:
         pid = self.product("a")
-        self.db.insert_prices([(pid, ago(0.5), 220.0, "shop", True)])   # nothing a week ago
-        s = self.stat(pid)
-        today = market.today()
-        model_week = analytics.pct(market.price_for(self.params(pid), today),
-                                   market.price_for(self.params(pid), today - timedelta(days=7)))
-        self.assertEqual(s.week_kind, ESTIMATE)
-        self.assertAlmostEqual(s.week, model_week)                    # model-to-model
-        self.assertNotAlmostEqual(
-            s.week, analytics.pct(220.0, market.price_for(self.params(pid),
-                                                          today - timedelta(days=7))))
+        self.db.insert_prices([(pid, ago(1), 300.0, "shop", True)])
+        self.assertIsNone(self.stat(pid).since_first)
 
-    def test_a_stale_reading_does_not_pass_for_a_week_ago(self) -> None:
+    def test_a_week_needs_a_reading_a_week_ago(self) -> None:
         pid = self.product("a")
-        # 50 days back is outside both windows: [7, 10.5] days and [30, 45] days.
-        self.db.insert_prices([(pid, ago(50), 150.0, "shop", True),
-                               (pid, ago(0.5), 220.0, "shop", True)])
-        s = self.stat(pid)
-        self.assertEqual((s.week_kind, s.month_kind), (ESTIMATE, ESTIMATE))
-
-    def test_month_window(self) -> None:
-        pid = self.product("a")
-        self.db.insert_prices([(pid, ago(35), 200.0, "shop", True),
-                               (pid, ago(0.5), 250.0, "shop", True)])
-        s = self.stat(pid)
-        self.assertEqual((s.month_kind, s.week_kind), (OBSERVED, ESTIMATE))
-        self.assertAlmostEqual(s.month, 25.0)
-
-    def test_range_is_observed_when_there_is_data(self) -> None:
-        pid = self.product("a")
-        self.db.insert_prices([(pid, ago(3), 210.0, "shop", True),
-                               (pid, ago(1), 190.0, "shop", True)])
-        s = self.stat(pid)
-        self.assertEqual((s.trough, s.peak, s.range_kind), (190.0, 210.0, OBSERVED))
-
-    def test_range_is_the_models_otherwise(self) -> None:
-        pid = self.product("a")
-        values = [p for _, p in market.model_series(self.params(pid))]
-        s = self.stat(pid)
-        self.assertEqual((s.trough, s.peak, s.range_kind), (min(values), max(values), ESTIMATE))
+        self.db.insert_prices([(pid, ago(3), 200.0, "shop", True),
+                               (pid, ago(1), 220.0, "shop", True)])
+        self.assertIsNone(self.stat(pid).week)
 
 
 class MoversTests(TempDb):
-    def test_real_moves_rank_above_model_moves(self) -> None:
-        small_real = self.product("small-real")
-        self.db.insert_prices([(small_real, ago(8), 100.0, "shop", True),
-                               (small_real, ago(0.5), 101.0, "shop", True)])   # +1 %
-        self.product("model-only")
-        rows = analytics.movers(self.db, days=7, limit=10)
-        self.assertEqual((rows[0][0].id, rows[0][2]), (small_real, OBSERVED))
-        self.assertAlmostEqual(rows[0][1], 1.0)
-        self.assertEqual([kind for _, _, kind in rows[1:]], [ESTIMATE] * (len(rows) - 1))
-
-    def test_tiny_moves_are_left_out(self) -> None:
-        pid = self.product("flat")
-        self.db.insert_prices([(pid, ago(8), 100.0, "shop", True),
-                               (pid, ago(0.5), 100.01, "shop", True)])
-        self.assertNotIn(pid, [s.id for s, _, _ in analytics.movers(self.db)])
+    def test_only_real_moves_largest_first(self) -> None:
+        small, big, still, unpriced = (self.product(s) for s in "abcd")
+        self.db.insert_prices([
+            (small, ago(8), 100.0, "shop", True), (small, ago(1), 101.0, "shop", True),
+            (big, ago(8), 100.0, "shop", True), (big, ago(1), 80.0, "shop", True),
+            (still, ago(8), 100.0, "shop", True), (still, ago(1), 100.0, "shop", True),
+        ])
+        moved = analytics.movers(self.db)
+        self.assertEqual([(m[0].id, round(m[1], 1)) for m in moved],
+                         [(big, -20.0), (small, 1.0)])
 
 
-class SummaryAndChartTests(TempDb):
-    def test_memory_bill_says_when_it_is_estimated(self) -> None:
-        for sku in ("ram-ddr5-32-6000c30", "nvme-sn850x-2tb", "gpu-rtx5070"):
-            self.product(sku)
-        self.assertTrue(analytics.portfolio_summary(self.db)["estimated"])
+# -- the chained index: pure maths -------------------------------------------------
+def snap(n: int, prices: dict):
+    return (day(n), prices)
 
-    def test_chart_layers(self) -> None:
-        pid = self.product("a")
-        self.db.insert_prices([(pid, ago(2), 300.0, "shop", False),
-                               (pid, ago(1), 310.0, "shop", True)])
-        before = self.db.conn.execute("SELECT COUNT(*) c FROM prices").fetchone()["c"]
-        layers = analytics.chart_layers(self.db, pid)
-        model = market.model_series(self.params(pid))
-        self.assertEqual([p for _, p in layers.backdrop], [p for _, p in model])
-        self.assertEqual(layers.backdrop[0][0].date(), market.BASELINE_DATE)
-        self.assertEqual([(p, s) for _, p, s in layers.observed], [(300.0, False), (310.0, True)])
-        self.assertEqual(layers.baseline, 100.0)
-        self.assertEqual(self.db.conn.execute("SELECT COUNT(*) c FROM prices").fetchone()["c"],
-                         before)                                       # drawing writes nothing
 
-    def test_category_index_is_the_model_and_dots_are_real(self) -> None:
-        pid = self.product("a", baseline=100.0)
-        self.db.insert_prices([(pid, ago(1), 450.0, "shop", True)])
+class ChainIndexTests(unittest.TestCase):
+    BASE = {i: 100.0 + i for i in range(12)}
+
+    def test_starts_at_100_and_moves_by_the_geometric_mean(self) -> None:
+        up = {i: p * (1.10 if i % 2 else 1.0) for i, p in self.BASE.items()}
+        points = chain_index([snap(0, self.BASE), snap(1, up)])
+        self.assertEqual([p.value for p in points][0], 100.0)
+        self.assertAlmostEqual(points[1].value, 100.0 * math.sqrt(1.10))
+        self.assertEqual(points[1].matched, 12)
+
+    def test_entries_and_exits_change_nothing(self) -> None:
+        later = dict(self.BASE)
+        del later[0]                                   # one leaves...
+        later[99] = 5000.0                             # ...a dear one arrives
+        points = chain_index([snap(0, self.BASE), snap(1, later)])
+        self.assertAlmostEqual(points[1].value, 100.0)
+        self.assertEqual(points[1].matched, 11)
+
+    def test_the_mix_never_masquerades_as_a_price_rise(self) -> None:
+        # Every price is flat; the shop only starts listing bigger drives. An
+        # average price would double; the index must not move.
+        big = {100 + i: 1000.0 for i in range(12)}
+        points = chain_index([snap(0, self.BASE), snap(1, {**self.BASE, **big}),
+                              snap(2, {**self.BASE, **big})])
+        self.assertEqual([round(p.value, 9) for p in points], [100.0, 100.0, 100.0])
+
+    def test_too_few_matches_is_a_gap_and_the_next_links_across_it(self) -> None:
+        thin = {i: self.BASE[i] * 2 for i in range(5)}            # 5 shared < 10
+        later = {i: p * 1.05 for i, p in self.BASE.items()}
+        points = chain_index([snap(0, self.BASE), snap(1, thin), snap(2, later)])
+        self.assertEqual([p.when for p in points], [day(0), day(2)])
+        self.assertAlmostEqual(points[1].value, 105.0)
+
+    def test_it_waits_for_enough_products_to_start(self) -> None:
+        few = {i: 10.0 for i in range(3)}
+        points = chain_index([snap(0, few), snap(1, self.BASE)])
+        self.assertEqual([(p.when, p.value) for p in points], [(day(1), 100.0)])
+
+    def test_links_compound(self) -> None:
+        a = {i: p * 1.10 for i, p in self.BASE.items()}
+        b = {i: p * 0.90 for i, p in a.items()}
+        points = chain_index([snap(0, self.BASE), snap(1, a), snap(2, b)])
+        self.assertAlmostEqual(points[-1].value, 100.0 * 1.10 * 0.90)
+
+    def test_index_change_needs_a_point_about_that_long_ago(self) -> None:
+        points = [IndexPoint(day(n), 100.0 + n, 12) for n in range(10)]
+        self.assertAlmostEqual(index_change(points, 7), (109.0 / 102.0 - 1) * 100)
+        self.assertIsNone(index_change(points, 30))
+        self.assertIsNone(index_change(points[:1], 7))
+
+
+# -- the index from what crawls recorded ------------------------------------------
+class RealIndexTests(TempDb):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ids = [self.product(f"n{i}") for i in range(12)]
+
+    def prices(self, factor: float = 1.0) -> dict:
+        return {pid: (100.0 + i) * factor for i, pid in enumerate(self.ids)}
+
+    def test_complete_crawls_make_the_index(self) -> None:
+        self.crawl(day(0), self.prices())
+        self.crawl(day(1), self.prices(1.02))
+        points = analytics.real_index(self.db, "nvme_ssd")
+        self.assertEqual([p.when for p in points], [day(0), day(1)])
+        self.assertAlmostEqual(points[-1].value, 102.0)
+
+    def test_an_incomplete_crawl_and_a_page_read_are_left_out(self) -> None:
+        self.crawl(day(0), self.prices())
+        self.crawl(day(1), self.prices(3.0), complete=False)
+        # A product page read between crawls is a price, but not part of a crawl.
+        self.db.insert_prices([(self.ids[0], iso(day(1) + timedelta(hours=2)), 1.0,
+                                "gjirafa50", True)])
+        self.crawl(day(2), self.prices(1.01))
+        points = analytics.real_index(self.db, "nvme_ssd")
+        self.assertEqual([p.when for p in points], [day(0), day(2)])
+        self.assertAlmostEqual(points[-1].value, 101.0)
+
+    def test_out_of_stock_list_prices_count(self) -> None:
+        self.crawl(day(0), self.prices(), in_stock=False)
+        self.crawl(day(1), self.prices(1.05), in_stock=False)
+        self.assertAlmostEqual(analytics.real_index(self.db, "nvme_ssd")[-1].value, 105.0)
+
+    def test_other_categories_stay_out(self) -> None:
+        gpus = [self.product(f"g{i}", category="gpu") for i in range(12)]
+        self.crawl(day(0), {**self.prices(), **{g: 500.0 for g in gpus}})
+        self.crawl(day(1), {**self.prices(), **{g: 1000.0 for g in gpus}})
+        self.assertAlmostEqual(analytics.real_index(self.db, "nvme_ssd")[-1].value, 100.0)
+        self.assertAlmostEqual(analytics.real_index(self.db, "gpu")[-1].value, 200.0)
+
+    def test_category_card(self) -> None:
+        self.crawl(day(0), self.prices())
+        self.crawl(day(8), self.prices(1.04))
+        self.db.insert_prices([(self.ids[0], iso(day(8) + timedelta(hours=1)), 99.0,
+                                "gjirafa50", False)])           # cheapest, but out of stock
         card = next(c for c in analytics.category_stats(self.db) if c.key == "nvme_ssd")
-        day, value = card.index_series[-1]
-        self.assertEqual(day, market.today().isoformat())
-        self.assertEqual(value, market.category_index("nvme_ssd", market.today()))
-        self.assertEqual([v for _, v in card.observed_points], [4.5])
+        self.assertEqual((card.listed, card.priced, card.in_stock), (12, 12, 11))
+        self.assertEqual(card.lowest, 101.0 * 1.04)
+        self.assertAlmostEqual(card.since_start, 4.0)
+        self.assertAlmostEqual(card.week, 4.0)
+        self.assertEqual(card.started, day(0))
+        self.assertFalse(hasattr(card, "average"))
+
+    def test_an_empty_category(self) -> None:
+        card = next(c for c in analytics.category_stats(self.db) if c.key == "ram")
+        self.assertEqual((card.listed, card.priced, card.in_stock, card.lowest),
+                         (0, 0, 0, None))
+        self.assertEqual((card.index, card.week, card.since_start, card.started),
+                         ([], None, None, None))
 
 
-class AlertTests(TempDb):
-    def test_estimates_never_fire_alerts(self) -> None:
-        model_only = self.product("model-only")
-        real = self.product("real")
-        self.db.insert_prices([(real, ago(1), 200.0, "shop", True)])
-        self.db.add_alert(model_only, "both", 0.5, 1.0)                # would fire on any value
-        self.db.add_alert(real, "both", 5.0, 100.0)                    # 200 vs 100: +100 %
-        hits = alerts.evaluate(self.db)
-        self.assertEqual([h.product_id for h in hits], [real])
+class ModelledContextTests(unittest.TestCase):
+    def test_rebased_to_100_on_the_day_the_index_starts(self) -> None:
+        start = datetime.combine(market.today() - timedelta(days=20), datetime.min.time(),
+                                 tzinfo=timezone.utc)
+        curve = analytics.modelled_context("gpu", start)
+        self.assertEqual(curve[0][0].date(), market.BASELINE_DATE)
+        self.assertEqual(curve[-1][0].date(), market.today())
+        at_start = next(v for when, v in curve if when.date() == start.date())
+        self.assertAlmostEqual(at_start, 100.0)
+        self.assertLess(curve[0][1], 100.0)          # the shortage: lower back in 2025
 
+    def test_without_an_index_it_is_100_today(self) -> None:
+        self.assertAlmostEqual(analytics.modelled_context("ram")[-1][1], 100.0)
 
 
 class LaptopRamModelTests(unittest.TestCase):
     def test_laptop_ram_follows_the_ram_curve_not_a_fallback(self) -> None:
-        from datetime import date
-        from nandtrack import market
-        for day in (date(2025, 12, 1), date(2026, 6, 1), date(2026, 3, 7)):   # incl. a promo
-            with self.subTest(day=day):
-                self.assertEqual(market.category_index("ram_sodimm", day),
-                                 market.category_index("ram", day))
+        for d in (date(2025, 12, 1), date(2026, 6, 1)):
+            with self.subTest(day=d):
+                self.assertEqual(market.category_index("ram_sodimm", d),
+                                 market.category_index("ram", d))
         self.assertNotEqual(market.category_index("ram_sodimm", date(2026, 6, 1)),
                             market.category_index("nvme_ssd", date(2026, 6, 1)))
+
+
+class NoPerProductModelTests(unittest.TestCase):
+    def test_it_is_gone(self) -> None:
+        for name in ("price_for", "model_series", "model_range", "today_estimate",
+                     "implied_baseline", "PROMOS"):
+            self.assertFalse(hasattr(market, name), name)
+        with self.assertRaises(ImportError):
+            __import__("nandtrack.calibrate")
+
+
+# -- the memory bill ----------------------------------------------------------------
+class MemoryBillTests(TempDb):
+    def setUp(self) -> None:
+        super().setUp()
+        p = self.product
+        self.kit_cheap = p("k1", "ram", "Memorie Kingston Fury 32GB (2x16GB) DDR5 6000MHz CL30")
+        self.kit_dear = p("k2", "ram", "Memorie Corsair Vengeance 32GB (2x16GB) DDR5 6400MHz")
+        self.kit_ddr4 = p("k3", "ram", "Memorie Corsair 32GB (2x16GB) DDR4 3200MHz")
+        self.single = p("k4", "ram", "Memorie Kingston 32GB DDR5 5600MHz")
+        self.nvme = p("n1", "nvme_ssd", "SSD Samsung 990 EVO Plus 2TB M.2 NVMe")
+        self.nvme_1tb = p("n2", "nvme_ssd", "SSD Samsung 990 EVO Plus 1TB M.2 NVMe")
+        self.gpu = p("g1", "gpu", "Kartelë grafike MSI GeForce RTX 5070 12GB GDDR7")
+        self.gpu_ti = p("g2", "gpu", "Kartelë grafike MSI GeForce RTX 5070 Ti 16GB GDDR7")
+
+    def test_cheapest_in_stock_match_for_each_part(self) -> None:
+        self.crawl(day(0), {self.kit_cheap: 300.0, self.kit_dear: 320.0, self.kit_ddr4: 150.0,
+                            self.single: 140.0, self.nvme: 200.0, self.nvme_1tb: 100.0,
+                            self.gpu: 700.0, self.gpu_ti: 650.0})
+        # The cheap kit goes out of stock: the dearer one is what you could buy.
+        self.db.insert_prices([(self.kit_cheap, iso(day(31)), 280.0, "gjirafa50", False)])
+        self.crawl(day(31), {self.kit_dear: 330.0, self.nvme: 210.0, self.gpu: 690.0})
+        bill = analytics.memory_bill(self.db)
+        self.assertEqual([(l.part, l.product_id, l.price) for l in bill.lines],
+                         [("32 GB DDR5 kit", self.kit_dear, 330.0),
+                          ("2 TB NVMe", self.nvme, 210.0),
+                          ("RTX 5070", self.gpu, 690.0)])
+        self.assertEqual(bill.total, 1230.0)
+        self.assertEqual(bill.when, day(31))
+        self.assertAlmostEqual(bill.month, (1230.0 / 1200.0 - 1) * 100)
+
+    def test_a_part_with_no_match_in_stock_leaves_the_bill_empty(self) -> None:
+        self.crawl(day(0), {self.kit_cheap: 300.0, self.nvme: 200.0})
+        bill = analytics.memory_bill(self.db)
+        self.assertEqual((bill.total, bill.month, bill.when), (None, None, None))
+        self.assertEqual([l.part for l in bill.lines],
+                         ["32 GB DDR5 kit", "2 TB NVMe", "RTX 5070"])
+
+    def test_no_change_without_a_bill_a_month_earlier(self) -> None:
+        self.crawl(day(0), {self.kit_cheap: 300.0, self.nvme: 200.0, self.gpu: 700.0})
+        bill = analytics.memory_bill(self.db)
+        self.assertEqual((bill.total, bill.month), (1200.0, None))
+
+
+class ChartLayersTests(TempDb):
+    def test_real_prices_only(self) -> None:
+        pid = self.product("a")
+        self.db.insert_prices([(pid, ago(2), 200.0, "shop", True),
+                               (pid, ago(1), 210.0, "shop", False)])
+        layers = analytics.chart_layers(self.db, pid)
+        self.assertEqual([(p, s) for _, p, s in layers.observed], [(200.0, True), (210.0, False)])
+        self.assertFalse(hasattr(layers, "backdrop"))
+
+
+class AlertTests(TempDb):
+    def test_only_real_prices_fire(self) -> None:
+        unpriced = self.product("unpriced")
+        real = self.product("real")
+        self.db.insert_prices([(real, ago(1), 200.0, "shop", True)])
+        self.db.add_alert(unpriced, "both", 0.5, 1.0)
+        self.db.add_alert(real, "both", 5.0, 100.0)                    # 200 vs 100: +100 %
+        self.assertEqual([h.product_id for h in alerts.evaluate(self.db)], [real])
 
 
 if __name__ == "__main__":

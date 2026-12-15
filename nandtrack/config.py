@@ -40,7 +40,6 @@ class Settings:
     fred_series: Dict[str, str] = field(default_factory=dict)
     index_csv_urls: Dict[str, str] = field(default_factory=dict)
     index_refresh_hours: int = 12
-    auto_calibrate: bool = True
     extra: Dict[str, Any] = field(default_factory=dict)
 
     # -- persistence ------------------------------------------------------

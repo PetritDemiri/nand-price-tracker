@@ -1,8 +1,8 @@
 """Where observed prices come from.
 
-Every source here reports what a shop actually asks. The modelled curve is not
-a source: it is never written to the database, and market.py computes it when it
-is drawn. With no live source configured a poll fetches nothing.
+Every source here reports what a shop actually asks. The modelled category
+curve is not a source: it is never written to the database, and is only ever
+drawn as context. With no live source configured a poll fetches nothing.
 
 HttpSource       Reads sources.json from the data directory and scrapes real
                  retailer pages you nominate. Nothing is hard-coded to a

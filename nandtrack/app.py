@@ -1,7 +1,7 @@
 """Start-up: open the database, then show the window.
 
 Nothing has to be built first, and nothing is shipped: products come from what
-the shop lists, and the modelled curve is computed when it is drawn.
+the shop lists, and the modelled category curve is computed when drawn.
 """
 
 from __future__ import annotations

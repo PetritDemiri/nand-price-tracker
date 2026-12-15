@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, 
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QHeaderView)
 
-from .. import calibrate, marketdata
+from .. import marketdata
 from ..config import CURRENCIES
 from ..marketdata import DEFAULT_FRED_SERIES
 from ..paths import data_dir, sources_path
@@ -210,11 +210,9 @@ class SettingsView(QWidget):
         layout.setSpacing(9)
 
         explain = QLabel(
-            "Out of the box the app draws a modelled reconstruction of the memory "
-            "shortage, so the charts work offline; its numbers are marked ~ as "
-            "estimates and are never stored. Point it at real shops by writing a "
-            "sources.json file: only what shops report is recorded, it replaces the "
-            "estimate wherever it exists, and the model stays behind it as context."
+            "Every price in the app is one a shop reported. Shop discovery covers what "
+            "Gjirafa50 lists; for a product it doesn't, write its page into a "
+            "sources.json file and it is read at each check."
         )
         explain.setObjectName("CardFoot")
         explain.setWordWrap(True)
@@ -310,40 +308,6 @@ class SettingsView(QWidget):
         self.index_status.setWordWrap(True)
         layout.addWidget(self.index_status)
 
-        divider = QLabel("Learning from real prices")
-        divider.setObjectName("SubHeading")
-        layout.addWidget(divider)
-
-        self.auto_calibrate = QCheckBox(
-            "Re-fit each product against the prices your sources report")
-        self.auto_calibrate.setChecked(self.settings.auto_calibrate)
-        self.auto_calibrate.toggled.connect(self._save)
-        layout.addWidget(self.auto_calibrate)
-
-        calib_note = QLabel(
-            "Once a product has a few days of real quotes behind it, the price you "
-            "typed in when you added it is replaced by one measured from the data. "
-            "Separating the starting price from the trend needs the curve to have "
-            "moved a few percent while the app was watching, so on a flat month it "
-            "will correct the price and say it could not do the rest."
-        )
-        calib_note.setObjectName("CardFoot")
-        calib_note.setWordWrap(True)
-        layout.addWidget(calib_note)
-
-        row2 = QHBoxLayout()
-        self.calibrate_now = QPushButton("Re-fit now")
-        self.calibrate_now.setObjectName("Ghost")
-        self.calibrate_now.clicked.connect(self._run_calibration)
-        row2.addWidget(self.calibrate_now)
-        row2.addStretch(1)
-        layout.addLayout(row2)
-
-        self.calibrate_status = QLabel()
-        self.calibrate_status.setObjectName("CardFoot")
-        self.calibrate_status.setWordWrap(True)
-        layout.addWidget(self.calibrate_status)
-
         self._on_provider()
         self._refresh_index_status()
         return box
@@ -373,23 +337,6 @@ class SettingsView(QWidget):
         else:
             self.index_status.setText("Not fetched yet.")
 
-        ready, any_data = calibrate.candidates(self.db)
-        last = self.db.get_meta("last_calibration")
-        if any_data:
-            tail = ""
-            if last:
-                try:
-                    tail = (" \u00b7 last re-fitted "
-                            + datetime.fromisoformat(last).astimezone().strftime("%d %b %H:%M"))
-                except ValueError:
-                    tail = ""
-            self.calibrate_status.setText(
-                f"{ready} of {any_data} product(s) with real quotes have enough "
-                f"data to fit{tail}.")
-        else:
-            self.calibrate_status.setText(
-                "No real quotes yet \u2014 set up a retailer in Price sources first.")
-
     def _test_index(self) -> None:
         self._save()
         self.index_test.setEnabled(False)
@@ -408,23 +355,6 @@ class SettingsView(QWidget):
         else:
             self.index_status.setText(problem or "Nothing came back.")
         self.index_test.setEnabled(True)
-
-    def _run_calibration(self) -> None:
-        self.calibrate_now.setEnabled(False)
-        QApplication.processEvents()
-        try:
-            fits = calibrate.calibrate_all(self.db)
-        except Exception as exc:                            # noqa: BLE001
-            QMessageBox.warning(self, "Could not re-fit", str(exc))
-            fits = []
-        self.calibrate_now.setEnabled(True)
-        self._refresh_index_status()
-        if fits:
-            best = fits[0]
-            self.notice.emit(f"Re-fitted {len(fits)} product(s) \u2014 {best.note()}")
-            self.changed.emit()
-        else:
-            self.notice.emit("Nothing has enough real price data to re-fit yet")
 
     def _alerts_group(self) -> QGroupBox:
         box = QGroupBox("Active alerts")
@@ -538,7 +468,6 @@ class SettingsView(QWidget):
             url = self.csv_url.text().strip()
             s.index_csv_urls = {"all": url} if url else {}
             s.index_refresh_hours = self.index_hours.value()
-            s.auto_calibrate = self.auto_calibrate.isChecked()
         s.save()
         self._refresh_source_status()
         self.refresh_crawl_status()

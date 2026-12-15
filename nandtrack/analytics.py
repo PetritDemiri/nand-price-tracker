@@ -1,34 +1,36 @@
-"""The numbers the views show, and the one rule for where each comes from.
+"""The numbers the views show. Every one comes from a price a shop reported.
 
-Two kinds of number exist:
+Products: the latest price, and changes measured from one real price to
+another. A product with no price yet shows none; nothing stands in for it.
 
-observed   something a source reported - the only kind stored in `prices`
-estimate   the modelled curve, computed by market.price_for() on demand
+Categories: a real index, chained from one complete crawl to the next (see
+real_index). Hundreds of mixed products make an average price meaningless,
+and one that rises because the shop started listing 4 TB drives is not a
+price rise; matched pairs of the same products are.
 
-A real price always wins. Where a product has none, its estimate stands in and
-is marked as one. The two are never mixed in one figure: a week's change is
-observed-to-observed or model-to-model, because a real price set against a
-model value would show the model's noise as a price movement. Estimates never
-count as in stock, never fire alerts and never feed calibration.
+The modelled category curve (market.py) appears only as context: drawn
+dashed, rebased to the day the real index starts, and never used in a figure.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from . import market
+from . import classify, market
 from .catalog import CATEGORIES, CATEGORY_ORDER
-from .db import Database
+from .db import Database, parse_iso
 from .market import BASELINE_DATE
-
-OBSERVED = "observed"
-ESTIMATE = "estimate"
 
 # A "7-day change" needs a reading from roughly a week ago: anything reported
 # between 7 and 10.5 days back counts, nothing older pretends to be a week.
 WINDOW_SLACK = 1.5
+
+# Fewer matched products than this between two crawls and the index leaves a
+# gap rather than let a handful of parts speak for a category.
+MIN_MATCHED = 10
 
 
 def pct(new: Optional[float], old: Optional[float]) -> Optional[float]:
@@ -37,20 +39,21 @@ def pct(new: Optional[float], old: Optional[float]) -> Optional[float]:
     return (new - old) / old * 100.0
 
 
-def _model_params(row) -> Optional[dict]:
-    """The per-product model's inputs; None for a product found in a shop's
-    listings, which has real prices and no modelled baseline."""
-    if row["baseline"] is None:
-        return None
-    return {"sku": row["sku"], "category": row["category"],
-            "baseline": float(row["baseline"]),
-            "surge_scale": float(row["surge_scale"] if row["surge_scale"] is not None else 1.0)}
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _window(days: int) -> Tuple[str, str]:
+    end = _now()
+    return ((end - timedelta(days=days * WINDOW_SLACK)).isoformat(),
+            (end - timedelta(days=days)).isoformat())
 
 
 def _noon(day) -> datetime:
     return datetime.combine(day, time(12, 0), tzinfo=timezone.utc)
 
 
+# -- products -----------------------------------------------------------------
 @dataclass
 class ProductStat:
     id: int
@@ -62,36 +65,22 @@ class ProductStat:
     form_factor: str
     interface: str
     watched: bool
-    baseline: Optional[float]        # None: found in a shop's listings, no model
-    current: Optional[float]
-    updated: Optional[datetime]      # when it was observed; None for an estimate
-    since_surge: Optional[float]     # % vs the product's (fitted or typed) baseline
-    week: Optional[float]            # % over 7 days, one kind throughout
-    month: Optional[float]           # % over 30 days, one kind throughout
-    peak: Optional[float]
+    current: Optional[float]         # latest real price; None until a shop reports one
+    updated: Optional[datetime]      # when that price was reported
+    first: Optional[float]           # the first price reported for it
+    first_seen: Optional[datetime]
+    since_first: Optional[float]     # % from the first price to the latest
+    week: Optional[float]            # % over 7 days, real price to real price
+    month: Optional[float]           # % over 30 days
+    peak: Optional[float]            # highest and lowest price ever reported
     trough: Optional[float]
     in_stock: Optional[bool] = None  # latest real stock reading; None = never reported
-    current_kind: str = ESTIMATE
-    week_kind: str = ESTIMATE
-    month_kind: str = ESTIMATE
-    range_kind: str = ESTIMATE
-    surge_scale: float = 1.0
-
-    @property
-    def model_params(self) -> Optional[dict]:
-        if self.baseline is None:
-            return None
-        return {"sku": self.sku, "category": self.category,
-                "baseline": self.baseline, "surge_scale": self.surge_scale}
-
-    @property
-    def is_estimate(self) -> bool:
-        return self.current_kind == ESTIMATE
+    status: str = "listed"
 
     @property
     def available(self) -> bool:
-        """A real price that is not known to be out of stock. Estimates never are."""
-        return self.current_kind == OBSERVED and self.in_stock is not False
+        """A price that is not known to be out of stock."""
+        return self.current is not None and self.in_stock is not False
 
     @property
     def per_gb(self) -> Optional[float]:
@@ -100,96 +89,22 @@ class ProductStat:
         return None
 
 
-@dataclass
-class CategoryStat:
-    key: str
-    label: str
-    colour: str
-    blurb: str
-    count: int
-    average: Optional[float]
-    lowest: Optional[float]          # cheapest *available* real price
-    lowest_name: str
-    since_surge: Optional[float]
-    week: Optional[float]
-    index_series: List[Tuple[str, float]]          # the model, 1.0 = 1 Sep 2025
-    observed: int = 0                # products with at least one real price
-    estimated: bool = False          # average/changes include model estimates
-    observed_points: List[Tuple[datetime, float]] = field(default_factory=list)
-
-
-@dataclass
-class ChartLayers:
-    """What the category chart draws for one product."""
-    product_id: int
-    name: str
-    baseline: Optional[float]
-    backdrop: List[Tuple[datetime, float]]                    # the model, context only
-    observed: List[Tuple[datetime, float, Optional[bool]]]    # real prices, stock flag
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _window(days: int) -> Tuple[str, str]:
-    now = _now()
-    return ((now - timedelta(days=days * WINDOW_SLACK)).isoformat(),
-            (now - timedelta(days=days)).isoformat())
-
-
-def _model_change(params: dict, days: int) -> Optional[float]:
-    today = market.today()
-    return pct(market.price_for(params, today),
-               market.price_for(params, today - timedelta(days=days)))
-
-
-def _change(params: Optional[dict], current: Optional[float], kind: str,
-            observed_then: Optional[float], days: int) -> Tuple[Optional[float], str]:
-    """Observed-to-observed when both ends were seen, otherwise model-to-model -
-    and nothing at all for a product with no model."""
-    if kind == OBSERVED and observed_then:
-        return pct(current, observed_then), OBSERVED
-    if params is None:
-        return None, OBSERVED
-    return _model_change(params, days), ESTIMATE
-
-
 def product_stats(db: Database, category: Optional[str] = None,
                   watched_only: bool = False) -> List[ProductStat]:
     rows = db.products(category=category, watched_only=watched_only)
     latest = db.latest_map()
+    first = db.first_map()
     stock = db.stock_map()
     week_then = db.price_between_map(*_window(7))
     month_then = db.price_between_map(*_window(30))
     ranges = db.range_map()
-    today = market.today()
 
     stats: List[ProductStat] = []
     for row in rows:
         pid = int(row["id"])
-        params = _model_params(row)
-        seen = latest.get(pid)
-        if seen:
-            updated, current, kind = seen[0], seen[1], OBSERVED
-        elif params is not None:
-            updated, current, kind = None, market.price_for(params, today), ESTIMATE
-        else:
-            updated, current, kind = None, None, OBSERVED      # listed, no price yet
-
-        week, week_kind = _change(params, current, kind, week_then.get(pid), 7)
-        month, month_kind = _change(params, current, kind, month_then.get(pid), 30)
-
-        if pid in ranges:
-            trough, peak = ranges[pid]
-            range_kind = OBSERVED
-        elif params is None:
-            trough = peak = None
-            range_kind = OBSERVED
-        else:
-            trough, peak = market.model_range(params, today)
-            range_kind = ESTIMATE
-
+        updated, current = latest.get(pid, (None, None))
+        first_seen, first_price = first.get(pid, (None, None))
+        trough, peak = ranges.get(pid, (None, None))
         stats.append(ProductStat(
             id=pid,
             sku=row["sku"],
@@ -200,125 +115,272 @@ def product_stats(db: Database, category: Optional[str] = None,
             form_factor=row["form_factor"] or "",
             interface=row["interface"] or "",
             watched=bool(row["watched"]),
-            baseline=params["baseline"] if params else None,
             current=current,
             updated=updated,
-            since_surge=pct(current, params["baseline"]) if params else None,
-            week=week,
-            month=month,
+            first=first_price,
+            first_seen=first_seen,
+            since_first=pct(current, first_price) if first_seen != updated else None,
+            week=pct(current, week_then.get(pid)),
+            month=pct(current, month_then.get(pid)),
             peak=peak,
             trough=trough,
             in_stock=stock.get(pid, (None, None))[1],
-            current_kind=kind,
-            week_kind=week_kind,
-            month_kind=month_kind,
-            range_kind=range_kind,
-            surge_scale=params["surge_scale"] if params else 1.0,
+            status=row["status"] or "listed",
         ))
     return stats
 
 
-def cheapest_available(stats: List[ProductStat]) -> Optional[ProductStat]:
-    """Lowest real price that is not known to be out of stock.
-
-    Estimates never qualify - the model says nothing about whether a shop has
-    the part. Real prices from a source that does not report stock do.
-    """
+def cheapest_available(stats: Iterable[ProductStat]) -> Optional[ProductStat]:
+    """Lowest price that is not known to be out of stock. A price from a source
+    that does not report stock counts."""
     buyable = [s for s in stats if s.current and s.available]
     return min(buyable, key=lambda s: s.current) if buyable else None
 
 
-def category_index_series(category: str) -> List[Tuple[str, float]]:
-    """The model's category curve, one point a day, 1.0 = 1 September 2025."""
-    out: List[Tuple[str, float]] = []
+# -- the real index -------------------------------------------------------------
+@dataclass
+class IndexPoint:
+    when: datetime
+    value: float                     # 100 = the first crawl it could be measured on
+    matched: int                     # products priced in both crawls of the link
+
+
+Snapshot = Tuple[datetime, Dict[int, float]]
+
+
+def chain_index(snapshots: Sequence[Snapshot],
+                min_matched: int = MIN_MATCHED) -> List[IndexPoint]:
+    """A chained geometric-mean (Jevons) index over successive snapshots.
+
+    Each link takes the products priced in both this snapshot and the last
+    one that made it into the index, and moves the index by the geometric
+    mean of their price ratios. A product that appears or disappears changes
+    nothing: only like is compared with like, and a 4 TB drive never averages
+    against a 256 GB one. The index starts at 100 on the first snapshot with
+    at least `min_matched` products; a snapshot that shares fewer than that
+    with the last one counted is a gap, and the next is compared across it.
+    """
+    out: List[IndexPoint] = []
+    base: Optional[Dict[int, float]] = None
+    value = 100.0
+    for when, prices in snapshots:
+        prices = {pid: p for pid, p in prices.items() if p and p > 0}
+        if base is None:
+            if len(prices) >= min_matched:
+                out.append(IndexPoint(when, value, len(prices)))
+                base = prices
+            continue
+        shared = prices.keys() & base.keys()
+        if len(shared) < min_matched:
+            continue
+        logs = [math.log(prices[pid] / base[pid]) for pid in shared]
+        value *= math.exp(sum(logs) / len(logs))
+        out.append(IndexPoint(when, value, len(shared)))
+        base = prices
+    return out
+
+
+def real_index(db: Database, category: str,
+               min_matched: int = MIN_MATCHED) -> List[IndexPoint]:
+    """The category's index from every complete crawl, oldest first.
+
+    The listed price counts whatever the stock, so the sample stays stable
+    from one crawl to the next.
+    """
+    by_stamp = db.crawl_prices(category=category)
+    snapshots = [(parse_iso(stamp), {pid: price for pid, (price, _) in
+                                     by_stamp.get(stamp, {}).items()})
+                 for _, stamp in db.complete_crawls()]
+    return chain_index(snapshots, min_matched)
+
+
+def index_change(points: Sequence[IndexPoint], days: int) -> Optional[float]:
+    """% change from the point about `days` before the latest one (within the
+    usual slack) to the latest; None when the index doesn't reach that far."""
+    if len(points) < 2:
+        return None
+    last = points[-1]
+    oldest = last.when - timedelta(days=days * WINDOW_SLACK)
+    newest = last.when - timedelta(days=days)
+    earlier = [p for p in points if oldest <= p.when <= newest]
+    return pct(last.value, earlier[-1].value) if earlier else None
+
+
+def modelled_context(category: str, rebase_on: Optional[datetime] = None
+                     ) -> List[Tuple[datetime, float]]:
+    """The modelled category curve from September 2025 to today, as 100 on
+    the day the real index starts (today, when it hasn't started). Context
+    for the chart; never a figure."""
+    rebase_day = (rebase_on or _now()).date()
+    anchor = market.category_index(category, rebase_day) or 1.0
+    out: List[Tuple[datetime, float]] = []
     day, today = BASELINE_DATE, market.today()
     while day <= today:
-        out.append((day.isoformat(), market.category_index(category, day)))
+        out.append((_noon(day), market.category_index(category, day) / anchor * 100.0))
         day += timedelta(days=1)
     return out
+
+
+# -- categories -----------------------------------------------------------------
+@dataclass
+class CategoryStat:
+    key: str
+    label: str
+    colour: str
+    blurb: str
+    listed: int                      # products shown in the category
+    priced: int                      # ... with at least one real price
+    in_stock: int                    # ... buyable at the last reading
+    lowest: Optional[float]          # cheapest available price
+    lowest_name: str
+    index: List[IndexPoint] = field(default_factory=list)
+    week: Optional[float] = None     # real index over 7 days
+    since_start: Optional[float] = None   # real index since it started
+    modelled: List[Tuple[datetime, float]] = field(default_factory=list)
+
+    @property
+    def started(self) -> Optional[datetime]:
+        return self.index[0].when if self.index else None
 
 
 def category_stats(db: Database) -> List[CategoryStat]:
     out: List[CategoryStat] = []
     for key in CATEGORY_ORDER:
         meta = CATEGORIES[key]
-        stats = [s for s in product_stats(db, category=key) if s.current]
-        baselines = {s.id: s.baseline for s in stats}
-        observed_points = [
-            (when, price / baselines[pid])
-            for when, pid, price in db.category_observations(key)
-            if baselines.get(pid)
-        ]
-        if stats:
-            cheapest = cheapest_available(stats)
-            surge = [s.since_surge for s in stats if s.since_surge is not None]
-            week = [s.week for s in stats if s.week is not None]
-            out.append(CategoryStat(
-                key=key, label=meta["label"], colour=meta["colour"], blurb=meta["blurb"],
-                count=len(stats),
-                average=sum(s.current for s in stats) / len(stats),
-                lowest=cheapest.current if cheapest else None,
-                lowest_name=cheapest.name if cheapest else "",
-                since_surge=sum(surge) / len(surge) if surge else None,
-                week=sum(week) / len(week) if week else None,
-                index_series=category_index_series(key),
-                observed=sum(1 for s in stats if not s.is_estimate),
-                estimated=any(s.is_estimate or s.week_kind == ESTIMATE for s in stats),
-                observed_points=observed_points,
-            ))
-        else:
-            out.append(CategoryStat(
-                key=key, label=meta["label"], colour=meta["colour"], blurb=meta["blurb"],
-                count=0, average=None, lowest=None, lowest_name="",
-                since_surge=None, week=None, index_series=category_index_series(key),
-            ))
+        stats = product_stats(db, category=key)
+        priced = [s for s in stats if s.current]
+        cheapest = cheapest_available(priced)
+        index = real_index(db, key)
+        out.append(CategoryStat(
+            key=key, label=meta["label"], colour=meta["colour"], blurb=meta["blurb"],
+            listed=len(stats),
+            priced=len(priced),
+            in_stock=sum(1 for s in priced if s.in_stock is True),
+            lowest=cheapest.current if cheapest else None,
+            lowest_name=cheapest.name if cheapest else "",
+            index=index,
+            week=index_change(index, 7),
+            since_start=pct(index[-1].value, index[0].value) if len(index) > 1 else None,
+            modelled=modelled_context(key, index[0].when if index else None),
+        ))
     return out
 
 
-def movers(db: Database, days: int = 7,
-           limit: int = 8) -> List[Tuple[ProductStat, float, str]]:
-    """Biggest moves over the window: real ones first, then the model's, each by size.
-
-    Returns (stat, change %, kind). Each change is one kind throughout (see
-    _change), and a model move never outranks a real one however large it is.
-    """
+def movers(db: Database, days: int = 7, limit: int = 8) -> List[Tuple[ProductStat, float]]:
+    """Biggest real moves over the window: (stat, change %), largest first."""
     then = db.price_between_map(*_window(days))
-    observed: List[Tuple[ProductStat, float, str]] = []
-    modelled: List[Tuple[ProductStat, float, str]] = []
+    moved: List[Tuple[ProductStat, float]] = []
     for stat in product_stats(db):
-        change, kind = _change(stat.model_params, stat.current, stat.current_kind,
-                               then.get(stat.id), days)
-        if change is None or abs(change) < 0.05:
+        change = pct(stat.current, then.get(stat.id))
+        if change is not None and abs(change) >= 0.05:
+            moved.append((stat, change))
+    moved.sort(key=lambda item: abs(item[1]), reverse=True)
+    return moved[:limit]
+
+
+# -- a mid-range build's memory bill ----------------------------------------------
+def _ddr5_kit_32(a: classify.Attributes) -> bool:
+    return a.modules == 2 and a.module_gb == 16 and a.interface.startswith("DDR5")
+
+
+def _nvme_2tb(a: classify.Attributes) -> bool:
+    return a.capacity_gb in (2000, 2048)
+
+
+def _rtx_5070(a: classify.Attributes) -> bool:
+    return a.model == "RTX 5070"
+
+
+@dataclass(frozen=True)
+class BillPart:
+    label: str
+    category: str
+    matches: Callable[[classify.Attributes], bool]
+
+
+BILL: Tuple[BillPart, ...] = (
+    BillPart("32 GB DDR5 kit", "ram", _ddr5_kit_32),
+    BillPart("2 TB NVMe", "nvme_ssd", _nvme_2tb),
+    BillPart("RTX 5070", "gpu", _rtx_5070),
+)
+
+
+@dataclass
+class BillLine:
+    part: str
+    product_id: Optional[int]
+    name: str
+    price: Optional[float]
+
+
+@dataclass
+class Bill:
+    lines: List[BillLine]
+    total: Optional[float]           # None unless every part has an in-stock match
+    month: Optional[float]           # % against the same bill about 30 days earlier
+    when: Optional[datetime]         # the crawl it was priced from
+
+
+def memory_bill(db: Database) -> Bill:
+    """The cheapest in-stock match for each part, as of the latest complete
+    crawl, and what the same rule gave about 30 days earlier. Matches are by
+    what each name says (2x16 GB DDR5, 2 TB, RTX 5070), so the bill follows
+    whichever product is cheapest that day rather than one fixed listing."""
+    matching: Dict[str, List[int]] = {}
+    names: Dict[int, str] = {}
+    for part in BILL:
+        ids = []
+        for row in db.products(category=part.category):
+            if part.matches(classify.specs(row["name"], part.category)):
+                ids.append(int(row["id"]))
+                names[int(row["id"])] = row["name"]
+        matching[part.label] = ids
+    every = [pid for ids in matching.values() for pid in ids]
+    by_stamp = db.crawl_prices(product_ids=every)
+
+    def priced(stamp: str) -> Optional[List[BillLine]]:
+        prices = by_stamp.get(stamp, {})
+        lines = []
+        for part in BILL:
+            options = [(prices[pid][0], pid) for pid in matching[part.label]
+                       if pid in prices and prices[pid][1] is True]
+            if not options:
+                return None
+            price, pid = min(options)
+            lines.append(BillLine(part.label, pid, names[pid], price))
+        return lines
+
+    stamps = sorted((parse_iso(stamp), stamp) for stamp in by_stamp)
+    for when, stamp in reversed(stamps):
+        lines = priced(stamp)
+        if lines is None:
             continue
-        (observed if kind == OBSERVED else modelled).append((stat, change, kind))
-    for group in (observed, modelled):
-        group.sort(key=lambda item: abs(item[1]), reverse=True)
-    return (observed + modelled)[:limit]
+        total = sum(line.price for line in lines)
+        oldest = when - timedelta(days=30 * WINDOW_SLACK)
+        newest = when - timedelta(days=30)
+        month = None
+        for then_when, then_stamp in reversed(stamps):
+            if oldest <= then_when <= newest:
+                earlier = priced(then_stamp)
+                if earlier:
+                    month = pct(total, sum(line.price for line in earlier))
+                    break
+        return Bill(lines, total, month, when)
+    return Bill([BillLine(part.label, None, "", None) for part in BILL], None, None, None)
 
 
-def portfolio_summary(db: Database) -> Dict[str, object]:
-    """What a mid-range build's memory and storage bill has done since the baseline."""
-    stats = {s.sku: s for s in product_stats(db)}
-    basket = ["ram-ddr5-32-6000c30", "nvme-sn850x-2tb", "gpu-rtx5070"]
-    present = [stats[s] for s in basket if s in stats]
-    then = sum(s.baseline for s in present)
-    now = sum(s.current or 0 for s in present)
-    return {"then": then or None, "now": now or None, "change": pct(now, then),
-            "estimated": any(s.is_estimate for s in present)}
+# -- the product chart -----------------------------------------------------------
+@dataclass
+class ChartLayers:
+    """What the category chart draws for one product: its real prices."""
+    product_id: int
+    name: str
+    observed: List[Tuple[datetime, float, Optional[bool]]]    # price, stock flag
 
 
 def chart_layers(db: Database, product_id: int) -> Optional[ChartLayers]:
-    """The model behind a product, and its real prices on top - no Qt involved."""
     row = db.product(product_id)
     if not row:
         return None
-    params = _model_params(row)
-    backdrop = [(_noon(day), price) for day, price in market.model_series(params)] \
-        if params else []
-    return ChartLayers(
-        product_id=product_id,
-        name=row["name"],
-        baseline=params["baseline"] if params else None,
-        backdrop=backdrop,
-        observed=db.history_marked(product_id),
-    )
+    return ChartLayers(product_id=product_id, name=row["name"],
+                       observed=db.history_marked(product_id))

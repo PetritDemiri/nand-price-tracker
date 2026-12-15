@@ -6,7 +6,7 @@ import csv
 from typing import List, Optional
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel,
@@ -21,14 +21,14 @@ from ..paths import exports_dir
 from .add_product import AddProductDialog
 from .charts import SERIES_COLOURS, PriceChart, Series
 from .theme import change_colour
-from .widgets import (ESTIMATE_CHANGE_TIP, ESTIMATE_INK, ESTIMATE_TIP, estimated,
-                      format_change, num_font)
+from .widgets import format_change, num_font
 
 STAR_ON = "\u2605"
 STAR_OFF = "\u2606"
 OUT_OF_STOCK_MARK = "\u2298"          # circled slash, matches the chart's hollow marker
+DIM_INK = "#8996A8"
 
-COLUMNS = ["", "Product", "Capacity", "Now", "Since Sep 2025", "7 days", "Peak"]
+COLUMNS = ["", "Product", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
 NAME_MIN_WIDTH = 180
 
 
@@ -46,7 +46,6 @@ class CategoryView(QWidget):
         self._stats: List[ProductStat] = []
         self._visible: List[ProductStat] = []
         self._custom_ids: set[int] = set()
-        self._fitted_ids: set[int] = set()
         self._loading = True   # suppress filter callbacks until the table exists
 
         root = QVBoxLayout(self)
@@ -169,9 +168,8 @@ class CategoryView(QWidget):
         layout.addWidget(self.table, 1)
 
         hint = QLabel("Select several rows to overlay them. The star follows a product "
-                      "on the dashboard. A ~ marks a model estimate where no shop has "
-                      "reported a price yet; a \u25c9 means the model behind a product "
-                      "has been fitted to the real prices your sources reported.")
+                      "on the dashboard. \u2298 marks a price that was out of stock at "
+                      "the last check.")
         hint.setObjectName("CardFoot")
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -188,7 +186,7 @@ class CategoryView(QWidget):
         controls.setSpacing(8)
         self.mode = QComboBox()
         self.mode.addItem("Price", "price")
-        self.mode.addItem("Change since Sep 2025", "percent")
+        self.mode.addItem("Change since first price", "percent")
         self.mode.setCurrentIndex(0 if self.settings.default_chart_mode == "price" else 1)
         self.mode.currentIndexChanged.connect(
             lambda: self.chart.set_mode(self.mode.currentData()))
@@ -242,7 +240,6 @@ class CategoryView(QWidget):
         )
         rows = self.db.products(category=self.category)
         self._custom_ids = {int(r["id"]) for r in rows if r["custom"]}
-        self._fitted_ids = {int(r["id"]) for r in rows if r["fitted"]}
         self._refill_filter_options()
         self._apply_filters(restore=selected)
         self._update_summary()
@@ -298,16 +295,14 @@ class CategoryView(QWidget):
             star.setToolTip("Follow this product on the dashboard")
             star.setData(Qt.UserRole, s.id)
 
-            measured = s.id in self._fitted_ids
-            name = QTableWidgetItem(("\u25c9 " if measured else "") + s.name)
+            name = QTableWidgetItem(s.name)
             name.setData(Qt.UserRole, s.id)
             name.setToolTip(
                 f"{s.brand} \u00b7 {s.interface or s.form_factor}\n"
-                f"Baseline {money(s.baseline)} on 1 Sep 2025\n"
-                + ("Model fitted to prices your sources actually reported"
-                   if measured else "Model follows the category curve")
-                + "\n" + (f"Last shop price {s.updated.astimezone().strftime('%d %b %Y, %H:%M')}"
-                          if s.updated else "No shop price yet"))
+                + (f"First seen {s.first_seen.astimezone().strftime('%d %b %Y')} at "
+                   f"{money(s.first)}\n" if s.first_seen else "")
+                + (f"Last shop price {s.updated.astimezone().strftime('%d %b %Y, %H:%M')}"
+                   if s.updated else "No shop price yet"))
 
             cap = QTableWidgetItem(
                 f"{s.capacity_gb // 1000} TB" if s.capacity_gb and s.capacity_gb >= 1000
@@ -315,30 +310,18 @@ class CategoryView(QWidget):
             )
             cap.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
-            now = _numeric_item(estimated(money(s.current), s.is_estimate), s.current or 0)
-            if s.is_estimate:
-                _mark_estimate(now, ESTIMATE_TIP)
-            elif s.in_stock is False:
+            now = _numeric_item(money(s.current), s.current or 0)
+            if s.in_stock is False:
                 # Kept and shown, never hidden: just not buyable right now.
                 now.setText(f"{OUT_OF_STOCK_MARK} {money(s.current)}")
-                now.setForeground(QBrush(QColor(ESTIMATE_INK)))
+                now.setForeground(QBrush(QColor(DIM_INK)))
                 now.setToolTip("Out of stock at the last check - left out of "
                                "“cheapest available”")
-            surge = _numeric_item(estimated(format_change(s.since_surge), s.is_estimate),
-                                  s.since_surge or 0)
-            surge.setForeground(QBrush(QColor(change_colour(self.settings.theme, s.since_surge))))
-            if s.is_estimate:
-                surge.setToolTip(ESTIMATE_TIP)
-            week_estimate = s.week_kind == analytics.ESTIMATE
-            week = _numeric_item(estimated(format_change(s.week), week_estimate), s.week or 0)
+            surge = _numeric_item(format_change(s.since_first), s.since_first or 0)
+            surge.setForeground(QBrush(QColor(change_colour(self.settings.theme, s.since_first))))
+            week = _numeric_item(format_change(s.week), s.week or 0)
             week.setForeground(QBrush(QColor(change_colour(self.settings.theme, s.week))))
-            if week_estimate:
-                week.setToolTip(ESTIMATE_CHANGE_TIP)
-            peak_estimate = s.range_kind == analytics.ESTIMATE
-            peak = _numeric_item(estimated(money(s.peak), peak_estimate), s.peak or 0)
-            if peak_estimate:
-                _mark_estimate(peak, "Model estimate — the highest the modelled curve "
-                                     "has been; no shop prices yet")
+            peak = _numeric_item(money(s.peak), s.peak or 0)
 
             for col, item in enumerate([star, name, cap, now, surge, week, peak]):
                 self.table.setItem(r, col, item)
@@ -357,8 +340,8 @@ class CategoryView(QWidget):
     def _fit_name_column(self) -> None:
         """Give the names whatever the numbers leave, but never less than a name.
 
-        A stretched name column shrinks to nothing once "~" widens the number
-        columns. Below NAME_MIN_WIDTH the table scrolls sideways instead.
+        A stretched name column shrinks to nothing once the number columns
+        widen. Below NAME_MIN_WIDTH the table scrolls sideways instead.
         """
         header = self.table.horizontalHeader()
         # Content-sized columns resize lazily, so ask what they will be.
@@ -376,32 +359,21 @@ class CategoryView(QWidget):
         return super().eventFilter(watched, event)
 
     def _update_summary(self) -> None:
-        priced = [s for s in self._stats if s.current]
-        if not priced:
+        if not self._stats:
             self.summary.setText("Nothing tracked here yet")
             return
-        avg = sum(s.current for s in priced) / len(priced)
-        surge = [s.since_surge for s in priced if s.since_surge is not None]
-        mean = sum(surge) / len(surge) if surge else None
-        approx = any(s.is_estimate for s in priced)
-        observed = sum(1 for s in priced if not s.is_estimate)
+        priced = [s for s in self._stats if s.current]
+        in_stock = sum(1 for s in priced if s.in_stock is True)
         cheapest = analytics.cheapest_available(priced)
-        out = sum(1 for s in priced if not s.is_estimate and s.in_stock is False)
         if cheapest:
             line = f"cheapest available: {cheapest.name} at {self.settings.money(cheapest.current)}"
-        elif observed:
+        elif priced:
             line = "nothing here is in stock right now"
         else:
-            line = "no shop prices yet \u2014 every number here is a model estimate"
-        if out:
-            line += f" \u00b7 {out} out of stock"
-        if observed and approx:
-            line += f" \u00b7 {observed} of {len(priced)} with shop prices"
+            line = "no shop prices yet"
         self.summary.setText(
-            f"{len(priced)} products \u00b7 average "
-            f"{estimated(self.settings.money(avg, 0), approx)} \u00b7 "
-            f"{estimated(format_change(mean, 0), approx)} since the baseline\n" + line
-        )
+            f"{len(self._stats):,} products \u00b7 {len(priced):,} priced \u00b7 "
+            f"{in_stock:,} in stock\n" + line)
 
     # -- selection --------------------------------------------------------
     def _selected_ids(self) -> List[int]:
@@ -446,10 +418,8 @@ class CategoryView(QWidget):
                 series.append(Series(
                     label=layers.name, points=layers.observed,
                     colour=SERIES_COLOURS[i % len(SERIES_COLOURS)],
-                    backdrop=layers.backdrop, baseline=layers.baseline,
                 ))
         self.chart.set_series(series)
-        self.chart.zoom_to_baseline()
 
         real = [p for s in series for p in s.points]
         notes = []
@@ -461,7 +431,6 @@ class CategoryView(QWidget):
                          f"{oldest.astimezone().strftime('%d %b %Y')}")
         else:
             notes.append("No shop prices yet")
-        notes.append("dashed: the modelled curve, for context")
         if any(p[2] is False for p in real):
             notes.append("hollow markers: out of stock")
         self.empty_note.setText(" · ".join(notes))
@@ -533,17 +502,13 @@ class CategoryView(QWidget):
         if len(ids) != 1:
             return
         stat = next((s for s in self._stats if s.id == ids[0]), None)
-        if not stat or not stat.current:
+        if not stat:
             return
-        if stat.is_estimate:
-            # An alert compares shop prices; there are none to compare yet, and
-            # the model's own wobble must never set one off.
+        if not stat.current:
             QMessageBox.information(
                 self, "No shop prices yet",
-                f"{stat.name} has no price from a shop yet - what you see is the "
-                "model's estimate, and alerts only fire on real prices.\n\n"
-                "Give it a shop URL (Settings › Live sources, or Add product) "
-                "and turn live sources on, then set the alert once a price arrives.")
+                f"{stat.name} has no price from a shop yet, and an alert measures "
+                "from one. Set it once a price arrives.")
             return
         value, ok = QInputDialog.getDouble(
             self, "Alert me when this moves",
@@ -604,11 +569,6 @@ class _NumericItem(QTableWidgetItem):
             return float(self.data(Qt.UserRole + 1)) < float(other.data(Qt.UserRole + 1))
         except (TypeError, ValueError):
             return super().__lt__(other)
-
-
-def _mark_estimate(item: QTableWidgetItem, tip: str) -> None:
-    item.setForeground(QBrush(QColor(ESTIMATE_INK)))
-    item.setToolTip(tip)
 
 
 def _numeric_item(text: str, value: float) -> QTableWidgetItem:

@@ -162,16 +162,6 @@ class FetchWorker(QObject):
             return ""
         return self._db.get_meta("index_feed") or "index"
 
-    def _maybe_calibrate(self) -> int:
-        settings = self._settings
-        if self._db is None or not getattr(settings, "auto_calibrate", True):
-            return 0
-        from . import calibrate
-        try:
-            return len(calibrate.calibrate_all(self._db))
-        except Exception:                                  # noqa: BLE001
-            return 0
-
     @Slot()
     def poll(self) -> None:
         if self._busy or self._db is None:
@@ -197,7 +187,7 @@ class FetchWorker(QObject):
             covered = discovery.covered_since(self._db, "gjirafa50")
             live = build_sources(self._use_live, self._discovery_on(), covered)
             if not live and not self._discovery_on():
-                labels.append("No live sources · showing the modelled curve")
+                labels.append("No live sources")
             for source in live:
                 if self._cancel.is_set():
                     break
@@ -251,9 +241,6 @@ class FetchWorker(QObject):
             index_note = self._maybe_refresh_index()
             if index_note:
                 labels.append(index_note)
-            fits = self._maybe_calibrate()
-            if fits:
-                labels.append(f"{fits} re-fitted")
         except Exception as exc:                               # noqa: BLE001
             error = str(exc)
         finally:

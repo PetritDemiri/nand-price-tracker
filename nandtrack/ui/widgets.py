@@ -30,19 +30,6 @@ def format_change(value: Optional[float], decimals: int = 1) -> str:
     return f"{sign}{abs(value):.{decimals}f}%"
 
 
-# One marker for a number that came from the model rather than a shop, used
-# everywhere one can appear: a "~" in front, dim ink, and this tooltip.
-ESTIMATE_MARK = "~"
-ESTIMATE_TIP = "Model estimate \u2014 no shop price yet"
-ESTIMATE_CHANGE_TIP = "Model estimate \u2014 no shop prices at both ends of this period"
-ESTIMATE_INK = "#8996A8"
-
-
-def estimated(text: str, is_estimate: bool) -> str:
-    """Prefix the estimate marker. Leaves a dash for "no value" alone."""
-    return f"{ESTIMATE_MARK}{text}" if is_estimate and text != "\u2014" else text
-
-
 class Sparkline(QWidget):
     """A bare trend line - no axes, no labels, just the shape of the move."""
 
@@ -119,14 +106,15 @@ class ChangePill(QLabel):
         self._theme = theme
         self.setFont(num_font(10))
         self.setAlignment(Qt.AlignCenter)
+        self._suffix = ""
         self.set_value(None)
 
     def set_theme(self, theme: str) -> None:
         self._theme = theme
-        self.set_value(self._value)
+        self.set_value(self._value, self._suffix)
 
     def set_value(self, value: Optional[float], suffix: str = "") -> None:
-        self._value = value
+        self._value, self._suffix = value, suffix
         colour = change_colour(self._theme, value)
         self.setText(format_change(value) + suffix)
         tint = QColor(colour)
@@ -172,7 +160,7 @@ class CategoryCard(QFrame):
         row = QHBoxLayout()
         row.setSpacing(6)
         self.pill = ChangePill(theme)
-        self.since = QLabel("since 1 Sep 2025")
+        self.since = QLabel("no index yet")
         self.since.setObjectName("CardFoot")
         row.addWidget(self.pill)
         row.addWidget(self.since)
@@ -195,38 +183,34 @@ class CategoryCard(QFrame):
         self.spark.set_theme(theme)
 
     def update_stat(self, stat, money) -> None:
+        """Real figures only: the category's index, and what is listed now."""
         self._colour = stat.colour
         self.bar.setStyleSheet(
             f"background:{stat.colour}; border-top-left-radius:8px; border-bottom-left-radius:8px;"
         )
         self.title.setText(stat.label)
-        approx = stat.estimated
-        self.value.setText(estimated(money(stat.average, 0), approx) if stat.average else "\u2014")
-        self.pill.set_value(stat.since_surge)
-        self.spark.set_values([v for _, v in stat.index_series])
+        started = stat.started
+        self.value.setText(format_change(stat.since_start, 1) if stat.since_start is not None
+                           else "\u2014")
+        self.since.setText(f"index since {started.astimezone().strftime('%d %b %Y')}"
+                           if started else "no index yet")
+        self.pill.set_value(stat.week, " 7d")
+        self.spark.set_values([p.value for p in stat.index])
         self.spark._colour = stat.colour
-        # Short enough to stay on one line; the tooltip carries the detail.
-        if stat.lowest:
-            in_stock = f"{money(stat.lowest, 0)} in stock"
-            tip = f"Cheapest available: {stat.lowest_name} at {money(stat.lowest)}"
-        elif stat.observed:
-            in_stock = "none in stock"
-            tip = "Every shop price in this category was out of stock at the last check"
+        cheapest = f"cheapest {money(stat.lowest, 0)}" if stat.lowest else "none in stock"
+        self.foot.setText(f"{stat.listed} listed \u00b7 {stat.in_stock} in stock \u00b7 {cheapest}")
+        self.foot.setToolTip(f"Cheapest available: {stat.lowest_name} at {money(stat.lowest)}"
+                             if stat.lowest else "Nothing here was in stock at the last check")
+        if stat.index:
+            last = stat.index[-1]
+            self.value.setToolTip(
+                "The category's price index: each crawl compared with the one before "
+                "on the same products, 100 on the first.\n"
+                f"Last step matched {last.matched} products.")
         else:
-            in_stock = "model only"
-            tip = ("No shop has reported a price for anything here yet. The numbers "
-                   "are model estimates until one does.")
-        week = estimated(format_change(stat.week), approx)
-        self.foot.setText(
-            f"{stat.count} tracked \u00b7 {in_stock} \u00b7 {week} this week"
-        )
-        self.foot.setToolTip(tip)
-        observed, count = stat.observed, stat.count
-        self.value.setToolTip(
-            "Average of the current price for each tracked product"
-            + (f"\n{ESTIMATE_MARK} {count - observed} of {count} are model estimates"
-               if approx and observed < count else "")
-            + (f"\n{ESTIMATE_MARK} some weekly changes are model estimates" if approx else ""))
+            self.value.setToolTip(
+                "The index starts once two complete crawls have priced at least "
+                "ten of the same products here.")
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:

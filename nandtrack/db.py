@@ -1,7 +1,7 @@
 """SQLite storage. One connection per thread, WAL mode, no ORM.
 
-`prices` holds observations only: what a source actually reported. The
-modelled curve is never stored; market.price_for() computes it on demand.
+`prices` holds observations only: what a source actually reported. Nothing
+modelled is ever stored here.
 """
 
 from __future__ import annotations
@@ -43,13 +43,11 @@ CREATE TABLE IF NOT EXISTS {name} (
     capacity_gb   INTEGER,
     form_factor   TEXT,
     interface     TEXT,
-    baseline      REAL,                 -- products you added, and retired ones only
+    baseline      REAL,                 -- retired products only; unused since v1.3
     surge_scale   REAL,
     watched       INTEGER NOT NULL DEFAULT 0,
     active        INTEGER NOT NULL DEFAULT 1,
     custom        INTEGER NOT NULL DEFAULT 0,
-    fitted        INTEGER NOT NULL DEFAULT 0,
-    fitted_at     TEXT,
     shop          TEXT,                 -- the shop that lists it, e.g. gjirafa50
     shop_id       TEXT,                 -- that shop's own product id
     url           TEXT,
@@ -66,7 +64,10 @@ CREATE TABLE IF NOT EXISTS {name} (
 # Columns a pre-discovery products table can have, in the order they are copied.
 _LEGACY_PRODUCT_COLUMNS = ("id", "sku", "name", "category", "brand", "capacity_gb",
                            "form_factor", "interface", "baseline", "surge_scale",
-                           "watched", "active", "custom", "fitted", "fitted_at")
+                           "watched", "active", "custom")
+
+# Columns of the per-product model's fit, removed with it in v1.3.
+_DROPPED_PRODUCT_COLUMNS = ("fitted_at", "fitted")
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -83,6 +84,8 @@ CREATE TABLE IF NOT EXISTS prices (
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS ix_prices_pid_ts ON prices(product_id, ts);
+-- A crawl's prices all carry its stamp: the real index reads them by it.
+CREATE INDEX IF NOT EXISTS ix_prices_ts ON prices(ts, source);
 
 CREATE TABLE IF NOT EXISTS alerts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -171,11 +174,6 @@ class Database:
         if "custom" not in columns:
             self.conn.execute(
                 "ALTER TABLE products ADD COLUMN custom INTEGER NOT NULL DEFAULT 0")
-        if "fitted" not in columns:
-            self.conn.execute(
-                "ALTER TABLE products ADD COLUMN fitted INTEGER NOT NULL DEFAULT 0")
-        if "fitted_at" not in columns:
-            self.conn.execute("ALTER TABLE products ADD COLUMN fitted_at TEXT")
         price_columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(prices)")}
         if "in_stock" not in price_columns:
             # Existing rows become NULL: nobody checked their stock.
@@ -188,6 +186,19 @@ class Database:
             columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(products)")}
             if "review_reason" not in columns:
                 self.conn.execute("ALTER TABLE products ADD COLUMN review_reason TEXT")
+            self._drop_columns(columns)
+
+    def _drop_columns(self, columns: set) -> None:
+        """Drop the per-product model's fit columns. Needs SQLite 3.35; on an
+        older one they stay, unread, which is harmless."""
+        for column in _DROPPED_PRODUCT_COLUMNS:
+            if column not in columns:
+                continue
+            try:
+                self.conn.execute(f"ALTER TABLE products DROP COLUMN {column}")
+            except sqlite3.OperationalError as exc:
+                log.info("left the unused column products.%s in place (%s)", column, exc)
+                return
 
     def _meta_done(self, key: str) -> bool:
         row = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
@@ -336,14 +347,11 @@ class Database:
 
     # -- products ---------------------------------------------------------
     def upsert_product(self, p: dict) -> int:
-        """Insert a product, or refresh its descriptive fields if the SKU exists.
-
-        A product calibrated against real prices (fitted=1) keeps its measured
-        baseline and trend factor: the typed-in or shipped values never
-        overwrite a fit.
-        """
+        """Insert a product, or refresh its descriptive fields if the SKU exists."""
         p = dict(p)
         p.setdefault("custom", 0)
+        p.setdefault("baseline", None)
+        p.setdefault("surge_scale", None)
         with self._write_lock:
             cur = self.conn.execute(
                 """INSERT INTO products
@@ -355,10 +363,7 @@ class Database:
                        name=excluded.name, category=excluded.category, brand=excluded.brand,
                        capacity_gb=excluded.capacity_gb, form_factor=excluded.form_factor,
                        interface=excluded.interface,
-                       baseline=CASE WHEN products.fitted THEN products.baseline
-                                     ELSE excluded.baseline END,
-                       surge_scale=CASE WHEN products.fitted THEN products.surge_scale
-                                        ELSE excluded.surge_scale END,
+                       baseline=excluded.baseline, surge_scale=excluded.surge_scale,
                        custom=excluded.custom""",
                 p,
             )
@@ -701,17 +706,6 @@ class Database:
                 "GROUP BY product_id")
         }
 
-    def category_observations(self, category: str) -> List[Tuple[datetime, int, float]]:
-        """(when, product_id, cheapest price) for every observation in a category."""
-        sql = """
-            SELECT pr.ts AS ts, pr.product_id AS pid, MIN(pr.price) AS price
-            FROM prices pr JOIN products p ON p.id = pr.product_id
-            WHERE p.category = ? AND p.active = 1
-            GROUP BY pr.product_id, pr.ts ORDER BY pr.ts
-        """
-        return [(parse_iso(r["ts"]), int(r["pid"]), float(r["price"]))
-                for r in self.conn.execute(sql, (category,))]
-
     def last_ts(self) -> Optional[datetime]:
         """When a source last reported anything; None if nothing ever has."""
         row = self.conn.execute("SELECT MAX(ts) m FROM prices").fetchone()
@@ -751,25 +745,57 @@ class Database:
             self.conn.commit()
 
     # -- observations -----------------------------------------------------
-    def observed(self, product_id: int) -> List[Tuple[datetime, float]]:
-        """Every reported price, cheapest per timestamp. Same as history()."""
-        return self.history(product_id)
+    def first_map(self) -> dict:
+        """product_id -> (timestamp, cheapest price) of its first observation."""
+        sql = """
+            SELECT p.product_id AS pid, p.ts AS ts, MIN(p.price) AS price
+            FROM prices p
+            JOIN (SELECT product_id, MIN(ts) AS fts FROM prices GROUP BY product_id) f
+              ON f.product_id = p.product_id AND f.fts = p.ts
+            GROUP BY p.product_id
+        """
+        return {int(r["pid"]): (parse_iso(r["ts"]), float(r["price"]))
+                for r in self.conn.execute(sql)}
 
-    def observed_counts(self) -> dict:
-        """product_id -> number of distinct days with at least one observation."""
-        return {
-            int(r["pid"]): int(r["n"])
-            for r in self.conn.execute(
-                "SELECT product_id pid, COUNT(DISTINCT substr(ts,1,10)) n FROM prices "
-                "GROUP BY product_id")
-        }
+    # -- what complete crawls recorded --------------------------------------
+    def complete_crawls(self) -> List[Tuple[str, str]]:
+        """(shop, stamp) of every finished, complete crawl, oldest first."""
+        return [(r["shop"], r["stamp"]) for r in self.conn.execute(
+            "SELECT shop, stamp FROM crawls WHERE state='done' AND complete=1 "
+            "ORDER BY stamp")]
 
-    def set_fit(self, product_id: int, baseline: float, scale: float, when: str) -> None:
-        with self._write_lock:
-            self.conn.execute(
-                "UPDATE products SET baseline=?, surge_scale=?, fitted=1, fitted_at=? WHERE id=?",
-                (round(baseline, 2), round(scale, 4), when, product_id))
-            self.conn.commit()
+    def crawl_prices(self, category: Optional[str] = None,
+                     product_ids: Optional[Sequence[int]] = None) -> dict:
+        """stamp -> {product_id: (cheapest price, in_stock)} for what each
+        complete crawl recorded, in one category or for the given products.
+
+        Only the crawl's own rows count (its shop, its stamp): a product page
+        read at another moment is not part of any crawl.
+        """
+        where, args = [], []
+        if category is not None:
+            where.append("p.category = ?")
+            args.append(category)
+        if product_ids is not None:
+            if not product_ids:
+                return {}
+            where.append(f"pr.product_id IN ({','.join('?' * len(product_ids))})")
+            args.extend(int(i) for i in product_ids)
+        sql = f"""
+            SELECT pr.ts AS ts, pr.product_id AS pid, MIN(pr.price) AS price,
+                   pr.in_stock AS in_stock
+            FROM crawls c
+            JOIN prices pr ON pr.ts = c.stamp AND pr.source = c.shop
+            JOIN products p ON p.id = pr.product_id
+            WHERE c.state = 'done' AND c.complete = 1
+              {''.join(' AND ' + w for w in where)}
+            GROUP BY pr.ts, pr.product_id
+        """
+        out: dict = {}
+        for r in self.conn.execute(sql, args):
+            out.setdefault(r["ts"], {})[int(r["pid"])] = (float(r["price"]),
+                                                         _stock_bool(r["in_stock"]))
+        return out
 
     # -- alerts -----------------------------------------------------------
     def alerts(self, enabled_only: bool = True) -> List[sqlite3.Row]:
