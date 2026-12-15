@@ -2,58 +2,95 @@
 
 ## Unreleased
 
-- **Real prices and the model are stored apart.** The price table holds only
-  what shops reported; the modelled curve is computed when it is drawn and
-  never written. Previously the model wrote a point for every product on every
-  poll, so within minutes of a real quote the model's value had replaced it as
-  "the current price".
-- Where a product has a real price, that is what is shown, with the model drawn
-  faded and dashed behind it. Where it has none, the model's estimate stands in,
-  marked ~ in the tables, cards, movers and memory bill.
-- A 7- or 30-day change is real to real when both ends were seen, otherwise
-  model to model and marked; the two are never mixed. "Since September 2025"
-  is measured against the product's (fitted) baseline.
-- "Cheapest available", alerts and calibration only ever use real prices.
-  Alerts on products with no real price stay silent (before, they could fire on
-  the model's noise); asking for one explains that it needs a live source.
-- First launch no longer builds a year of history, and the startup splash is
-  gone. The database only grows by real quotes.
-- A re-fit stores the new baseline and trend factor and nothing else; the curve
-  follows at once.
-- Upgrading: on first start an older database is copied to
-  `prices.db.pre-split.bak`, then its modelled rows are removed, once. Nothing
-  is removed if the copy fails. v1.2 opening a migrated database will see only
-  the real prices; restore the backup to go back.
-- Launching no longer resets the baseline and trend factor of a calibrated
-  product to the catalogue's values (a fit used to last only until the next
-  start), and no longer re-stars the default watchlist; a product you un-star
-  stays un-starred. New products in a release are still added, and starred if
-  they are on the default watchlist.
-- Switching the chart to or from log scale no longer overflows ("overflow
-  encountered in power"): the range is put in the right units before the axis
-  changes mode.
-- The category table keeps product names readable (they collapsed to "..."
-  next to the wider numbers) and scrolls sideways in a narrow window.
-- Gjirafa50 adapter: name, current price, old price, stock and canonical URL
-  from product pages (schema.org microdata first, price cross-checked against
-  the visible price), and product tiles from category pages. Tile stock is
-  always "unknown"; stock is only ever read from a product page.
-- Extraction rules are data in `nandtrack/rules/`, overridable field by field
-  from `%APPDATA%\NANDTrack\rules\` without a new release.
-- Every rule that matches nothing is logged with page, field and selector to
-  `%APPDATA%\NANDTrack\nandtrack.log`; nothing is skipped silently. Generic
-  `sources.json` selectors now log their misses too.
-- Add product picks the adapter automatically for supported shop URLs.
-- Stock is stored per price row (`in_stock`, NULL when unknown). Out-of-stock
-  prices are kept and flagged: marked in the table, chart and CSV export, and
-  left out of "cheapest available". Existing databases migrate in place; their
-  rows become "unknown".
-- Polling rounds resume where the last one stopped (also across restarts)
-  instead of restarting from the top, and are capped at 75% of the polling
-  interval, so products late in the list are sampled as often as early ones.
-- Closing the app ends a running round between two products instead of
-  waiting on it.
+Every price the app shows is now one a shop reported. The catalogue is
+discovered from a real shop's listings instead of shipped, and the modelled
+history is only context.
+
+### Shop discovery
+- With shop discovery on, the app crawls Gjirafa50's memory, graphics card and
+  drive listings and keeps every product in them: about 2,900 in the app's
+  categories. A daily crawl reads what is in stock (about 60 page loads, 3
+  minutes); a weekly one, and the first, reads every page (about 260 page
+  loads, 15 minutes). Pages are 2–3 seconds apart.
+- Nothing is fetched until you opt in: the dashboard's first-run panel offers
+  Start tracking or Not now, and Settings → Shop discovery switches it on or
+  off and has Crawl now. While a crawl runs, the status bar shows which list
+  and page it is on.
+- Crawls are resumable across rounds, restarts and network drops, and one that
+  can't finish within six hours is abandoned rather than mix old and new
+  prices.
+- Stock comes from the shop's own in-stock filter: a product only the full
+  pass finds is out of stock.
+- A product is delisted only after three clean weekly crawls without it; a
+  crawl with an unread page, unreadable tiles or a sudden shrink counts for
+  nothing. Delisted products leave every table, count and figure and their
+  alerts pause; their history stays, and they come back if relisted. Category
+  views can show them ("No longer listed"), and a starred one stays on the
+  watchlist.
+
+### Classification and review
+- A product's category comes from its name alone, by rules kept as data in
+  `rules/gjirafa50.json`, never from the listing it was in. Brand, capacity,
+  DDR generation and GPU chip are read from the name too.
+- What the rules can't place is never guessed at: it is kept as unclassified,
+  out of every figure, and listed under **To review (N)** with the reason.
+  Put products in a category or set them aside, several at a time; later
+  crawls keep your verdict. Rule changes only reach unclassified products.
+- Laptop RAM (SO-DIMM) is its own category, so Desktop RAM's figures stay
+  desktop-only. Five categories in all.
+
+### Figures
+- Each category has a real price index: a chained geometric mean over
+  consecutive crawls, comparing only the products priced in both, so products
+  arriving or leaving never move it. It starts at 100 on the first complete
+  crawl with at least 10 products.
+- Cards show the index's change since it began and over 7 days, a sparkline,
+  and "N listed · M in stock · cheapest X". The average price and "since
+  September 2025" are gone.
+- Product tables show the latest price, change since first seen, 7-day change
+  and peak. The third filter is now what the names say: DDR generation, GPU
+  chip or form factor.
+- The memory bill is the cheapest in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive
+  and RTX 5070 the shop lists, with its 30-day change.
+- Movers are real 7-day moves only.
+- The modelled category curve is drawn dashed behind the real index on the
+  dashboard, rebased to 100 on the day the index starts. It never enters a
+  price, a figure or an alert.
+
+### Removed
+- The 29 shipped products, their modelled baselines and the per-product model
+  (estimates, "~" markers, the product chart's modelled backdrop).
+- Calibration ("Learning from real prices"), the ◉ marker and the
+  auto-calibrate setting.
+- Add product no longer asks for a price or a trend: it is a name, a category
+  and a shop page. For a Gjirafa50 page the price element can be left empty.
+
+### Other changes
+- Gjirafa50 adapter for product pages (name, price, old price, stock and
+  canonical URL, from schema.org microdata cross-checked against the page).
+  Products you added are linked to crawled ones by the shop's product id.
+- Extraction and classification rules are data in `nandtrack/rules/`,
+  overridable field by field from `%APPDATA%\NANDTrack\rules\` without a new
+  release. Every rule that matches nothing is logged to
+  `%APPDATA%\NANDTrack\nandtrack.log`.
+- Out-of-stock prices are kept and flagged: ⊘ in tables, hollow markers on
+  charts, a `stock` column in CSV exports, and left out of "cheapest".
+- Polling rounds resume where the last one stopped and are capped at 75 % of
+  the polling interval. Closing the app ends a running round promptly.
+- Switching the chart to or from log scale no longer overflows.
+- A product with a single price no longer zooms the chart into seconds or
+  cents.
+- Category tables keep names readable and scroll sideways in a narrow window;
+  refiltering a large category no longer freezes the window.
 - Offline tests in `tests/`.
+
+### Upgrading
+- On first start the database is migrated in two one-off steps, each after a
+  backup: `prices.db.pre-split.bak` (the model's points are removed from the
+  price table) and `prices.db.pre-discovery.bak` (the products table is
+  rebuilt and the shipped products retired, hidden with their history kept).
+  If a backup can't be written, nothing changes. Restore a backup to go back
+  to v1.2.
 
 ## v1.2.0
 
