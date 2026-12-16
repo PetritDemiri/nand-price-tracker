@@ -67,10 +67,15 @@ def stylesheet(theme: str) -> str:
     c = palette(theme)
     return f"""
 QWidget {{
-    background: {c['bg']};
     color: {c['ink']};
     font-family: {UI_FONT};
     font-size: 13px;
+}}
+/* Only windows paint the background colour. Every other widget is transparent
+   unless a rule below gives it one, so a label or sparkline on a card shows
+   the card, not a window-coloured box. */
+QMainWindow, QDialog, QMenu {{
+    background: {c['bg']};
 }}
 QToolTip {{
     background: {c['panel_hi']};
@@ -205,6 +210,9 @@ QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
 QScrollArea {{ border: none; background: transparent; }}
+/* A scroll area's viewport and page fill with the system palette otherwise. */
+QScrollArea > QWidget#qt_scrollarea_viewport,
+QScrollArea > QWidget#qt_scrollarea_viewport > QWidget {{ background: transparent; }}
 
 /* ---- status strip ---- */
 #StatusStrip {{
