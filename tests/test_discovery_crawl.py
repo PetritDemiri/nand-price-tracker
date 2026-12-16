@@ -45,7 +45,7 @@ class FakeShop:
         self.feeds = {
             "memorie-operative-per-kompjuter": [
                 self.item(100 + i, ram(i), 80 + i, in_stock=i % 2 == 0) for i in range(7)]
-                + [self.item(190, "Modul kamere Dell 5MP MIPI, 30fps, i zi", 40, True),
+                + [self.item(190, "Modul Bluetooth Intel AX201, për laptop", 40, True),
                    self.item(191, "Kartë memorie SanDisk microSDXC 128GB", 15, True)],
             "kartela-grafike-per-kompjuter": [
                 self.item(200 + i, gpu(i), 600 + i, in_stock=i < 2) for i in range(4)]
@@ -152,7 +152,7 @@ class PassTests(CrawlTest):
         unknown = self.product("290")
         self.assertEqual(unknown["category"], "unclassified")
         self.assertIn("GPU chip", unknown["review_reason"])
-        # The camera module claims nothing: kept, for a reviewer, out of every average.
+        # The Bluetooth module claims nothing: kept, for a reviewer, out of every average.
         self.assertEqual(self.product("190")["category"], "unclassified")
         for ignored in ("191", "301"):          # memory card, hard drive
             self.assertIsNone(self.product(ignored))
@@ -161,7 +161,7 @@ class PassTests(CrawlTest):
         self.assertEqual(ram["classified"], {"ram": 7})
         self.assertEqual(ram["unclassified"], 1)
         self.assertEqual(sum(ram["ignored"].values()), 1)
-        self.assertTrue(any("kamere" in n for names in ram["examples"].values() for n in names))
+        self.assertTrue(any("Bluetooth" in n for names in ram["examples"].values() for n in names))
 
     def test_weekly_marks_what_only_the_full_pass_saw_as_out_of_stock(self) -> None:
         result = self.crawl(WEEKLY)
@@ -467,7 +467,7 @@ class ReviewTests(CrawlTest):
         self.crawl(WEEKLY)
         unknown = int(self.product("290")["id"])           # "Kartelë grafike e panjohur"
         self.assertEqual(review.assign(self.db, [unknown], "gpu"), 1)
-        self.assertEqual(self.db.review_count(), 1)          # the camera module is left
+        self.assertEqual(self.db.review_count(), 1)          # the Bluetooth module is left
         self.next_day()
         row = self.product("290")
         self.assertEqual((row["category"], row["reviewed"], row["review_reason"]),
@@ -477,13 +477,13 @@ class ReviewTests(CrawlTest):
 
     def test_set_aside_is_kept_and_can_be_undone(self) -> None:
         self.crawl(WEEKLY)
-        camera = int(self.product("190")["id"])
-        review.ignore(self.db, [camera])
-        self.assertEqual([int(r["id"]) for r in self.db.review_list(ignored=True)], [camera])
+        module = int(self.product("190")["id"])
+        review.ignore(self.db, [module])
+        self.assertEqual([int(r["id"]) for r in self.db.review_list(ignored=True)], [module])
         self.next_day()
         self.assertEqual(self.product("190")["reviewed"], "ignored")
-        review.restore(self.db, [camera])
-        self.assertIn(camera, [int(r["id"]) for r in self.db.review_list()])
+        review.restore(self.db, [module])
+        self.assertIn(module, [int(r["id"]) for r in self.db.review_list()])
 
     def test_one_the_rules_now_ignore_leaves_the_review_list(self) -> None:
         # Kept as unclassified by older rules; today's rules know it's a memory card.

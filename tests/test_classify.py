@@ -37,6 +37,10 @@ PLACED = {
         "Modul memorie G.Skill Flare X5 F5-6000J3038F8GH1-FX5, 8GB DDR5 6000 MT/s",
         "Memorje operative G.Skill Ripjaws V, DDR4, 16 GB,3600MHz, CL16",
         "Set memorie për kompjuter G. Skill Trident Z Neo, DDR4, 128GB, 3600MHz, CL18",
+        # No "Memorie" word, but DDR4/5 and a DIMM state both what and which (2026-12-16).
+        "G.Skill Flare X5 - DDR5 - kit - 32 GB: 2 x 16 GB - DIMM 288-pin / PC5-48000 - unbuffered",
+        "Ramë ADATA Premier DDR5, 16GB 5600MHz, U DIMM, e zezë",
+        "Ddr4 KINGSPEC DDR4 8GB Longdimm",
         # "Non ECC" and on-die ECC are ordinary desktop memory.
         "Memorie RAM Crucial DDR4, 16GB, 3200MHz, Non ECC",
         "Memorie RAM Silicon Power DDR5 32GB Kit, 4800MHz, DIMM 288-pin, on-die ECC",
@@ -70,6 +74,9 @@ PLACED = {
     ],
     "sata_ssd": [
         "Disk SSD Samsung 870 EVO 1TB, 2.5\", SATA 6 Gbps",
+        # "Serial ATA" is SATA; TLC names flash, which a hard drive never has.
+        "SSD SanDisk SDSS51100TAB-000G0, 1TB, 2.5\", Serial ATA III, 3D TLC NAND",
+        "Disk Kingston A400, 480GB, 2.5\" SATA III TLC",
         # Starts like RAM ("Memorie"), but the SSD word rules RAM out.
         "Memorie SSD Kingston A400 240 GB SATA3 2.5″ – 500/350 MB/s, TLC, 80 TBW",
         "Disk SSD Hiksemi (Hikvision) HS-SSD-E100 128Gb – 2.5″ SATA III, i brendshëm",
@@ -95,7 +102,39 @@ NOT_PLACED = {
     "Set mirëmbajtjeje printeri Lexmark 41X1229, origjinal": (IGNORED, "printer part"),
     "Ngrohës i tonerit për printer HP Fuser Assy, 220V": (IGNORED, "printer part"),
     # Names no type we know: kept for a reviewer, never guessed at.
-    "Modul kamere Dell 5MP MIPI, 30fps, i zi": (UNCLASSIFIED, "does not say"),
+    "Modul Bluetooth Intel AX201, për laptop": (UNCLASSIFIED, "does not say"),
+    # Parts named by their own type; "Modul", "Kit" and "Set" only with the word after.
+    "Modul kamere Dell 5MP MIPI, 30fps, i zi": (IGNORED, "household part"),
+    "Set menteshash Lenovo për ThinkPad, për ekran laptopi, çelik, argjendtë": (IGNORED, "household part"),
+    "Kit fuzeri Kyocera FK-1150 302RV93050, 100000 faqe, për ECOSYS M2135": (IGNORED, "household part"),
+    "Panel LCD Dell 14\", Full HD, për laptop": (IGNORED, "household part"),
+    "Laptop Lenovo ThinkPad T16 Gen 3 CU9-275HX, 16\", Intel Core Ultra 9, 64GB RAM, i zi":
+        (IGNORED, "whole computer"),
+    "Kartë WWAN HP Qualcomm 9205 LTE M CAT M1, modul LTE i brendshëm, për laptop HP":
+        (IGNORED, "network module"),
+    "Kartelë SDXC Card Kioxia Exceria (LNEX1L128GG4), 128GB, Class 10": (IGNORED, "memory card"),
+    "Disk golfi Discmania FD1 S-Line, fairway driver, stabilitet 7/4/0/2, blu":
+        (IGNORED, "not computer hardware"),
+    "Atlete TBS Cerise Havane 1713, lëkurë natyrale, nr 41, kafe": (IGNORED, "not computer hardware"),
+    # Called memory, but a RAID key and a transceiver.
+    "Modul i memories Intel VROC": (IGNORED, "RAID key"),
+    "Modul i memories SFP HP": (IGNORED, "RAID key"),
+    "Caddy HDD SSD për laptop CoreParts KIT147, aksesor laptopi, i zi": (IGNORED, "caddy"),
+    # Server drives and SSDs: interfaces the app doesn't track.
+    "Disk i brendshëm HPE 600GB SAS, 15K rpm, SFF": (IGNORED, "hard drive"),
+    "Disk i brendshëm HPE 518022-002, 146GB, 2.5\", SAS": (IGNORED, "SAS"),
+    "SSD i brendshëm HPE P26285-B21, 960GB, SAS, TLC": (IGNORED, "SAS"),
+    "Disk SSD Transcend GPSD330, 32GB, 2.5\" PATA (IDE)": (IGNORED, "IDE"),
+    # "Disk" + rpm / 7.2K / LFF / 3.5'': a hard drive, set aside - never placed.
+    "Disk i brendshëm HPE 4TB SATA 6G, 7.2K RPM, LFF": (IGNORED, "hard drive"),
+    "Disk Western Digital Blue SATA III (WD5000AZLX), 500 GB, 3.5''": (IGNORED, "hard drive"),
+    "Disku WD Black Gaming 4TB, 3.5\", SATA III (WD4006FZBX)": (IGNORED, "hard drive"),
+    # Older memory however it is spelt.
+    "Ddr3 KINGSPEC DDR3 4GB Sodimm": (IGNORED, "DDR3"),
+    "Memorie RAM Renov8 1GB, DDR, 400MHz, 184 pin": (IGNORED, "DDR3"),
+    "RAM laptop Renov8 512MB, DDR400, SODIMM 200 pin": (IGNORED, "DDR3"),
+    # 2.5" and SATA, no SSD or flash word: this one is a hard drive. Never ruled in.
+    "Disk Seagate BarraCuda SATA III, 2.5\", 1TB": (UNCLASSIFIED, "does not say"),
     # 2.5" and SATA, but no SSD word and no rpm: an SSD or a laptop hard drive.
     "Disk Seagate BarraCuda 2TB 2.5\" SATA III (ST2000LM015)": (UNCLASSIFIED, "does not say"),
     "Hard disk i brendshëm Seagate BarraCuda, 24TB, SATA III 7200RPM, i gjelbër":
@@ -126,12 +165,19 @@ NOT_PLACED = {
     "Kartë memorje SDHC Intenso 32 GB, Klasa 10": (IGNORED, "memory card"),
     "Kartë e memories Intenso SDHC, 4 GB, 24 x 32 x 2.1 mm": (IGNORED, "memory card"),
     "Memorie Imro MicroSDXC, 128 GB": (IGNORED, "memory card"),
-    # Server and ECC modules are not desktop memory: reviewed, never averaged in.
-    "Memorie RAM Lenovo RDIMM, 32GB DDR4, 3200MHz, jeshile": (UNCLASSIFIED, "server or ECC"),
-    "Memorie RAM Synology, 8GB DDR4 2666MHz ECC UDIMM": (UNCLASSIFIED, "server or ECC"),
-    "Memorie RAM Synology D4ES04-4G, 4GB DDR4 ECC SODIMM": (UNCLASSIFIED, "server or ECC"),
-    # Matrox boards: a graphics card, but no chip the rules know - reviewed.
-    "Kartelë grafike Matrox M9120, 512MB DDR2": (UNCLASSIFIED, "GPU chip"),
+    # Server and ECC modules are out of scope (decided 2026-12-16), NAS and
+    # workstation ECC included.
+    "Memorie RAM Lenovo RDIMM, 32GB DDR4, 3200MHz, jeshile": (IGNORED, "server memory"),
+    "Memorie serveri HPE SmartMemory DDR4, 64GB, 3200MHz, Registered": (IGNORED, "server memory"),
+    "Memorie RAM serveri HPE 32GB, 2Rx8, PC5-6400B-R, Smart Kit": (IGNORED, "server memory"),
+    "Memorie RAM Synology, 8GB DDR4 2666MHz ECC UDIMM": (IGNORED, "ECC memory"),
+    "Memorie RAM Synology D4ES04-4G, 4GB DDR4 ECC SODIMM": (IGNORED, "ECC memory"),
+    # ... except gaming lines that print "ECC" for DDR5's on-die ECC: a reviewer decides.
+    "Memorie RAM XPG LANCER BLADE RGB, 32GB DDR5, 2x16GB, ECC": (UNCLASSIFIED, "server or ECC"),
+    "Modul i memories Patriot Viper Venom, 16GB DDR5, 6000 MHz ECC": (UNCLASSIFIED, "server or ECC"),
+    # DDR2/DDR3 boards with no chip: display cards of another era.
+    "Kartelë grafike Matrox M9120, 512MB DDR2": (IGNORED, "old display card"),
+    "Kartë grafike Biostar VA5825RQ82, DDR3, PCI Express, e zezë": (IGNORED, "old display card"),
     "": (UNCLASSIFIED, "no name"),
 }
 
@@ -157,13 +203,21 @@ class PlacementTests(unittest.TestCase):
         self.assertFalse(C.classify("Kabllo PremiumCord HDMI 10 m, e zezë").tracked)
 
     def test_rpm_places_nothing(self) -> None:
+        # rpm alone never makes anything a hard drive: a washing machine has it.
         for name in ("Lavatriçe Beko 1400rpm", "Ventilator Arctic P12, 1800 rpm",
-                     "Disk Toshiba 7200rpm 2TB"):
+                     "Mikser Bosch MFQ 1200rpm"):
             with self.subTest(name=name):
                 result = C.classify(name)
                 self.assertNotEqual(result.status, CLASSIFIED)
-                if result.status == IGNORED:
-                    self.assertNotIn("hard drive", result.reason)   # not on rpm alone
+                self.assertNotIn("hard drive", result.reason)
+
+    def test_a_disk_with_rpm_is_set_aside_never_placed(self) -> None:
+        result = C.classify("Disk Toshiba 7200rpm 2TB")
+        self.assertEqual((result.status, result.reason), (IGNORED, "a hard drive"))
+
+    def test_a_dimm_spec_in_a_board_name_is_not_a_module(self) -> None:
+        result = C.classify("Pllakë amë ASUS PRIME B650, DDR5, 4x DIMM, AM5")
+        self.assertNotEqual(result.status, CLASSIFIED)
 
     def test_rpm_still_rejects_an_ssd_claim(self) -> None:
         result = C.classify("Disk SSD hibrid Seagate 1TB SATA 5400rpm")
@@ -312,8 +366,10 @@ class SampleTests(unittest.TestCase):
                 self.assertNotRegex(name.lower(), r"\bhdd\b|hard ?disk", name)
         self.assertEqual(dict(tally), {
             # +4 GPUs: data-centre boards (A2, L40S, T400E, R9700S AI PRO).
-            ("gpu", CLASSIFIED, "gpu"): 505, ("gpu", IGNORED, None): 53,
-            ("gpu", UNCLASSIFIED, None): 6,
+            # 5 DDR2/DDR3 Matrox and Biostar boards are old display cards; the
+            # AVerMedia capture card waits for review.
+            ("gpu", CLASSIFIED, "gpu"): 505, ("gpu", IGNORED, None): 58,
+            ("gpu", UNCLASSIFIED, None): 1,
             # The SO-DIMM is laptop RAM; the Viper Venom ECC module awaits review.
             ("ram", CLASSIFIED, "ram"): 17, ("ram", CLASSIFIED, "ram_sodimm"): 1,
             ("ram", IGNORED, None): 4,                           # + the washing machine
