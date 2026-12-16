@@ -174,6 +174,13 @@ class FetchWorker(QObject):
         if self._busy or self._db is None:
             return
         self._busy = True
+        # The timer is stopped for the round and restarted when it ends, so the
+        # next automatic round is a full interval after this one finished. A
+        # tick falling due mid-round was otherwise delivered the moment the
+        # round ended: any long round - a crawl, or one started by Crawl now,
+        # Check now or the launch - was followed at once by another.
+        if self._timer:
+            self._timer.stop()
         self.started_cycle.emit()
         error = ""
         labels: List[str] = []
@@ -252,6 +259,8 @@ class FetchWorker(QObject):
             error = str(exc)
         finally:
             self._busy = False
+            if self._timer and not self._cancel.is_set():
+                self._timer.start()
         self.finished_cycle.emit(movements, " + ".join(dict.fromkeys(labels)), error)
 
 

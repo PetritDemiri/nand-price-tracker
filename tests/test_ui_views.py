@@ -23,6 +23,7 @@ try:
     from nandtrack.ui.category import CategoryView
     from nandtrack.ui.dashboard import Dashboard
     from nandtrack.ui.review import ReviewView
+    from nandtrack.fetcher import FetchWorker
 except ImportError:                              # pragma: no cover
     QApplication = None
 
@@ -191,6 +192,34 @@ class CategoryFilterTests(ViewTest):
         view.refresh()
         self.assertEqual([view.form.itemText(i) for i in range(view.form.count())],
                          ["Any chip", "RTX 5070", "RX 9070 XT"])
+
+
+class PollTimerTests(ViewTest):
+    """A tick falling due during a long round used to start another round the
+    moment it ended: four rounds in 20 minutes on a 10-minute interval."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.worker = FetchWorker(self.db.path, 600, False, self.settings)
+        self.worker.start()
+        self.addCleanup(self.worker.stop)
+
+    def test_no_tick_is_due_while_a_round_runs(self) -> None:
+        during = []
+        self.worker._crawl = lambda: during.append(self.worker._timer.isActive()) or ""
+        self.worker.poll()
+        self.assertEqual(during, [False])
+
+    def test_the_next_round_is_a_full_interval_after_one_ends(self) -> None:
+        self.worker._crawl = lambda: time.sleep(1.5) or ""      # a long round
+        self.worker.poll()
+        self.assertTrue(self.worker._timer.isActive())
+        self.assertGreater(self.worker._timer.remainingTime(), 599_000)
+
+    def test_shutting_down_does_not_rearm_it(self) -> None:
+        self.worker.cancel()
+        self.worker.poll()
+        self.assertFalse(self.worker._timer.isActive())
 
 
 if __name__ == "__main__":
