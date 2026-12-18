@@ -154,9 +154,11 @@ def build(rules: Dict, known: Optional[set] = None) -> Classifier:
 
 
 # -- classification --------------------------------------------------------
-_INVISIBLE = dict.fromkeys(map(ord, "​‌‍⁠﻿®™"))  # and (R), TM
+_INVISIBLE = dict.fromkeys(map(ord, "​‌‍⁠﻿­®™"))  # and (R), TM
 _QUOTES = str.maketrans({"″": '"', "”": '"', "“": '"', "′": "'",
-                         "–": "-", "—": "-", " ": " "})
+                         "–": "-", "—": "-",
+                         # the hyphens a name can carry: "SO\u2011DIMM" is SO-DIMM
+                         "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2212": "-", " ": " "})
 
 
 def normalise(name: str) -> str:
@@ -232,7 +234,7 @@ _GB = re.compile(r"(?<![\w.,])(\d{1,5}(?:[.,]\d{1,2})?)\s?(tb|gb|g)(?![\w])", re
 _DDR = re.compile(r"\bddr\s?([2-5])\b", re.I)
 _RAM_SPEED = re.compile(r"\b(\d{4,5})\s?(?:mhz|mt/s)|\bddr[45]-(\d{4,5})\b", re.I)
 _CL = re.compile(r"\bcl\s?(\d{2})\b", re.I)
-_SODIMM = re.compile(r"\bso-?dimm\b|\blaptop", re.I)
+_SODIMM = re.compile(r"\bc?so[\s-]?dimm\b|\blaptop", re.I)
 _PCIE_GEN = re.compile(r"\bpci[\s-]?e(?:xpress)?\s?(?:gen\s?)?([345])(?:\.0)?|\bgen\s?([345])\b", re.I)
 _NVME = re.compile(r"\bnvme\b|\bpci[\s-]?e|pci express", re.I)
 _M2 = re.compile(r"\bm\.2\b", re.I)

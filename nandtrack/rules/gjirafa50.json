@@ -171,32 +171,34 @@
       "SAS/SCSI/IDE drives and DDR2/DDR3-era cards are out of scope; parts are set",
       "aside by their own type noun ('Modul', 'Kit' and 'Set' only with the word after).",
       "ECC skips the gaming lines that print 'ECC' for DDR5's on-die ECC (Lancer,",
-      "Viper Venom, XPOWER, ARES RGB, Crucial Pro): those stay for a reviewer."
+      "Viper Venom, XPOWER, ARES RGB, Crucial Pro): those stay for a reviewer.",
+      "Separators vary: 'SO DIMM', 'R-DIMM', 'U DIMM' and CSODIMM/CUDIMM are all",
+      "matched (2026-12-18); unicode hyphens are plain ones after normalise()."
     ],
     "categories": {
       "ram": {
-        "says": ["^(memor(ie|je|ja)|modul[ie]?\\s+(i\\s+|t[eë]\\s+)?(memor\\w*|ram)|set\\s+memorie|ram[eë]?)\\b", "\\bddr\\s?[45]\\b.*\\b(so-?|u\\s?|long)?dimm\\b"],
+        "says": ["^(memor(ie|je|ja)|modul[ie]?\\s+(i\\s+|t[eë]\\s+)?(memor\\w*|ram)|set\\s+memorie|ram[eë]?)\\b", "\\bddr\\s?[45]\\b.*\\b(c?so[\\s-]?|c?u[\\s-]?|long[\\s-]?)?dimm\\b"],
         "requires": {"DDR4 or DDR5 generation": "\\bddr\\s?[45]\\b"},
         "rejects": {"an SSD or flash storage": "\\b(ssd|nvme|usb|flash)\\b",
-                    "a laptop SO-DIMM": "\\bso-?dimm\\b|\\blaptop\\w*|\\bnotebook\\b",
-                    "server or ECC memory": "(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b|\\b(rdimm|lrdimm|registered|server\\w*|serverike)\\b",
+                    "a laptop SO-DIMM": "\\bc?so[\\s-]?dimm\\b|\\blaptop\\w*|\\bnotebook\\b",
+                    "server or ECC memory": "(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b|\\b(l?r-?dimm|registered|server\\w*|serverike)\\b",
                     "a whole computer or board": "^(procesor|motherboard|pllak[eë]\\s+am[eë]|laptop|kompjuter|pc)\\b"},
         "out_of_scope": {"older (DDR3 or earlier) memory": "\\bddr\\s?[123][a-z]?\\b|\\bddr,?\\s?(200|266|333|400)\\s?mhz\\b|\\bddr(200|266|333|400)\\b|\\b(184|200)[\\s-]?pin\\b",
                          "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash",
-                         "server memory": "\\b(rdimm|lrdimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b",
+                         "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b",
                          "ECC memory": "^(?!.*\\b(lancer|viper\\s+venom|xpower|ares\\s+rgb|crucial\\s+pro)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
                          "not memory (a RAID key or transceiver)": "\\b(vroc|sfp)\\b"}
       },
       "ram_sodimm": {
-        "says": ["^(memor(ie|je|ja)|modul[ie]?\\s+(i\\s+|t[eë]\\s+)?(memor\\w*|ram)|set\\s+memorie|ram[eë]?)\\b", "\\bddr\\s?[45]\\b.*\\b(so-?|u\\s?|long)?dimm\\b"],
+        "says": ["^(memor(ie|je|ja)|modul[ie]?\\s+(i\\s+|t[eë]\\s+)?(memor\\w*|ram)|set\\s+memorie|ram[eë]?)\\b", "\\bddr\\s?[45]\\b.*\\b(c?so[\\s-]?|c?u[\\s-]?|long[\\s-]?)?dimm\\b"],
         "requires": {"DDR4 or DDR5 generation": "\\bddr\\s?[45]\\b",
-                     "SO-DIMM or laptop": "\\bso-?dimm\\b|\\blaptop\\w*|\\bnotebook\\b"},
+                     "SO-DIMM or laptop": "\\bc?so[\\s-]?dimm\\b|\\blaptop\\w*|\\bnotebook\\b"},
         "rejects": {"an SSD or flash storage": "\\b(ssd|nvme|usb|flash)\\b",
-                    "server or ECC memory": "(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b|\\b(rdimm|lrdimm|registered|server\\w*|serverike)\\b",
+                    "server or ECC memory": "(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b|\\b(l?r-?dimm|registered|server\\w*|serverike)\\b",
                     "a whole computer or board": "^(procesor|motherboard|pllak[eë]\\s+am[eë]|laptop|kompjuter|pc)\\b"},
         "out_of_scope": {"older (DDR3 or earlier) memory": "\\bddr\\s?[123][a-z]?\\b|\\bddr,?\\s?(200|266|333|400)\\s?mhz\\b|\\bddr(200|266|333|400)\\b|\\b(184|200)[\\s-]?pin\\b",
                          "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash",
-                         "server memory": "\\b(rdimm|lrdimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b",
+                         "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b",
                          "ECC memory": "^(?!.*\\b(lancer|viper\\s+venom|xpower|ares\\s+rgb|crucial\\s+pro)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
                          "not memory (a RAID key or transceiver)": "\\b(vroc|sfp)\\b"}
       },

@@ -41,6 +41,7 @@ PLACED = {
         "G.Skill Flare X5 - DDR5 - kit - 32 GB: 2 x 16 GB - DIMM 288-pin / PC5-48000 - unbuffered",
         "Ramë ADATA Premier DDR5, 16GB 5600MHz, U DIMM, e zezë",
         "Ddr4 KINGSPEC DDR4 8GB Longdimm",
+        "Memorie RAM Goodram DDR5 CUDIMM, 16GB, 6400MT/s, pa ftohës",
         # "Non ECC" and on-die ECC are ordinary desktop memory.
         "Memorie RAM Crucial DDR4, 16GB, 3200MHz, Non ECC",
         "Memorie RAM Silicon Power DDR5 32GB Kit, 4800MHz, DIMM 288-pin, on-die ECC",
@@ -165,6 +166,8 @@ NOT_PLACED = {
     "Kartë memorje SDHC Intenso 32 GB, Klasa 10": (IGNORED, "memory card"),
     "Kartë e memories Intenso SDHC, 4 GB, 24 x 32 x 2.1 mm": (IGNORED, "memory card"),
     "Memorie Imro MicroSDXC, 128 GB": (IGNORED, "memory card"),
+    # Separator variants of a registered module (2026-12-18: seven sat in Desktop RAM).
+    "Memorie RAM G.Skill Zeta R5, 64GB DDR5 R-DIMM, 6000MHz, e zezë": (IGNORED, "server memory"),
     # Server and ECC modules are out of scope (decided 2026-12-16), NAS and
     # workstation ECC included.
     "Memorie RAM Lenovo RDIMM, 32GB DDR4, 3200MHz, jeshile": (IGNORED, "server memory"),
@@ -381,3 +384,33 @@ class SampleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeparatorTests(unittest.TestCase):
+    """A space, hyphen or unicode hyphen must not change what a name is
+    (2026-12-18: 41 'SO DIMM' laptop modules had landed in Desktop RAM)."""
+
+    def test_every_so_dimm_spelling_is_a_laptop_module(self) -> None:
+        for so in ("SO-DIMM", "SO DIMM", "SODIMM", "SO\u2011DIMM", "SO\u2010DIMM", "CSODIMM"):
+            name = f"Memorie RAM Crucial 16GB DDR5 5600MHz, {so}"
+            with self.subTest(so=so):
+                self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, "ram_sodimm"))
+                self.assertEqual(C.attributes(name, "ram_sodimm").form_factor, "SO-DIMM")
+
+    def test_every_dimm_spec_spelling_places_desktop_memory(self) -> None:
+        for dimm in ("DIMM", "UDIMM", "U DIMM", "U-DIMM", "CUDIMM", "Long DIMM", "Longdimm"):
+            name = f"Kingston FURY Beast - DDR5 - 16 GB - {dimm} 288-pin"
+            with self.subTest(dimm=dimm):
+                self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, "ram"))
+
+    def test_every_registered_spelling_is_server_memory(self) -> None:
+        for r in ("RDIMM", "R-DIMM", "LRDIMM", "LR-DIMM", "Registered"):
+            name = f"Memorie RAM G.Skill Zeta R5, 64GB DDR5 {r}, 6000MHz"
+            with self.subTest(r=r):
+                result = C.classify(name)
+                self.assertEqual((result.status, result.reason), (IGNORED, "server memory"))
+
+    def test_unicode_hyphens_read_as_hyphens(self) -> None:
+        for dash in "\u2010\u2011\u2012\u2212":
+            self.assertEqual(classify.normalise(f"SO{dash}DIMM"), "SO-DIMM")
+        self.assertEqual(classify.normalise("SO\u00adDIMM"), "SODIMM")      # soft hyphen

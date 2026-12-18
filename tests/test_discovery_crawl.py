@@ -570,3 +570,36 @@ class SamplePageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecheckTests(CrawlTest):
+    """Moving a categorised product is deliberate: listed and counted first,
+    applied only for the moves asked for, never to what you reviewed."""
+
+    def test_lists_then_applies_only_the_asked_move(self) -> None:
+        from nandtrack import recheck
+        def add(name, category, **extra):
+            return self.db.add_discovered({
+                "shop": "gjirafa50", "shop_id": name[-6:], "sku": "gjirafa50:" + name[-6:],
+                "name": name, "url": "https://gjirafa50.com/x" + name[-6:],
+                "category": category, "brand": "", "capacity_gb": None, "form_factor": "",
+                "interface": "", "review_reason": None, "seen": "2026-12-16T00:00:00+00:00",
+                **extra})
+        laptop = add("Memorie RAM PNY DDR4 16GB, 3200MHz, SO DIMM a00001", "ram")
+        server = add("Memorie RAM G.Skill Zeta R5, 64GB DDR5 R-DIMM a00002", "ram")
+        mine = add("Memorie RAM Patriot DDR4 SO DIMM 8GB a00003", "ram")
+        self.db.update_discovered(mine, {"reviewed": "category"})    # your decision
+        fine = add("Memorie RAM Kingston FURY Beast, 16GB DDR5 a00004", "ram")
+
+        moves = recheck.plan(self.db)
+        self.assertEqual({k: [m.product_id for m in v] for k, v in moves.items()},
+                         {("ram", "ram_sodimm"): [laptop], ("ram", "ignored"): [server]})
+        self.assertEqual(self.db.product(laptop)["category"], "ram")     # planning moves nothing
+
+        self.assertEqual(recheck.apply(self.db, moves[("ram", "ram_sodimm")]), 1)
+        row = self.db.product(laptop)
+        self.assertEqual((row["category"], row["form_factor"]), ("ram_sodimm", "SO-DIMM"))
+        self.assertEqual(self.db.product(server)["category"], "ram")     # not asked for
+        self.assertEqual(self.db.product(mine)["category"], "ram")
+        self.assertEqual(self.db.product(fine)["category"], "ram")
+        self.assertEqual(list(recheck.plan(self.db)), [("ram", "ignored")])
