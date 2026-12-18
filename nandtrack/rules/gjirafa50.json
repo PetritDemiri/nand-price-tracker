@@ -178,6 +178,9 @@
       "5600+ DDR5) - never desktop or laptop: Desktop RAM then needs a desktop word.",
       "A name that mentions DDR is never set aside as a memory card: the shop calls",
       "an HP DDR4 module 'Kartë memorie' (memory card).",
+      "Server parts by part number (2026-12-18): Kingston KSM, G.Skill T5 Neo / Zeta R5",
+      "(F5-....R), Samsung M393/M386/M321/M391/M324/M474/M426, Micron MTC..S1R and",
+      "x72 MTA, SK hynix ..GR, HPE ...-B21. Dell SNP and AA codes can't be told apart.",
       "NVMe counts inside a model code too (Gigabyte G3NVME512G)."
     ],
     "categories": {
@@ -191,7 +194,7 @@
                     "a whole computer or board": "^(procesor|motherboard|pllak[eë]\\s+am[eë]|laptop|kompjuter|pc)\\b"},
         "out_of_scope": {"older (DDR3 or earlier) memory": "^(?!.*\\bddr\\s?[45]\\b).*\\b1600\\s?(mhz|mt/?s)\\b|\\bddr\\s?[123][a-z]?\\b|\\bddr,?\\s?(200|266|333|400)\\s?mhz\\b|\\bddr(200|266|333|400)\\b|\\b(184|200)[\\s-]?pin\\b",
                          "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash",
-                         "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b",
+                         "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b|\\bksm\\d{2}[a-z]|\\bt5\\s+neo\\b|\\bzeta\\s+r5\\b|\\bf5-\\d{4}r\\d|\\bm(393|386|321|391|324|474|426)[a-z]{1,3}\\d|\\bmtc\\d+f\\d+s1r|\\bmta\\d+[a-z]{2,3}\\d+72|\\bhmaa?\\d{1,2}gr\\d|\\b[a-z]?\\d{5,6}-b21\\b",
                          "ECC memory": "^(?!.*\\b(lancer|viper\\s+venom|xpower|ares\\s+rgb|crucial\\s+pro)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
                          "not memory (a RAID key or transceiver)": "\\b(vroc|sfp)\\b"}
       },
@@ -204,7 +207,7 @@
                     "a whole computer or board": "^(procesor|motherboard|pllak[eë]\\s+am[eë]|laptop|kompjuter|pc)\\b"},
         "out_of_scope": {"older (DDR3 or earlier) memory": "^(?!.*\\bddr\\s?[45]\\b).*\\b1600\\s?(mhz|mt/?s)\\b|\\bddr\\s?[123][a-z]?\\b|\\bddr,?\\s?(200|266|333|400)\\s?mhz\\b|\\bddr(200|266|333|400)\\b|\\b(184|200)[\\s-]?pin\\b",
                          "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash",
-                         "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b",
+                         "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b|\\bksm\\d{2}[a-z]|\\bt5\\s+neo\\b|\\bzeta\\s+r5\\b|\\bf5-\\d{4}r\\d|\\bm(393|386|321|391|324|474|426)[a-z]{1,3}\\d|\\bmtc\\d+f\\d+s1r|\\bmta\\d+[a-z]{2,3}\\d+72|\\bhmaa?\\d{1,2}gr\\d|\\b[a-z]?\\d{5,6}-b21\\b",
                          "ECC memory": "^(?!.*\\b(lancer|viper\\s+venom|xpower|ares\\s+rgb|crucial\\s+pro)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
                          "not memory (a RAID key or transceiver)": "\\b(vroc|sfp)\\b"}
       },

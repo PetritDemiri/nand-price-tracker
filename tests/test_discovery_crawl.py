@@ -603,3 +603,23 @@ class RecheckTests(CrawlTest):
         self.assertEqual(self.db.product(mine)["category"], "ram")
         self.assertEqual(self.db.product(fine)["category"], "ram")
         self.assertEqual(list(recheck.plan(self.db)), [("ram", "ignored")])
+
+        # Setting aside takes it out of its category, so no figure counts it.
+        recheck.apply(self.db, recheck.plan(self.db)[("ram", "ignored")])
+        row = self.db.product(server)
+        self.assertEqual((row["category"], row["reviewed"]), ("unclassified", "ignored"))
+        self.assertEqual(recheck.plan(self.db), {})
+
+    def test_an_earlier_set_aside_that_kept_its_category_is_listed(self) -> None:
+        from nandtrack import recheck
+        pid = self.db.add_discovered({
+            "shop": "gjirafa50", "shop_id": "b00001", "sku": "gjirafa50:b00001",
+            "name": "Memorie RAM G.Skill Zeta R5, 64GB DDR5 R-DIMM", "url": "https://x/b1",
+            "category": "ram", "brand": "", "capacity_gb": None, "form_factor": "",
+            "interface": "", "review_reason": None, "seen": "2026-12-16T00:00:00+00:00"})
+        self.db.update_discovered(pid, {"reviewed": "ignored",
+                                        "review_reason": "set aside by the rules: server memory"})
+        moves = recheck.plan(self.db)
+        self.assertEqual([m.product_id for m in moves[("ram", "ignored")]], [pid])
+        recheck.apply(self.db, moves[("ram", "ignored")])
+        self.assertEqual(self.db.product(pid)["category"], "unclassified")

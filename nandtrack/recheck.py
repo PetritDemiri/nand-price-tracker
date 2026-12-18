@@ -53,6 +53,15 @@ def plan(db: Database, shop: str = "gjirafa50",
     rows = db.conn.execute(
         "SELECT id, name, category FROM products WHERE shop=? AND category != ? "
         "AND reviewed IS NULL AND NOT custom", (shop, UNCLASSIFIED)).fetchall()
+    # Set aside by an earlier recheck that left the category in place (before
+    # 2026-12-18): still counted in that category's figures. Listed to finish.
+    for pid, name, category, reason in db.conn.execute(
+            "SELECT id, name, category, review_reason FROM products WHERE shop=? "
+            "AND category != ? AND reviewed = ? AND NOT custom",
+            (shop, UNCLASSIFIED, IGNORED)).fetchall():
+        moves[(category, IGNORED)].append(Move(
+            pid, name, category, IGNORED,
+            (reason or "").replace("set aside by the rules: ", "") or "set aside"))
     for pid, name, category in rows:
         verdict = classifier.classify(name)
         if verdict.status == classify.CLASSIFIED and verdict.category != category:
@@ -69,8 +78,11 @@ def apply(db: Database, moves: Sequence[Move], shop: str = "gjirafa50",
     classifier = classifier or classify.build(scrape.load_rules(shop), set(CATEGORIES))
     for m in moves:
         if m.new == IGNORED:
+            # Set aside means out of its category too, like a set-aside product in
+            # review: the figures read the category, not the review mark.
             db.update_discovered(m.product_id, {
-                "reviewed": IGNORED, "review_reason": f"set aside by the rules: {m.reason}"})
+                "category": UNCLASSIFIED, "reviewed": IGNORED,
+                "review_reason": f"set aside by the rules: {m.reason}"})
             continue
         a = classifier.attributes(m.name, m.new)
         db.update_discovered(m.product_id, {

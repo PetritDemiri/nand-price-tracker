@@ -467,3 +467,33 @@ class NvmeInModelCodeTests(unittest.TestCase):
         name = "SSD Gigabyte G3NVME512G, M.2, 512GB"
         self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, "nvme_ssd"))
         self.assertEqual(C.attributes(name, "nvme_ssd").interface, "PCIe")
+
+
+class ServerPartNumberTests(unittest.TestCase):
+    """Server and workstation modules known by part number, not by a word in
+    the name (2026-12-18): set aside like other server memory."""
+
+    def test_server_part_numbers_are_set_aside(self) -> None:
+        for name in (
+                "Memorie RAM Kingston KSM56R46BD8PMI-32HAI, 32GB, DDR5, 5600MT/s",
+                "Memorie RAM Kingston KSM48E40BS8KI-16HA, 16GB DDR5, 4800MHz",
+                "Memorie RAM G.Skill T5 Neo, DDR5 192GB, 6400MHz CL32, e zezë",
+                "Memorie RAM G.Skill Zeta R5, DDR5 192GB 6000MHz, kit 4x48GB, AMD EXPO, e zezë",
+                "Memorie RAM G.SKILL F5-6000R3036G16GQ4-G5N, 64GB DDR5, 6000 MT/s, EXPO",
+                "Memorie RAM Samsung M393A2K40DB3-CWE, 16GB, DDR4, e gjelbër",
+                "Memorie RAM Samsung M321R8GA0EB2-CCP",
+                "Memorie RAM Samsung M386AAG40AM3-CWE, 128GB DDR4, 3200 MHz",
+                "Memorie RAM Micron MTC20F2085S1RC64BD2R, 32GB DDR5, 6400MHz",
+                "Memorie RAM HPE P43019-B21, DDR4, 16GB, 3200MHz"):
+            with self.subTest(name=name):
+                result = C.classify(name)
+                self.assertEqual((result.status, result.reason), (IGNORED, "server memory"))
+
+    def test_desktop_and_laptop_part_numbers_are_not(self) -> None:
+        for name, category in (
+                ("Memorie RAM Micron MTA4ATF51264AZ-3G2J1, DDR4, 4GB 3200MHz, CL22", "ram"),
+                ("Memorie RAM laptopi SK Hynix HMA81GS6AFR8N UH, 8GB, DDR4 2133MHz", "ram_sodimm"),
+                ("Memorie RAM G.Skill Trident Z5 Neo RGB, DDR5, 32 GB, 6000MHz, CL30", "ram"),
+                ("Memorie RAM G.Skill Flare X5 F5-6000J3038F8GH1-FX5, 8GB DDR5 6000 MT/s", "ram")):
+            with self.subTest(name=name):
+                self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, category))
