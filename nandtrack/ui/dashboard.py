@@ -132,7 +132,9 @@ class Dashboard(QWidget):
         self.first_run_title.setText("Track what Gjirafa50 sells")
         self.first_run_text.setText(
             "NANDTrack follows every memory module, graphics card and SSD in Gjirafa50's "
-            "listings, with a real price for each on every crawl. The first crawl reads every "
+            "listings, with a real price for each on every crawl. Its price history starts "
+            "with your first crawl: until then there is no price in the app, only the dashed "
+            "curve below, which is a model. The first crawl reads every "
             "listing page: about 260 page loads over 15 minutes. After that, a daily crawl of "
             "the in-stock pages takes about 60 page loads and 3 minutes, and a weekly one "
             "rereads everything to learn what is out of stock or gone. Nothing is fetched "

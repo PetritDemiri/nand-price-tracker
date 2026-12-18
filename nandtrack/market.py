@@ -1,10 +1,9 @@
-"""The modelled category curves drawn behind the real data.
+"""The modelled category curves drawn behind the real index, as context.
 
-NANDTrack ships with a modelled reconstruction of the memory shortage rather
-than scraped retailer archives, because no free public API serves a year of
-per-SKU retail history. The curves below are anchored to published figures so
-the shape and the magnitude are right even though an individual day is not a
-receipt:
+The app has no retail history before a user's first crawl (no free public API
+serves one), so these curves sketch the shortage's shape from published
+contract pricing. They are anchored to published figures so the shape and the
+magnitude are right even though an individual day is not a receipt:
 
   * NAND contract prices rose 33-38% in Q4 2025, 85-90% in Q1 2026 and a further
     70-75% in Q2 2026 (TrendForce), cumulatively about 4.2-4.5x over three

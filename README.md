@@ -2,10 +2,12 @@
 
 [![Build Windows executable](https://github.com/PetritDemiri/nand-price-tracker/actions/workflows/build-windows.yml/badge.svg)](https://github.com/PetritDemiri/nand-price-tracker/actions/workflows/build-windows.yml)
 
-A Windows desktop app that follows what the memory shortage is doing to PC
-hardware prices — desktop and laptop RAM, graphics cards, SATA SSDs and NVMe
-drives — from what a real shop actually lists, on one screen, updating while it
-runs.
+A Windows desktop app that records PC hardware prices — desktop and laptop
+RAM, graphics cards, SATA SSDs and NVMe drives — from what a real shop actually
+lists, on one screen, updating while it runs. Its price history starts the day
+you run your first crawl; nothing before that is a price. Behind it, a dashed
+modelled curve sketches the memory shortage since September 2025, as context
+only.
 
 Not a console tool: it opens as a proper window with a navigation rail, live
 charts you can zoom and pan, a watchlist, threshold alerts in the notification
@@ -153,11 +155,10 @@ products, may never reach 10 and then shows "no index yet".
 ### The modelled curve, as context
 
 The dashboard chart opens on **Real prices**: just the period the crawls
-cover. Its 3M, 1Y and All views add the old modelled category curve behind
-the real indexes, dashed and faded, rebased to 100 on the day the real index
-starts. It shows the
-shape of the shortage since September 2025 — the steep climb through 2026 —
-without putting a price on it. It is anchored to published contract pricing:
+cover. Its 3M, 1Y and All views add the old modelled category curve behind the
+real indexes, dashed and faded, rebased to 100 on the day the real index
+starts. It shows the shape of the shortage since September 2025 — the steep
+climb through 2026 — without putting a price on it. It is anchored to published contract pricing:
 
 | Period | What actually happened | Source |
 |---|---|---|
@@ -185,7 +186,8 @@ None of this ever enters a price, a card figure, a mover or an alert.
 **Dashboard** — how many products are listed and in stock, and when the last
 shop price came in. One card per category: the index's change since it began,
 its 7-day change, a sparkline, and "N listed · M in stock · cheapest X". A chart
-of every category's real index over the modelled curve. The products that
+of every category's real index, opening on the period your crawls cover; its
+3M, 1Y and All views add the modelled curve behind it, as context. The products that
 moved most in the last 7 days. And a mid-range build's memory bill: the
 cheapest in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 the shop
 lists, with its 30-day change.

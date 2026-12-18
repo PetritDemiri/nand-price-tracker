@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Say plainly what data the app has: price history starts with your first
+  crawl, and only the dashed curve goes back to September 2025. The window
+  title is now "real PC hardware prices from Gjirafa50"; the first-run panel
+  and README say where the history starts.
+- A name that mentions DDR is no longer set aside as a memory card (the shop
+  calls an HP DDR4 module "Kartë memorie").
+
 ## v2.1.0
 
 The first real crawls, put to use: the app keeps collecting while you're away,

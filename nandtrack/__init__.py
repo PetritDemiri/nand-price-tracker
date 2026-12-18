@@ -1,7 +1,7 @@
 """NANDTrack - desktop price tracker for NAND/DRAM-driven PC hardware."""
 
 APP_NAME = "NANDTrack"
-APP_TAGLINE = "PC hardware prices through the memory shortage"
+APP_TAGLINE = "real PC hardware prices from Gjirafa50"
 VERSION = "2.1.0"
 ORG_NAME = "NANDTrack"
 
