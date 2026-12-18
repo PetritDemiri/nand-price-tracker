@@ -115,7 +115,10 @@ alone**, never by the listing it came from, with rules kept as data in
 In **To review** you put products in a category or set them aside, several at
 a time. Your verdict is kept: later crawls leave reviewed products alone. Rule
 changes only ever reach unclassified products — a product with a category
-keeps it.
+keeps it. When a rule turns out to have been wrong, correcting what it filed
+is a deliberate step: `python -m nandtrack.recheck` lists every categorised
+product today's rules would file differently, with counts, and changes only
+the moves you name (`--apply FROM:TO`), after backing the database up.
 
 ### Delisting
 
@@ -149,8 +152,10 @@ products, may never reach 10 and then shows "no index yet".
 
 ### The modelled curve, as context
 
-Behind the real indexes the dashboard draws the old modelled category curve,
-dashed and faded, rebased to 100 on the day the real index starts. It shows the
+The dashboard chart opens on **Real prices**: just the period the crawls
+cover. Its 3M, 1Y and All views add the old modelled category curve behind
+the real indexes, dashed and faded, rebased to 100 on the day the real index
+starts. It shows the
 shape of the shortage since September 2025 — the steep climb through 2026 —
 without putting a price on it. It is anchored to published contract pricing:
 
@@ -308,6 +313,8 @@ nandtrack/
   classify.py           a product's category and attributes from its name, never guessed
   discovery.py          crawls: daily and weekly passes, resumable, guarded delisting
   review.py             your verdicts on unclassified products
+  recheck.py            deliberate re-filing of categorised products, counted first
+  autostart.py          start with Windows (the per-user Run key)
   scrape.py             rule-driven extraction: loads rules, logs every miss
   rules/gjirafa50.json  Gjirafa50 pages, listings and classification rules (data, overridable)
   sources.py            product-page polling and the plug-in point for other sources

@@ -1,13 +1,60 @@
 # Changelog
 
-## Unreleased
+## v2.1.0
 
+The first real crawls, put to use: the app keeps collecting while you're away,
+the dashboard leads with the real index, and the rules now settle most of
+what the first crawl left for review.
+
+### Running unattended
 - **Start with Windows** (Settings → Updates, off by default): NANDTrack opens
-  at sign-in in the notification area and keeps crawling. It is a value under
-  the per-user Run key; Task Manager's Startup tab can switch it off too.
-- Crawls catch up at launch: one that fell due while the app was closed (daily
-  after 20 hours, weekly after 7 days) starts in the first round. Started at
-  sign-in, that round waits a minute for the network.
+  at sign-in in the notification area and keeps crawling. It is one value
+  under the per-user Run key - no administrator rights, listed in Task
+  Manager's Startup tab - rewritten at each launch so a moved .exe keeps
+  starting, and removed when you switch it off.
+- **Catch-up at launch**: a crawl that fell due while the app was closed (daily
+  after 20 hours, weekly after 7 days) starts in the first round instead of
+  waiting for the timer. Started at sign-in, that round waits a minute for
+  the network.
+- **Polling fix**: a timer tick that fell due during a long round (a crawl,
+  Check now, the launch round) fired the moment it ended, so rounds ran far
+  more often than the interval. The timer now pauses for a round and the next
+  one comes a full interval after it.
+
+### Dashboard
+- The chart opens on **Real prices**: the period the shop's crawls cover, with
+  the modelled curve hidden. 3M, 1Y and All bring the modelled curve back as
+  context; the real lines are drawn heavier and the modelled ones fainter.
+  With no real index yet, the modelled curve is shown, as it's all there is.
+- **Theme fix**: in the dark theme, labels and sparklines painted the window
+  colour over their lighter panels, so text sat on dark rectangles. Only
+  windows paint the background now.
+
+### Classification
+- From the first crawl's 332 products waiting for review: server and ECC
+  memory, SAS/SCSI/IDE drives and DDR2/DDR3-era display cards are out of
+  scope; hard drives named "Disk ... 7200rpm / 7.2K / LFF / 3.5''", parts
+  named by their own type, older memory however it is spelt, and non-hardware
+  are set aside. Gaming kits that print "ECC" for DDR5's on-die ECC (Lancer,
+  Viper Venom, XPOWER, ARES RGB, Crucial Pro) stay for a reviewer.
+- New placements: a DDR4/DDR5 + DIMM spec without a "Memorie" word, "Ramë",
+  "Serial ATA", and "Disk ... TLC/QLC/NAND" as an SSD.
+- An audit of every name the shop has shown for separator variants: "SO DIMM"
+  with a space had put 41 laptop modules in Desktop RAM, and "R-DIMM" six
+  registered workstation kits; CSODIMM and "SO‑DIMM" with a unicode hyphen
+  were missed too. All are matched now, and unicode hyphens read as hyphens.
+- A speed names the DDR generation when the name doesn't: 1600 is DDR3 (out
+  of scope), 3200/3600 DDR4, 5600 and up DDR5. Generation only - a speed
+  can't tell desktop from laptop, so such a name goes to Desktop RAM only with
+  a desktop word (DIMM, UDIMM, desktop, PC) and otherwise waits for review.
+- NVMe counts inside a model code ("G3NVME512G").
+
+### Recheck
+- Crawls still never move a product that has a category. When a rule was
+  wrong, `python -m nandtrack.recheck` lists every categorised product
+  today's rules would file differently, counted per move, and applies only
+  the moves you name (`--apply ram:ram_sodimm`), after copying the database
+  beside it. Products you reviewed or added are never touched.
 
 ## v2.0.0
 
