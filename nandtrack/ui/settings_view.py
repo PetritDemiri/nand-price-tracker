@@ -94,7 +94,25 @@ class SettingsView(QWidget):
         self.tray.setChecked(self.settings.minimise_to_tray)
         self.tray.toggled.connect(self._save)
         form.addRow("", self.tray)
+
+        from .. import autostart
+        self.autostart = QCheckBox("Start with Windows, minimised to the notification area")
+        self.autostart.setToolTip(
+            "Crawls only run while NANDTrack is open. With this on it opens at "
+            "sign-in, in the notification area, and keeps collecting prices.")
+        self.autostart.setChecked(self.settings.start_with_windows)
+        self.autostart.toggled.connect(self._on_autostart)
+        self.autostart.setVisible(autostart.supported())
+        form.addRow("", self.autostart)
         return box
+
+    def _on_autostart(self, on: bool) -> None:
+        from .. import autostart
+        if self._loading:
+            return
+        if not autostart.sync(on):
+            self.notice.emit("Windows start-up could not be changed - details in nandtrack.log")
+        self._save()
 
     def _appearance_group(self) -> QGroupBox:
         box = QGroupBox("Appearance")
@@ -460,6 +478,7 @@ class SettingsView(QWidget):
         s.poll_minutes = self.interval.value()
         s.poll_when_minimised = self.background.isChecked()
         s.minimise_to_tray = self.tray.isChecked()
+        s.start_with_windows = self.autostart.isChecked()
         s.theme = self.theme.currentData()
         s.currency = self.currency.currentData()
         s.default_chart_mode = self.chart_mode.currentData()

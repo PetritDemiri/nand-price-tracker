@@ -52,10 +52,22 @@ def main() -> int:
     except Exception:                         # noqa: BLE001
         traceback.print_exc()
 
-    window = MainWindow(db, settings)
+    from . import autostart
+    if autostart.supported():
+        try:                                  # keep the Run value's path current
+            autostart.sync(settings.start_with_windows)
+        except Exception:                     # noqa: BLE001
+            traceback.print_exc()
+
+    # --minimised: started by Windows at logon - open in the tray, not on screen.
+    at_logon = autostart.MINIMISED_FLAG in sys.argv[1:]
+    window = MainWindow(db, settings, at_logon=at_logon)
     app.aboutToQuit.connect(window.fetcher.shutdown)   # never leave the thread running
-    window.show()
-    QTimer.singleShot(0, window.raise_)
+    if not at_logon:
+        window.show()
+        QTimer.singleShot(0, window.raise_)
+    elif not window.tray.isVisible():         # no tray to live in: show it minimised
+        window.showMinimized()
     return app.exec()
 
 

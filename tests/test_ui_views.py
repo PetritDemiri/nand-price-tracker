@@ -222,5 +222,89 @@ class PollTimerTests(ViewTest):
         self.assertFalse(self.worker._timer.isActive())
 
 
+class CatchUpTests(ViewTest):
+    """The app only crawls while open: the launch round runs whatever fell due
+    while it was closed, instead of waiting a full interval for the timer."""
+
+    def stale(self, kind: str, age) -> None:
+        stamp = iso(datetime.now(timezone.utc) - age)
+        cid = self.db.start_crawl("gjirafa50", kind, stamp, "{}")
+        self.db.end_crawl(cid, "done", True, stamp, "{}")
+
+    def launch_round(self) -> list:
+        from unittest import mock
+        from nandtrack import discovery
+        self.settings.discovery = True
+        started = []
+        worker = FetchWorker(self.db.path, 600, False, self.settings)
+        worker.start()
+        self.addCleanup(worker.stop)
+        with mock.patch.object(discovery.Crawler, "start", lambda c, kind: started.append(kind)), \
+             mock.patch.object(discovery.Crawler, "run", lambda c, **kw: None), \
+             mock.patch("nandtrack.fetcher.build_sources", lambda *a: []):
+            deadline = time.monotonic() + 5            # the launch round fires at 1.2 s
+            while not started and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.05)
+        return started
+
+    def test_a_day_old_daily_crawl_runs_at_launch(self) -> None:
+        from datetime import timedelta
+        self.stale("weekly", timedelta(days=3))
+        self.stale("daily", timedelta(days=2))
+        self.assertEqual(self.launch_round(), ["daily"])
+
+    def test_a_week_old_weekly_crawl_runs_at_launch(self) -> None:
+        from datetime import timedelta
+        self.stale("weekly", timedelta(days=8))
+        self.stale("daily", timedelta(hours=2))
+        self.assertEqual(self.launch_round(), ["weekly"])
+
+    def test_at_logon_the_first_round_waits_for_the_network(self) -> None:
+        worker = FetchWorker(self.db.path, 600, False, self.settings, first_round_ms=60_000)
+        self.assertEqual(worker._first_round_ms, 60_000)
+        self.assertEqual(FetchWorker(self.db.path, 600, False)._first_round_ms, 1200)
+
+
+class AutostartTests(ViewTest):
+    """Start with Windows: a value under HKCU's Run key. Tested on a scratch key."""
+
+    KEY = r"Software\NANDTrack-tests\Run"
+
+    def setUp(self) -> None:
+        super().setUp()
+        from nandtrack import autostart
+        if not autostart.supported():
+            self.skipTest("Windows only")
+        self.autostart = autostart
+        self.addCleanup(autostart.disable, self.KEY)
+
+    def test_off_by_default(self) -> None:
+        self.assertFalse(Settings().start_with_windows)
+
+    def test_on_writes_a_minimised_command_off_removes_it(self) -> None:
+        self.assertIsNone(self.autostart.registered(self.KEY))
+        self.assertTrue(self.autostart.sync(True, self.KEY))
+        cmd = self.autostart.registered(self.KEY)
+        self.assertTrue(cmd.endswith(" --minimised"), cmd)
+        self.assertIn("run.py", cmd)                    # from source; the .exe when frozen
+        self.assertTrue(self.autostart.sync(False, self.KEY))
+        self.assertIsNone(self.autostart.registered(self.KEY))
+        self.assertTrue(self.autostart.sync(False, self.KEY))   # already off: fine
+
+    def test_the_settings_checkbox_saves_and_registers(self) -> None:
+        from unittest import mock
+        from nandtrack.ui.settings_view import SettingsView
+        calls = []
+        with mock.patch.object(self.autostart, "sync", lambda on: calls.append(on) or True), \
+             mock.patch.object(Settings, "save", lambda s: None):
+            view = SettingsView(self.db, self.settings)
+            self.assertFalse(view.autostart.isChecked())
+            view.autostart.setChecked(True)
+            view.autostart.setChecked(False)
+        self.assertEqual(calls, [True, False])
+        self.assertFalse(self.settings.start_with_windows)
+
+
 if __name__ == "__main__":
     unittest.main()

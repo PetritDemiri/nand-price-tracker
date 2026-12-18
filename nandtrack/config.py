@@ -26,6 +26,9 @@ class Settings:
     notify_threshold_pct: float = 2.0    # move since last notification
     minimise_to_tray: bool = True
     poll_when_minimised: bool = True
+    # Start at Windows logon, minimised to the tray (see autostart.py). Off
+    # until switched on in Settings.
+    start_with_windows: bool = False
     use_live_sources: bool = False       # requires sources.json
     # Crawl Gjirafa50's listings for what it sells (daily in-stock pass, weekly
     # full pass), and read the pages of products you star. Off until you opt in:

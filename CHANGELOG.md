@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Start with Windows** (Settings → Updates, off by default): NANDTrack opens
+  at sign-in in the notification area and keeps crawling. It is a value under
+  the per-user Run key; Task Manager's Startup tab can switch it off too.
+- Crawls catch up at launch: one that fell due while the app was closed (daily
+  after 20 hours, weekly after 7 days) starts in the first round. Started at
+  sign-in, that round waits a minute for the network.
+
 ## v2.0.0
 
 Every price the app shows is now one a shop reported. The catalogue is

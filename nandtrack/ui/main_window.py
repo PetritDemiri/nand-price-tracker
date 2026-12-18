@@ -57,8 +57,9 @@ def app_icon(theme: str = "dark") -> QIcon:
 class MainWindow(QMainWindow):
     themed = Signal(str)
 
-    def __init__(self, db: Database, settings: Settings) -> None:
+    def __init__(self, db: Database, settings: Settings, at_logon: bool = False) -> None:
         super().__init__()
+        self._at_logon = at_logon
         self.db = db
         self.settings = settings
         self._views: Dict[str, QWidget] = {}
@@ -275,7 +276,7 @@ class MainWindow(QMainWindow):
     def _start_fetching(self) -> None:
         self.fetcher = FetchController(
             self.db.path, self.settings.poll_seconds, self.settings.use_live_sources,
-            self.settings, self)
+            self.settings, self, first_round_ms=60_000 if self._at_logon else 1200)
         self.fetcher.cycle_started.connect(lambda: self._set_status("checking"))
         self.fetcher.cycle_finished.connect(self._on_cycle)
         self.fetcher.catalog_changed.connect(self._on_catalog_changed)

@@ -50,8 +50,12 @@ class FetchWorker(QObject):
     crawl_progress = Signal(str)              # where a running crawl is, after each page
 
     def __init__(self, db_path: str, interval_seconds: int, use_live: bool,
-                 settings=None) -> None:
+                 settings=None, first_round_ms: int = 1200) -> None:
         super().__init__()
+        # The launch round catches up: a crawl that fell due while the app was
+        # closed starts in it. At Windows logon it waits a minute, so the
+        # network is up before the first page is asked for.
+        self._first_round_ms = first_round_ms
         self._db_path = db_path
         self._interval = max(60, interval_seconds)
         self._use_live = use_live
@@ -81,7 +85,7 @@ class FetchWorker(QObject):
         self._timer.setInterval(self._interval * 1000)
         self._timer.timeout.connect(self.poll)
         self._timer.start()
-        QTimer.singleShot(1200, self.poll)        # one cycle shortly after launch
+        QTimer.singleShot(self._first_round_ms, self.poll)   # catch up shortly after launch
 
     @Slot()
     def stop(self) -> None:
@@ -284,11 +288,13 @@ class FetchController(QObject):
     _crawl_requested = Signal()
 
     def __init__(self, db_path: str, interval_seconds: int, use_live: bool,
-                 settings=None, parent: Optional[QObject] = None) -> None:
+                 settings=None, parent: Optional[QObject] = None,
+                 first_round_ms: int = 1200) -> None:
         super().__init__(parent)
         self.thread = QThread()
         self.thread.setObjectName("nandtrack-fetch")
-        self.worker = FetchWorker(db_path, interval_seconds, use_live, settings)
+        self.worker = FetchWorker(db_path, interval_seconds, use_live, settings,
+                                  first_round_ms)
         self.worker.moveToThread(self.thread)
 
         self.thread.started.connect(self.worker.start)

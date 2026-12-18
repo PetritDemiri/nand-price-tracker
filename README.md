@@ -202,9 +202,9 @@ shop no longer lists stays here, marked.
 put in a category, set aside, bring back, or double-click to open the shop's
 page.
 
-**Settings** — polling interval, background polling, close-to-tray, theme,
-currency symbol, notifications, shop discovery, `sources.json`, the market
-index feed, and your armed alerts.
+**Settings** — polling interval, background polling, close-to-tray, start
+with Windows, theme, currency symbol, notifications, shop discovery,
+`sources.json`, the market index feed, and your armed alerts.
 
 Out of stock: a price that was out of stock at the last check is marked ⊘ in
 the tables, drawn as a hollow marker on the chart, carries a `stock` column in
