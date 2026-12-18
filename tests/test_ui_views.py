@@ -277,7 +277,15 @@ class AutostartTests(ViewTest):
         if not autostart.supported():
             self.skipTest("Windows only")
         self.autostart = autostart
-        self.addCleanup(autostart.disable, self.KEY)
+        self.addCleanup(self._remove_scratch_key)
+
+    def _remove_scratch_key(self) -> None:
+        import winreg
+        for key in (self.KEY, self.KEY.rsplit("\\", 1)[0]):   # Run, then its parent
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+            except OSError:
+                pass                                  # never created
 
     def test_off_by_default(self) -> None:
         self.assertFalse(Settings().start_with_windows)
