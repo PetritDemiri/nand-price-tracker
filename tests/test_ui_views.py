@@ -231,6 +231,55 @@ class PollTimerTests(ViewTest):
         self.assertFalse(self.worker._timer.isActive())
 
 
+class MoveTests(ViewTest):
+    """Changing your mind after review: from the category view (a product with
+    a category) or the review view's set-aside list (one without)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.module = self.product("Memorie RAM Kingston Fury Impact DDR4 16GB 3200MHz",
+                                   "ram", 60.0)
+        self.view = CategoryView(self.db, self.settings, "ram")
+        self.view.refresh(keep_selection=False)
+
+    def test_move_to_another_category_is_your_decision(self) -> None:
+        self.view.table.clearSelection()
+        self.assertFalse(self.view.move_btn.isEnabled())          # nothing selected
+        self.view.select_product(self.module)
+        self.assertTrue(self.view.move_btn.isEnabled())
+        moved = []
+        self.view.recategorised.connect(lambda: moved.append(True))
+        self.assertEqual(self.view.move_selected("ram_sodimm"), 1)
+        row = self.db.product(self.module)
+        self.assertEqual((row["category"], row["reviewed"]), ("ram_sodimm", "assigned"))
+        self.assertEqual(moved, [True])
+        self.assertNotIn(self.module, [s.id for s in self.view._stats])   # left this list
+
+    def test_set_aside_from_a_category(self) -> None:
+        self.view.select_product(self.module)
+        self.view.move_selected("ignored")
+        row = self.db.product(self.module)
+        self.assertEqual((row["category"], row["reviewed"]), ("unclassified", "ignored"))
+        self.assertIn("was in Desktop RAM", row["review_reason"])
+        self.assertEqual(self.db.review_count(), 0)              # not back in the queue
+
+    def test_a_set_aside_can_be_put_in_a_category_from_review(self) -> None:
+        self.view.select_product(self.module)
+        self.view.move_selected("ignored")
+        rv = ReviewView(self.db, self.settings)
+        rv.which.setCurrentIndex(rv.which.findData("set_aside") if rv.which.findData("set_aside") >= 0
+                                 else 1)
+        rv.refresh()
+        for r in range(rv.table.rowCount()):
+            if rv.table.item(r, 0).data(256) == self.module:
+                rv.table.selectRow(r)
+        self.assertTrue(rv.assign_btn.isEnabled())
+        rv.category.setCurrentIndex(rv.category.findData("ram_sodimm"))
+        rv.assign_btn.click()
+        row = self.db.product(self.module)
+        self.assertEqual((row["category"], row["reviewed"]), ("ram_sodimm", "assigned"))
+
+
 class CatchUpTests(ViewTest):
     """The app only crawls while open: the launch round runs whatever fell due
     while it was closed, instead of waiting a full interval for the timer."""

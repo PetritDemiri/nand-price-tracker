@@ -123,7 +123,8 @@ class ReviewView(QWidget):
 
         hint = QLabel("Select several rows to settle them together; double-click a row to "
                       "check the shop's page. A category you give is kept, and the product "
-                      "joins that category's figures from the next refresh.")
+                      "joins that category's figures from the next refresh. Placed one wrongly? "
+                      "Select it in its category and use Move to\u2026")
         hint.setObjectName("CardFoot")
         hint.setWordWrap(True)
         root.addWidget(hint)
@@ -175,8 +176,8 @@ class ReviewView(QWidget):
 
     def _sync_buttons(self) -> None:
         count = len(self._selected())
-        self.assign_btn.setEnabled(count > 0 and not self._set_aside_mode())
-        self.category.setEnabled(not self._set_aside_mode())
+        # Set aside by mistake? Put it straight in a category from here too.
+        self.assign_btn.setEnabled(count > 0)
         self.aside_btn.setEnabled(count > 0)
         self.open_btn.setEnabled(count == 1)
 

@@ -111,11 +111,13 @@ class MainWindow(QMainWindow):
             view = CategoryView(self.db, self.settings, key)
             view.watch_changed.connect(self._on_watch_changed)
             view.alert_created.connect(self.flash)
+            view.recategorised.connect(self._on_reviewed)
             self._register(key, view)
 
         watchlist = CategoryView(self.db, self.settings, None)
         watchlist.watch_changed.connect(self._on_watch_changed)
         watchlist.alert_created.connect(self.flash)
+        watchlist.recategorised.connect(self._on_reviewed)
         self._register("watchlist", watchlist)
 
         self.review = ReviewView(self.db, self.settings)

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Move to…** in every category view: put selected products in another
+  category or set them aside - rule-placed or reviewed alike. The result is
+  recorded as your decision, so no crawl or recheck moves them back. A product
+  set aside by mistake can be put in a category directly from the review
+  list's Set aside view.
+- Server and workstation memory recognised by part number (Kingston KSM,
+  G.Skill T5 Neo / Zeta R5, Samsung M393/M386/M321…, Micron, SK hynix, HPE
+  -B21) and set aside; `recheck` now takes a set-aside product out of its
+  category, which it previously left in place.
+
 ## v2.1.1
 
 - Say plainly what data the app has: price history starts with your first

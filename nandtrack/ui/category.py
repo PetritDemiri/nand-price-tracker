@@ -8,14 +8,14 @@ from typing import List, Optional
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QMenu,
                                QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSplitter,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QFileDialog)
 
-from .. import analytics, classify
+from .. import analytics, classify, review
 from ..analytics import ProductStat
 from ..catalog import CATEGORIES
 from ..paths import exports_dir
@@ -55,6 +55,7 @@ class CategoryView(QWidget):
 
     watch_changed = Signal()
     alert_created = Signal(str)
+    recategorised = Signal()          # products left (or joined) a category
 
     def __init__(self, db, settings, category: Optional[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -154,6 +155,15 @@ class CategoryView(QWidget):
         self.add_btn.setObjectName("Primary")
         self.add_btn.clicked.connect(self._add_product)
         layout.addWidget(self.add_btn)
+
+        # Change your mind about a product's category: your decision, kept for good.
+        self.move_btn = QPushButton("Move to\u2026")
+        self.move_btn.setObjectName("Ghost")
+        self.move_btn.setToolTip("Put the selected products in another category, or set them "
+                                 "aside. Your choice is kept: crawls never move them back.")
+        self.move_btn.setEnabled(False)
+        self.move_btn.clicked.connect(self._show_move_menu)
+        layout.addWidget(self.move_btn)
 
         self.remove_btn = QPushButton("Remove")
         self.remove_btn.setObjectName("Ghost")
@@ -513,6 +523,31 @@ class CategoryView(QWidget):
     def _sync_remove_button(self, ids: List[int]) -> None:
         custom = [pid for pid in ids if pid in self._custom_ids]
         self.remove_btn.setEnabled(len(ids) == 1 and len(custom) == 1)
+        self.move_btn.setEnabled(bool(ids))
+
+    def _show_move_menu(self) -> None:
+        menu = QMenu(self)
+        for key, spec in CATEGORIES.items():
+            if key == self.category:
+                continue
+            action = menu.addAction(spec["label"])
+            action.triggered.connect(lambda _=False, k=key: self.move_selected(k))
+        menu.addSeparator()
+        aside = menu.addAction("Set aside (not one of ours)")
+        aside.triggered.connect(lambda: self.move_selected(review.SET_ASIDE))
+        menu.exec(self.move_btn.mapToGlobal(self.move_btn.rect().bottomLeft()))
+
+    def move_selected(self, target: str) -> int:
+        ids = self._selected_ids()
+        if not ids:
+            return 0
+        moved = review.recategorise(self.db, ids, target)
+        where = ("set aside" if target == review.SET_ASIDE
+                 else f"moved to {CATEGORIES[target]['label']}")
+        self.refresh(keep_selection=False)
+        self.recategorised.emit()
+        self.alert_created.emit(f"{moved} product(s) {where}; kept as your decision")
+        return moved
 
     def _add_product(self) -> None:
         dialog = AddProductDialog(self.db, self.settings, self.category, self)

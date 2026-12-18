@@ -623,3 +623,25 @@ class RecheckTests(CrawlTest):
         self.assertEqual([m.product_id for m in moves[("ram", "ignored")]], [pid])
         recheck.apply(self.db, moves[("ram", "ignored")])
         self.assertEqual(self.db.product(pid)["category"], "unclassified")
+
+
+class MovedStaysMovedTests(CrawlTest):
+    """A category you change is never undone by a crawl or by recheck."""
+
+    def test_crawls_and_recheck_leave_your_move_alone(self) -> None:
+        from nandtrack import recheck, review
+        self.crawl(WEEKLY)
+        row = self.db.conn.execute(
+            "SELECT id FROM products WHERE category='ram' LIMIT 1").fetchone()
+        pid = int(row["id"])
+        review.recategorise(self.db, [pid], "ram_sodimm")       # against what the rules say
+        self.when += timedelta(days=8)
+        self.crawl(WEEKLY)
+        self.assertEqual(self.db.product(pid)["category"], "ram_sodimm")
+        self.assertFalse(any(m.product_id == pid for v in recheck.plan(self.db).values()
+                             for m in v))
+        review.recategorise(self.db, [pid], review.SET_ASIDE)
+        self.when += timedelta(days=8)
+        self.crawl(WEEKLY)
+        row = self.db.product(pid)
+        self.assertEqual((row["category"], row["reviewed"]), ("unclassified", "ignored"))

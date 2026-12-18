@@ -115,7 +115,11 @@ alone**, never by the listing it came from, with rules kept as data in
   **To review** with the reason.
 
 In **To review** you put products in a category or set them aside, several at
-a time. Your verdict is kept: later crawls leave reviewed products alone. Rule
+a time. Your verdict is kept: later crawls leave reviewed products alone.
+Changed your mind? In a category view, select products and use **Move to…** to
+put them in another category or set them aside; something set aside by mistake
+can be put in a category straight from the review list's *Set aside* view.
+Either way it counts as your decision, and no crawl or recheck moves it back. Rule
 changes only ever reach unclassified products — a product with a category
 keeps it. When a rule turns out to have been wrong, correcting what it filed
 is a deliberate step: `python -m nandtrack.recheck` lists every categorised
