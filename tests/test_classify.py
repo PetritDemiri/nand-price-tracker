@@ -168,6 +168,11 @@ NOT_PLACED = {
     "Kartë memorje SDHC Intenso 32 GB, Klasa 10": (IGNORED, "memory card"),
     "Kartë e memories Intenso SDHC, 4 GB, 24 x 32 x 2.1 mm": (IGNORED, "memory card"),
     "Memorie Imro MicroSDXC, 128 GB": (IGNORED, "memory card"),
+    # "Memory card" is what the shop calls this DDR4 module: not a card, but no
+    # form factor either, so it waits for a reviewer (2026-12-18).
+    "Kartë memorie HP DDR4, 16 GB, 2933 MHz": (UNCLASSIFIED, "does not say"),
+    "Kartë Imro MicroSDHC, 4 GB": (IGNORED, "memory card"),
+    "Karta SanDisk Ultra MicroSDXC 128 GB Klasa 10 UHS-I (SDSQUNR-128G-GN6MN)": (IGNORED, "memory card"),
     # Separator variants of a registered module (2026-12-18: seven sat in Desktop RAM).
     "Memorie RAM G.Skill Zeta R5, 64GB DDR5 R-DIMM, 6000MHz, e zezë": (IGNORED, "server memory"),
     # Server and ECC modules are out of scope (decided 2026-12-16), NAS and
