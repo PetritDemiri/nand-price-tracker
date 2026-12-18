@@ -166,6 +166,13 @@ QPushButton#Primary {{
     font-weight: 600;
 }}
 QPushButton#Ghost {{ background: transparent; border-color: {c['line']}; }}
+QPushButton#Range {{ background: transparent; border-color: {c['line']}; padding: 4px 10px; }}
+QPushButton#Range:checked {{
+    background: {c['select']};
+    border-color: {c['focus']};
+    color: {c['ink']};
+    font-weight: 600;
+}}
 
 QComboBox, QSpinBox, QLineEdit, QDoubleSpinBox {{
     background: {c['panel_hi']};

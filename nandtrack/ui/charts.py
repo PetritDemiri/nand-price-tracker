@@ -8,8 +8,10 @@ date and price of the nearest sample.
 A series has up to three layers. Its points are the data - real prices, or a
 real index - drawn solid with a marker on each one. Its backdrop is context -
 the modelled category curve on the dashboard - drawn thin, dashed and faded
-behind them, kept out of the legend, and read out with a "~". Its dots are
-extra observations shown as points only.
+behind them, kept out of the legend, and read out with a "~" - and can be
+hidden altogether (set_backdrop_visible), as the dashboard does by default so
+the real lines are the subject. Its dots are extra observations shown as
+points only.
 """
 
 from __future__ import annotations
@@ -94,6 +96,7 @@ class PriceChart(QWidget):
         self._curves: Dict[str, pg.PlotDataItem] = {}
         self._money = lambda v, d=2: f"{v:,.2f}"
         self._value_label = "price"
+        self._backdrop_visible = True
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -166,7 +169,8 @@ class PriceChart(QWidget):
         values: List[float] = []
         for s in self._series.values():
             ref = s.reference()
-            values += self._scaled(s.ys, ref) + self._scaled(s.by, ref) + self._scaled(s.dy, ref)
+            model = self._scaled(s.by, ref) if self._backdrop_visible else []
+            values += self._scaled(s.ys, ref) + model + self._scaled(s.dy, ref)
         return (min(values), max(values)) if values else None
 
     def _apply_log(self, wanted: bool) -> None:
@@ -251,13 +255,14 @@ class PriceChart(QWidget):
                 # Context only: unnamed so it stays out of the legend, faded and
                 # dashed so it never reads as data, and underneath everything.
                 faded = QColor(s.colour)
-                faded.setAlpha(90)
+                faded.setAlpha(70)
                 backdrop = self.plot.plot(
                     s.bx, self._scaled(s.by, ref),
-                    pen=pg.mkPen(faded, width=1.2, style=Qt.DashLine),
+                    pen=pg.mkPen(faded, width=1.0, style=Qt.DashLine),
                     autoDownsample=True,
                 )
                 backdrop.setZValue(-5)
+                backdrop.setVisible(self._backdrop_visible)   # hidden: out of autorange too
                 self._curves[f"__model__{label}"] = backdrop
 
             values = self._scaled(s.ys, ref)
@@ -265,8 +270,10 @@ class PriceChart(QWidget):
             # Always plotted, even with no points, so the legend names the series.
             curve = self.plot.plot(
                 s.xs, values, name=label,
-                pen=pg.mkPen(s.colour, width=1.8),
-                symbol="o" if few else None, symbolSize=5,
+                # Heavier where a modelled backdrop sits behind: the real line
+                # must read as the subject, not as one more curve.
+                pen=pg.mkPen(s.colour, width=2.6 if s.bx else 1.8),
+                symbol="o" if few else None, symbolSize=7 if s.bx else 5,
                 symbolPen=pg.mkPen(s.colour), symbolBrush=pg.mkBrush(s.colour),
                 autoDownsample=not few,
             )
@@ -309,7 +316,8 @@ class PriceChart(QWidget):
         """A single price (or a few within a day) would zoom the date axis into
         seconds; show at least a week around them instead. Likewise a flat line
         would zoom the value axis into cents: show it with 5 % either side."""
-        xs = [x for s in self._series.values() for x in s.xs + s.bx + s.dx]
+        xs = [x for s in self._series.values()
+              for x in s.xs + (s.bx if self._backdrop_visible else []) + s.dx]
         if xs and max(xs) - min(xs) < 2 * 86400:
             middle = (max(xs) + min(xs)) / 2.0
             self.plot.setXRange(middle - MIN_SPAN_SECONDS / 2, middle + MIN_SPAN_SECONDS / 2,
@@ -335,6 +343,38 @@ class PriceChart(QWidget):
         self.plot.setXRange(now - days * 86400, now, padding=0.02)
         self.plot.enableAutoRange(axis="y")
 
+    def set_backdrop_visible(self, visible: bool) -> None:
+        """Show or hide every series' modelled backdrop. Hidden, it neither
+        draws, sets the axis range, nor answers the crosshair."""
+        self._backdrop_visible = bool(visible)
+        for key, curve in self._curves.items():
+            if key.startswith("__model__"):
+                curve.setVisible(self._backdrop_visible)
+
+    def has_data(self) -> bool:
+        """True when any series has real points (not just a backdrop)."""
+        return any(s.xs for s in self._series.values())
+
+    def zoom_to_data(self) -> bool:
+        """Fit the real points - from the first real value to the latest - and
+        nothing else; at least a week wide. False when there are none."""
+        xs = [x for s in self._series.values() for x in s.xs + s.dx]
+        if not xs:
+            return False
+        start, end = min(xs), max(xs)
+        if end - start < MIN_SPAN_SECONDS:
+            middle = (start + end) / 2.0
+            start, end = middle - MIN_SPAN_SECONDS / 2, middle + MIN_SPAN_SECONDS / 2
+        self.plot.setXRange(start, end, padding=0.04)
+        bounds = self._y_bounds()
+        if bounds and not self._log_applied:
+            low, high = bounds
+            pad = max((high - low) * 0.15, abs(high) * 0.03, 1.0)
+            self.plot.setYRange(low - pad, high + pad, padding=0)
+        else:
+            self.plot.enableAutoRange(axis="y")
+        return True
+
     def zoom_to_baseline(self) -> None:
         start = datetime(BASELINE_DATE.year, BASELINE_DATE.month, BASELINE_DATE.day,
                          tzinfo=timezone.utc).timestamp()
@@ -358,11 +398,12 @@ class PriceChart(QWidget):
         for label, s in self._series.items():
             ref = s.reference()
             idx = min(range(len(s.xs)), key=lambda i: abs(s.xs[i] - x)) if s.xs else None
-            near = idx is not None and (not s.bx or
+            model = s.bx if self._backdrop_visible else []
+            near = idx is not None and (not model or
                                         abs(s.xs[idx] - x) <= READOUT_REACH_SECONDS)
             if near:
                 at, value, prefix = s.xs[idx], s.ys[idx], ""
-            elif s.bx:
+            elif model:
                 b = min(range(len(s.bx)), key=lambda i: abs(s.bx[i] - x))
                 at, value, prefix = s.bx[b], s.by[b], "~"        # the model, marked
             else:

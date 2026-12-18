@@ -63,6 +63,15 @@ class FirstRunTests(ViewTest):
         view.refresh()
         return view
 
+    def test_the_chart_opens_on_real_prices(self) -> None:
+        view = self.dashboard()
+        self.assertTrue(view._range_buttons["real"].isChecked())
+        # No real index yet in this database: the model is all there is, so it shows.
+        self.assertTrue(view.chart._backdrop_visible)
+        view.set_range("1y")
+        self.assertTrue(view._range_buttons["1y"].isChecked())
+        self.assertIn("Dashed lines", view.legend_note.text())
+
     def test_before_you_opt_in_it_offers_to_start(self) -> None:
         view = self.dashboard()
         self.assertFalse(view.first_run.isHidden())

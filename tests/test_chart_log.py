@@ -106,5 +106,62 @@ class LogScaleTests(unittest.TestCase):
         self.assertTrue(low < 236.5 < high)
 
 
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class RealFirstTests(unittest.TestCase):
+    """The dashboard opens on the real index: a modelled curve 16 months long
+    behind a three-day real stub was read as the data."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.chart = PriceChart()
+        self.chart.resize(800, 500)
+        self.chart.show()
+        self.addCleanup(self.chart.close)
+        start = datetime(2025, 9, 1, tzinfo=timezone.utc)
+        self.model = [(start + timedelta(days=i), 20.0 + i / 6) for i in range(470)]
+        self.first = start + timedelta(days=467)
+        real = [(self.first + timedelta(days=i), 100.0 + i, True) for i in range(3)]
+        self.chart.set_series([Series("RAM", real, None, backdrop=self.model)])
+
+    def model_curve(self):
+        return next(c for k, c in self.chart._curves.items() if k.startswith("__model__"))
+
+    def test_fitting_the_real_points_leaves_the_model_out(self) -> None:
+        self.chart.set_backdrop_visible(False)
+        self.assertTrue(self.chart.zoom_to_data())
+        self.app.processEvents()
+        (x0, x1), (y0, y1) = self.chart.plot.getPlotItem().vb.viewRange()
+        span = x1 - x0
+        self.assertLess(span, 9 * 86400)                       # a week, not 16 months
+        self.assertLessEqual(x0, self.first.timestamp())
+        self.assertGreater(y0, 90)                              # the model's 20 is off-axis
+        self.assertLess(y1, 115)
+        self.assertFalse(self.model_curve().isVisible())
+
+    def test_the_model_comes_back_as_context(self) -> None:
+        self.chart.set_backdrop_visible(False)
+        self.chart.set_backdrop_visible(True)
+        self.assertTrue(self.model_curve().isVisible())
+        self.chart.set_series(self.chart_series())             # survives a redraw
+        self.assertTrue(self.model_curve().isVisible())
+
+    def chart_series(self):
+        real = [(self.first, 100.0, True)]
+        return [Series("RAM", real, None, backdrop=self.model)]
+
+    def test_hidden_stays_hidden_through_a_redraw(self) -> None:
+        self.chart.set_backdrop_visible(False)
+        self.chart.set_series(self.chart_series())
+        self.assertFalse(self.model_curve().isVisible())
+
+    def test_no_real_points_nothing_to_fit(self) -> None:
+        self.chart.set_series([Series("RAM", [], None, backdrop=self.model)])
+        self.assertFalse(self.chart.has_data())
+        self.assertFalse(self.chart.zoom_to_data())
+
+
 if __name__ == "__main__":
     unittest.main()

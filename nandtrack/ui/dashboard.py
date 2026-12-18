@@ -6,7 +6,7 @@ from typing import Dict
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
                                QLabel, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -165,12 +165,27 @@ class Dashboard(QWidget):
         title.setStyleSheet("font-size:15px;")
         head.addWidget(title)
         head.addStretch(1)
-        for label, days in (("3M", 90), ("6M", 180), ("1Y", 365), ("All", None)):
+        # "Real prices" - the crawls only, no modelled curve - is the default;
+        # the longer ranges bring the modelled curve back as context.
+        self._range = "real"
+        self._range_buttons: Dict[str, QPushButton] = {}
+        group = QButtonGroup(panel)
+        group.setExclusive(True)
+        for key, label, tip in (
+                ("real", "Real prices", "Only the period the shop's crawls cover"),
+                ("3m", "3M", "Three months, with the modelled curve as context"),
+                ("1y", "1Y", "A year, with the modelled curve as context"),
+                ("all", "All", "The whole modelled shortage, as context")):
             btn = QPushButton(label)
-            btn.setObjectName("Ghost")
-            btn.setFixedWidth(46)
-            btn.clicked.connect(lambda _=False, d=days: self.chart.zoom_to_days(d))
+            btn.setObjectName("Range")
+            btn.setCheckable(True)
+            btn.setToolTip(tip)
+            btn.setMinimumWidth(46)
+            btn.clicked.connect(lambda _=False, k=key: self.set_range(k))
+            group.addButton(btn)
+            self._range_buttons[key] = btn
             head.addWidget(btn)
+        self._range_buttons["real"].setChecked(True)
         layout.addLayout(head)
 
         self.chart = PriceChart(self.settings.theme)
@@ -236,7 +251,7 @@ class Dashboard(QWidget):
                   for stat in cats]
         self.chart.set_money_formatter(lambda v, d=1: f"{v:,.1f}")
         self.chart.set_series(series)
-        self.chart.zoom_to_baseline()
+        self.set_range(self._range)
 
         self._fill_movers()
         self._fill_bill()
@@ -272,6 +287,23 @@ class Dashboard(QWidget):
             + "\n".join(f"{line.part}: {line.name} at {money(line.price)}"
                         for line in bill.lines))
 
+    def set_range(self, key: str) -> None:
+        """Real prices (default): the crawled period, modelled curve hidden.
+        3M / 1Y / All: that span, with the modelled curve behind as context.
+        With no real index yet, the modelled curve is all there is to show."""
+        self._range = key
+        self._range_buttons[key].setChecked(True)
+        real_only = key == "real" and self.chart.has_data()
+        self.chart.set_backdrop_visible(not real_only)
+        if real_only:
+            self.chart.zoom_to_data()
+        elif key in ("3m", "1y"):
+            self.chart.zoom_to_days(90 if key == "3m" else 365)
+        else:
+            self.chart.reset_view()
+        if hasattr(self, "_provenance"):
+            self.legend_note.setText(self._provenance())
+
     def _update_provenance(self, cats) -> None:
         """Say plainly where the lines on this chart came from."""
         from .. import market
@@ -290,9 +322,12 @@ class Dashboard(QWidget):
         feed = self.db.get_meta("index_feed") if market.has_extension() else None
         source = (f"published contract pricing to {LAST_REPORTED.strftime('%d %B %Y')} "
                   f"and {feed} since" if feed else "published contract pricing")
-        self.legend_note.setText(
-            f"{real} Dashed lines are the modelled category curve from {source}, rebased "
-            "to the same day, to show the shortage\u2019s shape; they are context, not prices.")
+        model = (f"Dashed lines are the modelled category curve from {source}, rebased to "
+                 "the same day, to show the shortage\u2019s shape; they are context, not prices.")
+        hidden = ("The modelled curve is hidden here: 3M, 1Y and All show it as context.")
+        self._provenance = lambda: f"{real} " + (
+            hidden if self._range == "real" and self.chart.has_data() else model)
+        self.legend_note.setText(self._provenance())
 
     def _fill_movers(self) -> None:
         rows = analytics.movers(self.db, days=7, limit=10)
