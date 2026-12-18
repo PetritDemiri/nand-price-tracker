@@ -160,7 +160,9 @@ NOT_PLACED = {
     # Says it is a graphics card, names no GPU: a capture card. Reviewed, not dropped.
     "Kartelë grafike AVerMedia Live Gamer 4K (61GC5730A0AS)": (UNCLASSIFIED, "GPU chip"),
     "Memorie RAM Kingston 8GB DDR3 1600MHz": (IGNORED, "DDR3"),
-    "Memorie RAM Kingston 16GB, 3200MHz": (UNCLASSIFIED, "DDR4 or DDR5"),
+    # 3200 says DDR4, but nothing says desktop or laptop.
+    "Memorie RAM Kingston 16GB, 3200MHz": (UNCLASSIFIED, "no desktop word"),
+    "Memorie RAM Kingston 16GB, 2400MHz": (UNCLASSIFIED, "DDR4 or DDR5"),
     "Memorie RAM AFOX SO-DIMM, 8GB, DDR3L, 1333MHz": (IGNORED, "DDR3"),
     "Memorie RAM CoreParts MMD8804, 16GB DDR3L 1600MHz ECC": (IGNORED, "DDR3"),
     "Kartë memorje SDHC Intenso 32 GB, Klasa 10": (IGNORED, "memory card"),
@@ -414,3 +416,49 @@ class SeparatorTests(unittest.TestCase):
         for dash in "\u2010\u2011\u2012\u2212":
             self.assertEqual(classify.normalise(f"SO{dash}DIMM"), "SO-DIMM")
         self.assertEqual(classify.normalise("SO\u00adDIMM"), "SODIMM")      # soft hyphen
+
+
+class SpeedGenerationTests(unittest.TestCase):
+    """A speed names the generation when the name doesn't (1600 DDR3, 3200/3600
+    DDR4, 5600+ DDR5) - and never decides desktop or laptop (2026-12-18)."""
+
+    def test_speed_gives_the_generation_with_a_stated_form(self) -> None:
+        for name, category, spec in (
+                ("Memorie RAM Kingston 16GB, DIMM, 3200MHz", "ram", "DDR4-3200"),
+                ("Memorie RAM desktop Kingston 16GB 5600MHz", "ram", "DDR5-5600"),
+                ("Memorie operative Patriot Signature Line CORE për laptop, 16GB, 5600 MT/s",
+                 "ram_sodimm", "DDR5-5600"),
+                ("Memorie RAM Kingston 16GB, SO DIMM, 3600MHz", "ram_sodimm", "DDR4-3600")):
+            with self.subTest(name=name):
+                self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, category))
+                self.assertEqual(C.attributes(name, category).interface, spec)
+
+    def test_speed_never_makes_it_desktop(self) -> None:
+        # Fury Impact is a laptop line whose names never say so.
+        for name in ("Memorie RAM Kingston Fury Impact, 16GB, 3200 MHz, e zezë",
+                     "Memorie operative Klevv Bolt X, 8GB, 3600"):
+            with self.subTest(name=name):
+                result = C.classify(name)
+                self.assertEqual(result.status, UNCLASSIFIED)
+                self.assertIn("no desktop word", result.reason)
+
+    def test_1600_is_older_memory(self) -> None:
+        result = C.classify("Memorie operative Dell P4T2F, 4GB, DIMM, 1600MHz")
+        self.assertEqual((result.status, result.reason), (IGNORED, "older (DDR3 or earlier) memory"))
+
+    def test_other_speeds_imply_nothing(self) -> None:
+        # 2400 and 4800 can be either of two generations: still for a reviewer.
+        for name in ("Memorie RAM Lenovo 8GB, DIMM, 2400MHz", "Memorie Samsung DIMM 4800MHz 16GB"):
+            with self.subTest(name=name):
+                self.assertIn("names no DDR4 or DDR5", C.classify(name).reason)
+
+    def test_a_named_ddr_wins_over_speed(self) -> None:
+        name = "Memorie RAM Kingston 16GB DDR4, 1600MHz, DIMM"   # unlikely, but DDR4 is said
+        self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, "ram"))
+
+
+class NvmeInModelCodeTests(unittest.TestCase):
+    def test_nvme_inside_a_model_code(self) -> None:
+        name = "SSD Gigabyte G3NVME512G, M.2, 512GB"
+        self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, "nvme_ssd"))
+        self.assertEqual(C.attributes(name, "nvme_ssd").interface, "PCIe")
