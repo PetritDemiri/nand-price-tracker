@@ -2,7 +2,7 @@
 
 APP_NAME = "NANDTrack"
 APP_TAGLINE = "real PC hardware prices from Gjirafa50"
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 ORG_NAME = "NANDTrack"
 
 # The market event this app exists to measure.

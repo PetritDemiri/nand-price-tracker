@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.1.1
 
 - Say plainly what data the app has: price history starts with your first
   crawl, and only the dashed curve goes back to September 2025. The window
