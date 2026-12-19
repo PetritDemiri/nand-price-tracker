@@ -1,0 +1,254 @@
+"""What the engine needs for a shop built differently from Gjirafa50: prices
+split into euros and cents, stock shown on the tile, no in-stock filter, and a
+page count that is the highest link in the pager. Modelled on Foleja.
+
+Offline. The sample tests read pages saved in samples/foleja/ (gitignored, so
+they skip in a fresh clone); the rest use small inline pages.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+
+from nandtrack import discovery, scrape  # noqa: E402
+from nandtrack.db import DELISTED, LISTED, Database  # noqa: E402
+from nandtrack.discovery import DAILY, WEEKLY, Crawler  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES = Path(os.environ.get("NANDTRACK_SAMPLES", ROOT / "samples")) / "foleja"
+GPU = "Teknologji/Kompjuter-Laptop-Tablet/Pjese-per-kompjuter/Kartela-Grafike/"
+T0 = datetime(2026, 12, 19, 3, 0, tzinfo=timezone.utc)
+
+RULES = {
+    "schema": 1,
+    "retailer": "foleja",
+    "base_url": "https://www.foleja.com/",
+    "listing": {
+        "item": "div.card.product-box",
+        "fields": {
+            "id": {"select": "a.product-name", "attr": "href",
+                   "regex": r"foleja\.com/([A-Za-z]+-[\d.]+)/"},
+            "name": {"select": "a.product-name"},
+            "url": {"select": "a.product-name", "attr": "href", "type": "url"},
+            "price": {"select": ".whole-original-price", "type": "split_price"},
+            "stock": {"type": "presence", "missing": "warn",
+                      "map": {".no-stock-overlay": "out_of_stock",
+                              ".product-wishlist": "in_stock"}},
+        },
+    },
+    "classify": scrape.load_rules("gjirafa50")["classify"],
+    "discovery": {
+        "page_param": "p",
+        "total_pages": r"[?&;]p=(\d+)",
+        "total_pages_match": "highest",
+        "max_pages": 60,
+        "feeds": [{"name": "gpu", "path": GPU}],
+        "sane_share": 0.8, "max_bad_tiles": 0.1, "delist_after": 7,
+        "page_attempts": 3, "abandon_after_hours": 6,
+    },
+}
+
+
+def tile(sku="YLL-1", name="Kartelë grafike Palit GeForce RTX 5070, 12GB GDDR7", euros="80",
+         cents="00", member=None, stock="in") -> str:
+    mark = {"in": '<div class="product-wishlist"></div>',
+            "out": '<div class="no-stock-overlay">NUK KA STOK</div>', "": ""}[stock]
+    cents = f'<span class="decimal-rounded-price">{cents}</span>' if cents else ""
+    paid = (f'<span class="whole-advanced-price"><span>€</span><span>{member[0]}</span>'
+            f'<span>{member[1]}</span></span>') if member else ""
+    return (f'<div class="card product-box">{mark}<span class="whole-original-price">'
+            f'<span class="currency-symbol">€</span> {euros} {cents}</span>{paid}'
+            f'<a class="product-name" href="https://www.foleja.com/{sku}/x">{name}</a></div>')
+
+
+def read(*tiles: str) -> scrape.ListingPage:
+    return scrape.parse_listing("<html>" + "".join(tiles) + "</html>", RULES,
+                                "https://www.foleja.com/" + GPU)
+
+
+class PriceTests(unittest.TestCase):
+    def test_split_prices(self) -> None:
+        for text, value in {"€ 80 00": 80.0, "€ 1,252 00": 1252.0, "€ 1.252 50": 1252.5,
+                            "€\xa01 252 99": 1252.99, "9 05": 9.05}.items():
+            self.assertEqual(scrape.split_price(text), value, text)
+
+    def test_a_price_not_split_as_expected_is_refused(self) -> None:
+        for text in ("€ 80", "€ 80.00", "€ 80 00 € 54 10", "€ 80 0", "€ 80 000", "€ 1,25 00", "€"):
+            self.assertIsNone(scrape.split_price(text), text)
+
+    def test_the_plain_price_type_never_reads_cents_as_hundreds(self) -> None:
+        for text in ("€ 80 00", "80 00", "1,252 00", "1 252 00"):
+            self.assertIsNone(scrape.to_float(text), text)
+        for text, value in {"1 299,00 €": 1299.0, "1\xa0299 €": 1299.0, "1.299,00": 1299.0,
+                            "1,299.00": 1299.0, "249.50 €": 249.5, "80,- €": 80.0}.items():
+            self.assertEqual(scrape.to_float(text), value, text)
+
+    def test_a_mistyped_rule_excludes_the_tile_loudly(self) -> None:
+        rules = copy.deepcopy(RULES)
+        rules["listing"]["fields"]["price"]["type"] = "price"
+        with self.assertLogs("nandtrack.scrape", "ERROR"):
+            page = scrape.parse_listing(tile(), rules)
+        self.assertEqual((page.tiles, page.excluded), ([], 1))
+
+
+class TileTests(unittest.TestCase):
+    def test_the_public_price_is_read_never_the_members(self) -> None:
+        page = read(tile(member=("54", "10")))
+        self.assertEqual([t.price for t in page.tiles], [80.0])
+        self.assertEqual(page.failures, [])
+
+    def test_the_id_comes_from_the_address(self) -> None:
+        self.assertEqual([t.id for t in read(tile("KST-200.17")).tiles], ["KST-200.17"])
+
+    def test_stock_needs_evidence_either_way(self) -> None:
+        with self.assertLogs("nandtrack.scrape", "WARNING"):
+            page = read(tile("A-1"), tile("A-2", stock="out"), tile("A-3", stock=""))
+        self.assertEqual([t.stock for t in page.tiles], ["in_stock", "out_of_stock", "unknown"])
+        self.assertEqual([f.field for f in page.failures], ["stock"])
+
+
+class RulesTests(unittest.TestCase):
+    def test_the_rules_are_valid(self) -> None:
+        scrape.validate(RULES)
+
+    def check_refused(self, change) -> None:
+        rules = copy.deepcopy(RULES)
+        change(rules)
+        with self.assertRaises(scrape.RulesError):
+            scrape.validate(rules)
+
+    def test_bad_rules_are_refused(self) -> None:
+        fields = lambda r: r["listing"]["fields"]                          # noqa: E731
+        for change in (
+                lambda r: fields(r).pop("stock"),               # no filter and no marker
+                lambda r: fields(r)["stock"].update(map={}),
+                lambda r: fields(r)["stock"].update(map={".x": "sold"}),
+                lambda r: fields(r)["stock"].update(select=".x"),
+                lambda r: r["discovery"].update(total_pages_match="last"),
+                lambda r: r["discovery"].update(in_stock_param=["is"])):
+            self.check_refused(change)
+
+    def test_page_addresses(self) -> None:
+        cfg = discovery.config(RULES)
+        self.assertEqual(discovery.page_url(cfg, cfg.feeds[0], 1, False),
+                         "https://www.foleja.com/" + GPU)
+        self.assertEqual(discovery.page_url(cfg, cfg.feeds[0], 3, False),
+                         "https://www.foleja.com/" + GPU + "?p=3")
+
+    def test_the_page_count_is_the_highest_link(self) -> None:
+        html = b'<a href="/x?p=1"></a><a href="/x?order=a&amp;p=12"></a><a href="/x?p=3"></a>'
+        cfg = discovery.config(RULES)
+        self.assertEqual(discovery.read_total_pages(cfg, html), 12)
+        self.assertIsNone(discovery.read_total_pages(cfg, b"<html></html>"))
+        first = copy.deepcopy(RULES)
+        del first["discovery"]["total_pages_match"]
+        self.assertEqual(discovery.read_total_pages(discovery.config(first), html), 1)
+
+
+class CrawlTests(unittest.TestCase):
+    """A shop with only a full pass: every crawl reads every page."""
+
+    def setUp(self) -> None:
+        self.db = Database(str(Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"))
+        self.addCleanup(self.db.close)
+        self.when = T0
+        self.items = {f"YLL-{i}": "out" if i == 4 else "in" for i in range(1, 6)}
+        self.urls = []
+
+    def get(self, url: str) -> bytes:
+        self.urls.append(url)
+        page = int(parse_qs(urlparse(url).query).get("p", ["1"])[0])
+        skus = list(self.items)
+        pages = -(-len(skus) // 2)
+        links = "".join(f'<a href="/x?p={n}"></a>' for n in range(1, pages + 1))
+        return (links + "".join(
+            tile(s, f"Kartelë grafike Palit GeForce RTX 5070 {s}, 12GB GDDR7", euros="600",
+                 stock=self.items[s]) for s in skus[(page - 1) * 2:page * 2])).encode()
+
+    def crawler(self) -> Crawler:
+        return Crawler(self.db, RULES, get=self.get, wait=lambda s, c: True,
+                       now=lambda: self.when)
+
+    def crawl(self):
+        result = discovery.run_due(self.db, crawler=self.crawler(), now=self.when)
+        self.when += timedelta(days=1)
+        return result
+
+    def test_one_daily_pass_takes_stock_from_the_tiles(self) -> None:
+        result = self.crawl()
+        self.assertEqual((result.kind, result.complete, result.requests), (DAILY, True, 3))
+        self.assertFalse(any("is=true" in u for u in self.urls))
+        stock = dict(self.db.conn.execute(
+            "SELECT p.shop_id, pr.in_stock FROM prices pr JOIN products p ON p.id=pr.product_id"))
+        self.assertEqual(stock, {"YLL-1": 1, "YLL-2": 1, "YLL-3": 1, "YLL-4": 0, "YLL-5": 1})
+
+    def test_a_tile_that_does_not_say_is_stored_as_unknown(self) -> None:
+        self.items["YLL-2"] = ""
+        with self.assertLogs("nandtrack.scrape", "WARNING"):
+            self.crawl()
+        self.assertEqual([r[0] for r in self.db.conn.execute(
+            "SELECT pr.in_stock FROM prices pr JOIN products p ON p.id=pr.product_id "
+            "WHERE p.shop_id='YLL-2'")], [None])
+
+    def test_only_daily_crawls_are_ever_due(self) -> None:
+        self.assertEqual({self.crawl().kind for _ in range(10)}, {DAILY})
+        self.when -= timedelta(days=1) - timedelta(hours=1)
+        self.assertIsNone(self.crawl())
+        with self.assertRaises(ValueError):
+            self.crawler().start(WEEKLY)
+
+    def test_every_crawl_counts_towards_delisting(self) -> None:
+        self.crawl()
+        del self.items["YLL-5"]
+        for day in range(1, 8):
+            self.assertEqual(self.db.shop_product("foleja", "YLL-5")["status"], LISTED, day)
+            self.crawl()
+        self.assertEqual(self.db.shop_product("foleja", "YLL-5")["status"], DELISTED)
+        self.assertEqual(self.db.shop_product("foleja", "YLL-4")["status"], LISTED)
+
+    def test_a_stopped_crawl_carries_on_where_it_was(self) -> None:
+        c = self.crawler()
+        c.start(DAILY)
+        c._clock = iter(range(0, 10_000, 10)).__next__
+        first = c.run(budget_seconds=15)
+        self.assertFalse(first.finished)
+        rest = self.crawler().run()
+        self.assertTrue(rest.complete)
+        self.assertEqual(len(self.urls), len(set(self.urls)))
+
+
+@unittest.skipUnless((SAMPLES / "gpu-06.html").exists(), "saved Foleja pages not present")
+class SamplePageTests(unittest.TestCase):
+    def test_the_whole_graphics_list(self) -> None:
+        def get(url):
+            page = int(parse_qs(urlparse(url).query).get("p", ["1"])[0])
+            return (SAMPLES / f"gpu-{page:02d}.html").read_bytes()
+
+        db = Database(str(Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"))
+        self.addCleanup(db.close)
+        c = Crawler(db, RULES, get=get, wait=lambda s, c: True)
+        c.start(DAILY)
+        result = c.run()
+        entry = result.report["all/gpu"]
+        self.assertTrue(result.complete, entry["failures"])
+        self.assertEqual((entry["pages"], entry["excluded"]), (6, 0))
+        asus = db.shop_product("foleja", "ELT-200001564")
+        self.assertEqual([r["price"] for r in db.conn.execute(
+            "SELECT price FROM prices WHERE product_id=?", (asus["id"],))], [108.0])
+
+    def test_a_tile_with_a_members_price(self) -> None:
+        page = scrape.parse_listing((SAMPLES / "ram-01.html").read_bytes(), RULES)
+        patriot = next(t for t in page.tiles if t.id == "YLL-200012267")
+        self.assertEqual((patriot.price, patriot.stock), (80.0, "in_stock"))      # not 54.10
+
+
+if __name__ == "__main__":
+    unittest.main()

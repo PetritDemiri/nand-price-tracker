@@ -14,8 +14,12 @@ field rule says:
               element itself (listing tiles)
     attr      read this attribute instead of the element's text
     regex     keep group 1 of this pattern (or the whole match without groups)
-    type      text | price | url | enum
-    map       enum only: raw value -> stored value
+    type      text | price | split_price | url | enum | presence
+              split_price: whole euros and cents in separate elements, so the
+              text reads "€ 1,252 00"
+    map       enum: raw value -> stored value
+              presence: selector -> stored value, the first one found wins. Each
+              value needs its own evidence; nothing found is a miss, not a value
     missing   fail  - the record cannot be used without it
               warn  - keep the record, report the gap
               ok    - normally absent (an old price on an undiscounted item);
@@ -27,8 +31,9 @@ Nothing is skipped quietly. Every rule that matches nothing, or matches
 something it cannot read, becomes a ParseFailure and a log record naming the
 retailer, the page, the field and the selector.
 
-Stock comes only from product pages. Listing tiles carry no stock marker, so a
-tile's stock is always "unknown" - never inferred.
+A tile's stock is "unknown" unless the listing rules have a `stock` field and
+the tile shows it. Where a shop's tiles don't (Gjirafa50), the crawler learns
+stock from the shop's in-stock filter instead.
 """
 
 from __future__ import annotations
@@ -51,7 +56,18 @@ UNKNOWN = "unknown"
 SCHEMA = 1
 CLASSIFY_FILE = "classify.json"
 
-_TYPES = {"text", "price", "url", "enum"}
+# What a page's stock value means for "can I buy it today?". A pre-order or
+# back-order is a price you cannot pay yet, so it counts as not in stock.
+STOCK_FLAGS: Dict[str, Optional[bool]] = {
+    "in_stock": True,
+    "out_of_stock": False,
+    "discontinued": False,
+    "preorder": False,
+    "backorder": False,
+    UNKNOWN: None,
+}
+
+_TYPES = {"text", "price", "split_price", "url", "enum", "presence"}
 _MISSING = {"fail", "warn", "ok"}
 _CHECKS = {"equals", "greater_than"}
 _ON_FAIL = {"fail", "drop", "warn"}
@@ -62,14 +78,22 @@ Html = Union[str, bytes]
 # -- numbers ---------------------------------------------------------------
 
 _NUMBER = re.compile(r"(\d[\d\s.,]*)")
+_SPACED = re.compile(r"\d{1,3}(?:\s\d{3})+(?:[.,]\d+)?")        # 1 299,00
+_SPLIT = re.compile(r"\D*(\d{1,3}(?:[.,\s]\d{3})+|\d+)\s+(\d{2})\D*")
 
 
 def to_float(text: str) -> Optional[float]:
-    """Parse 1.299,00 / 1,299.00 / 1299 into a float."""
+    """Parse 1.299,00 / 1,299.00 / 1 299,00 / 1299 into a float.
+
+    A space may only separate thousands: "80 00" (cents in an element of their
+    own) is refused rather than read as 8000."""
     match = _NUMBER.search(text.replace("\xa0", " "))
     if not match:
         return None
-    raw = match.group(1).strip().replace(" ", "")
+    raw = match.group(1).strip(" \t\r\n.,")
+    if re.search(r"\s", raw) and not _SPACED.fullmatch(raw):
+        return None
+    raw = re.sub(r"\s", "", raw)
     if "," in raw and "." in raw:
         raw = raw.replace(".", "").replace(",", ".") if raw.rfind(",") > raw.rfind(".") \
             else raw.replace(",", "")
@@ -80,6 +104,16 @@ def to_float(text: str) -> Optional[float]:
         value = float(raw)
     except ValueError:
         return None
+    return value if 0 < value < 100000 else None
+
+
+def split_price(text: str) -> Optional[float]:
+    """Parse "€ 80 00" or "€ 1,252 00": whole euros, then exactly two digits of
+    cents. Anything else - no cents, a second price - is refused."""
+    match = _SPLIT.fullmatch(text.replace("\xa0", " "))
+    if not match:
+        return None
+    value = int(re.sub(r"\D", "", match.group(1))) + int(match.group(2)) / 100
     return value if 0 < value < 100000 else None
 
 
@@ -129,7 +163,7 @@ def _validate_fields(fields: Any, where: str, allow_self: bool) -> None:
         if not isinstance(spec, dict):
             raise RulesError(f"{at}: must be an object")
         select = spec.get("select")
-        if select is None and not allow_self:
+        if select is None and not allow_self and spec.get("type") != "presence":
             raise RulesError(f"{at}: needs a 'select'")
         if select is not None and not (
                 isinstance(select, str) and select.strip()
@@ -140,6 +174,18 @@ def _validate_fields(fields: Any, where: str, allow_self: bool) -> None:
             raise RulesError(f"{at}: unknown type {spec.get('type')!r}")
         if spec.get("type") == "enum" and not isinstance(spec.get("map"), dict):
             raise RulesError(f"{at}: an enum needs a 'map'")
+        if spec.get("type") == "presence":
+            found = spec.get("map")
+            if not (isinstance(found, dict) and found
+                    and all(s.strip() and isinstance(v, str) for s, v in found.items())):
+                raise RulesError(f"{at}: a presence needs a 'map' of selector to value")
+            if any(spec.get(k) for k in ("select", "attr", "regex")):
+                raise RulesError(f"{at}: a presence takes only a 'map' of selectors")
+        if where == "listing" and name == "stock" and spec.get("type") in ("enum", "presence"):
+            odd = set(map(str, spec["map"].values())) - set(STOCK_FLAGS)
+            if odd:
+                raise RulesError(f"{at}: stock must be one of {sorted(STOCK_FLAGS)}, "
+                                 f"not {sorted(odd)}")
         if spec.get("missing", "fail") not in _MISSING:
             raise RulesError(f"{at}: 'missing' must be one of {sorted(_MISSING)}")
         if spec.get("regex"):
@@ -341,7 +387,7 @@ class ListingTile:
     url: str
     price: float
     old_price: Optional[float] = None
-    stock: str = UNKNOWN     # always: tiles carry no stock marker
+    stock: str = UNKNOWN     # unless the rules read it from the tile
 
 
 @dataclass
@@ -371,6 +417,8 @@ def _selectors(spec: Dict) -> List[str]:
 
 
 def _describe(spec: Dict) -> str:
+    if spec.get("type") == "presence":
+        return " | ".join(spec["map"])
     sels = _selectors(spec)
     text = " | ".join(sels) if sels else "(the element itself)"
     if spec.get("attr"):
@@ -380,6 +428,15 @@ def _describe(spec: Dict) -> str:
 
 def _extract(root, spec: Dict, base: str) -> Tuple[Any, Optional[str], bool]:
     """(value, reason it failed, whether any element matched)."""
+    if spec.get("type") == "presence":
+        for sel, value in spec["map"].items():
+            try:
+                if root.select_one(sel) is not None:
+                    return value, None, True
+            except Exception as exc:                     # noqa: BLE001  (bad selector)
+                return None, f"selector {sel!r} is invalid: {exc}", False
+        return None, "matched nothing", False
+
     node = root
     sels = _selectors(spec)
     if sels:
@@ -415,8 +472,8 @@ def _extract(root, spec: Dict, base: str) -> Tuple[Any, Optional[str], bool]:
     if not raw:
         return None, "matched an empty value", True
     kind = spec.get("type", "text")
-    if kind == "price":
-        value = to_float(raw)
+    if kind in ("price", "split_price"):
+        value = to_float(raw) if kind == "price" else split_price(raw)
         if value is None:
             return None, f"no price in {_short(raw)!r}", True
         return value, None, True
@@ -507,7 +564,7 @@ def parse_listing(html: Html, rules: Dict, page_url: str = "") -> ListingPage:
     """Read every product tile on a category page.
 
     A tile missing a required field is excluded from .tiles, and both the
-    failure and the exclusion are logged. Tiles never carry stock.
+    failure and the exclusion are logged.
     """
     retailer = rules["retailer"]
     page = page_url or rules.get("base_url", "")
@@ -544,5 +601,6 @@ def parse_listing(html: Html, rules: Dict, page_url: str = "") -> ListingPage:
             url=values["url"],
             price=values["price"],
             old_price=values.get("old_price"),
+            stock=values.get("stock") or UNKNOWN,
         ))
     return result

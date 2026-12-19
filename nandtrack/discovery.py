@@ -16,13 +16,17 @@ record, so any two crawls can be compared product by product:
            as such only if that feed's in-stock pass was read in full, unknown
            otherwise. Only a weekly crawl counts towards delisting.
 
+A shop with no in-stock filter (no `in_stock_param`) has only the full pass:
+its tiles must say what is in stock, every crawl is a daily one over every
+page, and each counts towards delisting - so `delist_after` counts days there.
+
 A crawl is resumable: its cursor is saved after every page, so a run that hits
 its time budget, is cancelled, or dies with the app carries on where it
 stopped. A crawl that cannot finish within `abandon_after_hours` of its stamp
 is abandoned rather than mixing day-old and fresh prices under one stamp.
 
 Delisting is the only destructive thing a crawl can do, so it is guarded: a
-product's absence counts only when every feed's full pass in a weekly crawl
+product's absence counts only when every feed's full pass in a crawl
 was clean and sane - every page read, no page with more than `max_bad_tiles`
 unreadable tiles, and at least `sane_share` of the products the last clean
 read of that feed found. A broken selector or a half crawl therefore delists
@@ -64,6 +68,7 @@ log = logging.getLogger("nandtrack.discovery")
 DAILY, WEEKLY = "daily", "weekly"
 IN_STOCK, ALL = "in_stock", "all"
 PASSES = {DAILY: (IN_STOCK,), WEEKLY: (IN_STOCK, ALL)}
+FULL_ONLY = {DAILY: (ALL,)}              # a shop without an in-stock filter
 
 DAILY_SPACING = timedelta(hours=20)
 WEEKLY_SPACING = timedelta(days=7)
@@ -87,9 +92,10 @@ class Config:
     shop: str
     base_url: str
     page_param: str
-    in_stock_param: Tuple[str, str]
+    in_stock_param: Optional[Tuple[str, str]]    # None: the shop has no such filter
     sort_param: Optional[Tuple[str, str]]
     total_pages: Pattern
+    highest_page: bool               # the count is the highest match, not the first
     max_pages: int
     feeds: Tuple[Feed, ...]
     sane_share: float
@@ -98,6 +104,11 @@ class Config:
     page_attempts: int
     abandon_after: timedelta
     delay: Tuple[float, float]
+
+    @property
+    def passes(self) -> Dict[str, Tuple[str, ...]]:
+        """Kind of crawl -> the passes it makes."""
+        return PASSES if self.in_stock_param else FULL_ONLY
 
 
 def config(rules: Dict) -> Config:
@@ -124,11 +135,16 @@ def config(rules: Dict) -> Config:
         if not (isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"]
                 and isinstance(f.get("path"), str) and f["path"].strip("/")):
             raise DiscoveryRulesError(f"discovery.feeds[{i}]: needs a 'name' and a 'path'")
-        parsed.append(Feed(f["name"], f["path"].strip("/")))
+        parsed.append(Feed(f["name"], f["path"].lstrip("/")))
     if len({f.name for f in parsed}) != len(parsed):
         raise DiscoveryRulesError("discovery.feeds: feed names must be unique")
     stock = d.get("in_stock_param")
-    if not (isinstance(stock, list) and len(stock) == 2 and all(isinstance(s, str) for s in stock)):
+    if stock is None:
+        if "stock" not in ((rules.get("listing") or {}).get("fields") or {}):
+            raise DiscoveryRulesError("discovery.in_stock_param: without one, 'listing' needs "
+                                      "a 'stock' field, or stock would never be known")
+    elif not (isinstance(stock, list) and len(stock) == 2
+              and all(isinstance(s, str) for s in stock)):
         raise DiscoveryRulesError("discovery.in_stock_param: must be [name, value]")
     sort = d.get("sort_param")
     if sort is not None and not (isinstance(sort, list) and len(sort) == 2
@@ -142,15 +158,18 @@ def config(rules: Dict) -> Config:
             raise re.error("needs exactly one group: the page count")
     except re.error as exc:
         raise DiscoveryRulesError(f"discovery.total_pages: bad regex: {exc}") from None
+    if d.get("total_pages_match", "first") not in ("first", "highest"):
+        raise DiscoveryRulesError("discovery.total_pages_match: must be 'first' or 'highest'")
     delay = rules.get("delay_seconds", 0)
     low, high = (delay if isinstance(delay, list) and len(delay) == 2 else (delay, delay))
     return Config(
         shop=rules["retailer"],
         base_url=rules.get("base_url", ""),
         page_param=d["page_param"],
-        in_stock_param=(stock[0], stock[1]),
+        in_stock_param=(stock[0], stock[1]) if stock else None,
         sort_param=(sort[0], sort[1]) if sort else None,
         total_pages=pages,
+        highest_page=d.get("total_pages_match") == "highest",
         max_pages=number("max_pages", 1, 10000, int),
         feeds=tuple(parsed),
         sane_share=number("sane_share", 0.0, 1.0),
@@ -166,7 +185,7 @@ def page_url(cfg: Config, feed: Feed, page: int, in_stock: bool) -> str:
     params = []
     if page > 1:
         params.append((cfg.page_param, str(page)))
-    if in_stock:
+    if in_stock and cfg.in_stock_param:
         params.append(cfg.in_stock_param)
     if cfg.sort_param:
         params.append(cfg.sort_param)
@@ -176,18 +195,20 @@ def page_url(cfg: Config, feed: Feed, page: int, in_stock: bool) -> str:
 
 def read_total_pages(cfg: Config, html: bytes) -> Optional[int]:
     text = html.decode("utf-8", "replace") if isinstance(html, bytes) else html
-    m = cfg.total_pages.search(text)
-    return int(m.group(1)) if m else None
+    found = (int(m.group(1)) for m in cfg.total_pages.finditer(text))
+    return max(found, default=None) if cfg.highest_page else next(found, None)
 
 
-def due(db: Database, shop: str, now: Optional[datetime] = None) -> Optional[str]:
-    """Which crawl to start now, if any: WEEKLY, DAILY or None."""
+def due(db: Database, shop: str, now: Optional[datetime] = None,
+        kinds: Collection[str] = (DAILY, WEEKLY)) -> Optional[str]:
+    """Which of the shop's kinds of crawl to start now, if any."""
     now = now or utcnow()
     if db.running_crawl(shop):
         return None
-    weekly = db.crawls(shop, kind=WEEKLY, state="done", limit=1)
-    if not weekly or now - parse_iso(weekly[0]["stamp"]) >= WEEKLY_SPACING:
-        return WEEKLY
+    if WEEKLY in kinds:
+        weekly = db.crawls(shop, kind=WEEKLY, state="done", limit=1)
+        if not weekly or now - parse_iso(weekly[0]["stamp"]) >= WEEKLY_SPACING:
+            return WEEKLY
     last = [c for c in db.crawls(shop, limit=5) if c["state"] != "running"]
     if not last or now - parse_iso(last[0]["stamp"]) >= DAILY_SPACING:
         return DAILY
@@ -253,12 +274,12 @@ class Crawler:
         return self.cfg.shop
 
     def steps(self, kind: str) -> List[Tuple[str, Feed]]:
-        return [(p, f) for p in PASSES[kind] for f in self.cfg.feeds]
+        return [(p, f) for p in self.cfg.passes[kind] for f in self.cfg.feeds]
 
     # -- lifecycle --------------------------------------------------------
     def start(self, kind: str) -> int:
-        if kind not in PASSES:
-            raise ValueError(f"unknown crawl kind {kind!r}")
+        if kind not in self.cfg.passes:
+            raise ValueError(f"{self.shop} has no {kind!r} crawl")
         running = self.db.running_crawl(self.shop)
         if running:
             raise RuntimeError(f"crawl {running['id']} is still running")
@@ -353,25 +374,26 @@ class Crawler:
         # Every step done. Presence is judged on the full pass alone: stock swings,
         # so a short in-stock list says nothing about what is still listed.
         complete = all(report.get(f"{p}/{f.name}", {}).get("complete") for p, f in steps)
-        presence = kind == WEEKLY and all(
+        full = ALL in self.cfg.passes[kind]
+        presence = full and all(
             report.get(f"{ALL}/{f.name}", {}).get("complete") for f in self.cfg.feeds)
         repeats = sum(report.get(f"{ALL}/{f.name}", {}).get("repeats", 0)
                       for f in self.cfg.feeds)
         if presence and repeats:
             report["absent"] = None                       # not counted: see the docstring
-            log.warning("%s: weekly crawl %d met %d product(s) on two pages, so as many may "
+            log.warning("%s: %s crawl %d met %d product(s) on two pages, so as many may "
                         "have been on none - no product's absence counts towards delisting",
-                        self.shop, crawl_id, repeats)
+                        self.shop, kind, crawl_id, repeats)
         elif presence:
             missed, delisted = self.db.count_absences(self.shop, stamp, self.cfg.delist_after)
             report["absent"], report["delisted"] = missed, len(delisted)
             if delisted:
                 log.info("%s: %d product(s) delisted after %d complete crawls without them",
                          self.shop, len(delisted), self.cfg.delist_after)
-        elif kind == WEEKLY:
+        elif full:
             report["absent"] = None                       # not counted: incomplete
-            log.warning("%s: weekly crawl %d did not read every listing in full - no "
-                        "product's absence counts towards delisting", self.shop, crawl_id)
+            log.warning("%s: %s crawl %d did not read every listing in full - no product's "
+                        "absence counts towards delisting", self.shop, kind, crawl_id)
         report["seconds"] = round(report.get("seconds", 0) + self._clock() - save.mark, 1)
         self.db.end_crawl(crawl_id, "done", complete, iso(self._now()), json.dumps(report))
         log.info("%s: %s crawl %d done - %s; %d request(s), %.1f MB, %.0f s", self.shop,
@@ -419,7 +441,7 @@ class Crawler:
                 found and listing.excluded / found > self.cfg.max_bad_tiles:
             _fail(entry, f"page {page}: {len(listing.tiles)} readable tile(s) of {found}")
 
-        stock = self._stock_for(pass_, feed, report)
+        by_pass = self._stock_for(pass_, feed, report)
         rows = []
         for tile in listing.tiles:
             if not tile.id:
@@ -431,6 +453,8 @@ class Crawler:
             entry["unique"] += 1
             pid = self._place(tile, entry, stamp, feed)
             if pid is not None:
+                said = scrape.STOCK_FLAGS.get(tile.stock)        # the tile's own word first
+                stock = by_pass if said is None else said
                 rows.append((pid, stamp, tile.price, self.shop, stock, tile.old_price))
         self.db.insert_prices(rows)
         entry["recorded"] += len(rows)
@@ -439,7 +463,8 @@ class Crawler:
     def _stock_for(self, pass_: str, feed: Feed, report: Dict) -> Optional[bool]:
         """In-stock pass: in stock. Full pass: rows already written by the in-stock
         pass win (same stamp), so what is left is out of stock - if that feed's
-        in-stock pass saw everything; otherwise nobody knows."""
+        in-stock pass saw everything; otherwise nobody knows (as at a shop with
+        no in-stock pass, when a tile doesn't say)."""
         if pass_ == IN_STOCK:
             return True
         return False if report.get(f"{IN_STOCK}/{feed.name}", {}).get("complete") else None
@@ -598,7 +623,7 @@ def run_due(db: Database, *, budget_seconds: Optional[float] = None,
     budget. None when there was nothing to do."""
     crawler = crawler or Crawler(db)
     if db.running_crawl(crawler.shop) is None:
-        kind = due(db, crawler.shop, now) or (DAILY if force else None)
+        kind = due(db, crawler.shop, now, crawler.cfg.passes) or (DAILY if force else None)
         if kind is None:
             return None
         crawler.start(kind)

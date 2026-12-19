@@ -21,6 +21,10 @@
   shop the same weight. With Gjirafa50 alone every figure is unchanged. The
   classification rules moved from `rules/gjirafa50.json` to
   `rules/classify.json`; an override you wrote for the old place still works.
+- The rules can now describe a shop built differently from Gjirafa50: prices
+  split into euros and cents, stock shown on the tile, no in-stock filter (every
+  crawl is then a daily full one), and a page count taken from the pager. A
+  price like "80 00" is now refused instead of being read as 8000.
 
 ## v2.1.1
 

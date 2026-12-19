@@ -63,23 +63,12 @@ from typing import Collection, Dict, List, Optional, Tuple
 
 from . import scrape
 from .paths import sources_path
-from .scrape import to_float as _to_float
+from .scrape import STOCK_FLAGS, to_float as _to_float
 
 log = logging.getLogger("nandtrack.sources")
 
 # product_id, iso ts, price, source, in_stock (True / False / None = unknown)
 PriceQuote = Tuple[int, str, float, str, Optional[bool]]
-
-# What the adapters' stock values mean for "can I buy it today?". A pre-order
-# or back-order is a price you cannot pay yet, so it counts as not in stock.
-STOCK_FLAGS: Dict[str, Optional[bool]] = {
-    "in_stock": True,
-    "out_of_stock": False,
-    "discontinued": False,
-    "preorder": False,
-    "backorder": False,
-    scrape.UNKNOWN: None,
-}
 
 CURSOR_KEY = "live_cursor"
 
