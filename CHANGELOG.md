@@ -7,6 +7,9 @@
   HPE, Dell, Lenovo and Fujitsu) are set aside, like server memory. NAS drives for
   home and small offices (WD Red, SN700, IronWolf) stay. Drives that already have
   a category keep it until you apply the move with `python -m nandtrack.recheck`.
+- Run from source, the app shows its own icon in the taskbar instead of Python's.
+- The chart's readout no longer covers the legend: it moves to a free side of the
+  cursor, and where there is no room for both the legend hides until you move on.
 
 ## v2.2.0
 

@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
@@ -51,6 +51,8 @@ READOUT_REACH_SECONDS = 3 * 86400
 MARKER_LIMIT = 250
 # Most lines in the readout: five categories, each with two shops' own lines.
 READOUT_LINES = 15
+# Pixels kept between the readout and the legend.
+READOUT_GAP = 6
 # The narrowest date range the chart shows.
 MIN_SPAN_SECONDS = 7 * 86400
 
@@ -85,6 +87,34 @@ class _Prepared:
             return self.baseline
         first = self.ys[0] if self.ys else (self.by[0] if self.by else None)
         return first or None
+
+
+def place_readout(cursor: QPointF, size: QSizeF, area: QRectF,
+                  legend: Optional[QRectF]) -> Tuple[QPointF, bool]:
+    """Top-left corner for the readout, in pixels, and whether it is clear of the
+    legend. It sits on the side of the cursor with more room; where that would
+    cover the legend it takes another side, then the space below or beside the
+    legend. When nothing is clear it keeps the first choice and says so."""
+    def inside(x: float, y: float) -> QPointF:
+        return QPointF(max(area.left(), min(x, area.right() - size.width())),
+                       max(area.top(), min(y, area.bottom() - size.height())))
+
+    xs = [cursor.x(), cursor.x() - size.width()]
+    ys = [cursor.y(), cursor.y() - size.height()]
+    if cursor.x() >= area.center().x():
+        xs.reverse()
+    if cursor.y() >= area.center().y():
+        ys.reverse()
+    spots = [inside(x, y) for x in xs for y in ys]
+    if legend is None:
+        return spots[0], True
+    spots += [inside(xs[0], legend.bottom() + READOUT_GAP),
+              inside(legend.right() + READOUT_GAP, ys[0])]
+    taken = legend.adjusted(1 - READOUT_GAP, 1 - READOUT_GAP, READOUT_GAP - 1, READOUT_GAP - 1)
+    for spot in spots:
+        if not QRectF(spot, size).intersects(taken):
+            return spot, True
+    return spots[0], False
 
 
 class PriceChart(QWidget):
@@ -124,7 +154,7 @@ class PriceChart(QWidget):
         self.vline.hide()
         self.plot.addItem(self.vline, ignoreBounds=True)
 
-        self.readout = pg.TextItem(anchor=(0, 1))
+        self.readout = pg.TextItem(anchor=(0, 0))
         self.readout.setZValue(30)
         self.readout.hide()
         self.plot.addItem(self.readout, ignoreBounds=True)
@@ -250,6 +280,7 @@ class PriceChart(QWidget):
         return values
 
     def _rebuild(self) -> None:
+        self._hide_crosshair()                  # it reads out what was drawn before
         for curve in self._curves.values():
             self.plot.removeItem(curve)
         self._curves.clear()
@@ -406,10 +437,18 @@ class PriceChart(QWidget):
         self.plot.enableAutoRange(axis="y")
 
     # -- crosshair --------------------------------------------------------
+    def _hide_crosshair(self) -> None:
+        self.vline.hide()
+        self.readout.hide()
+        self.legend.show()
+
+    def leaveEvent(self, event) -> None:
+        self._hide_crosshair()
+        super().leaveEvent(event)
+
     def _on_move(self, pos) -> None:
         if not self._series or not self.plot.sceneBoundingRect().contains(pos):
-            self.vline.hide()
-            self.readout.hide()
+            self._hide_crosshair()
             return
         view = self.plot.getPlotItem().vb
         point = view.mapSceneToView(pos)
@@ -445,20 +484,20 @@ class PriceChart(QWidget):
             stamp = datetime.fromtimestamp(at, tz=timezone.utc).strftime(fmt)
         if not lines:
             self.readout.hide()
+            self.legend.show()
             return
         text = stamp + "\n" + "\n".join(lines[:READOUT_LINES])
         if len(lines) > READOUT_LINES:
             text += f"\n+{len(lines) - READOUT_LINES} more"
         self.readout.setText(text)
 
-        # Flip the box away from whichever edge the cursor is near, otherwise it
-        # runs off the plot and gets clipped at the right-hand side.
-        (x_min, x_max), (y_min, y_max) = view.viewRange()
-        anchor_x = 0.0 if x < (x_min + x_max) / 2.0 else 1.0
-        anchor_y = 0.0 if point.y() > (y_min + y_max) / 2.0 else 1.0
-        self.readout.setAnchor((anchor_x, anchor_y))
-
-        self.readout.setPos(x, point.y())
+        # In pixels: the box keeps its size whatever the zoom. Where there is no
+        # room for both, the legend steps aside - the readout names every line.
+        legend = self.legend.sceneBoundingRect() if self.legend.items else None
+        corner, clear = place_readout(pos, self.readout.textItem.boundingRect().size(),
+                                      view.sceneBoundingRect(), legend)
+        self.legend.setVisible(clear)
+        self.readout.setPos(view.mapSceneToView(corner))
         self.readout.show()
         self.hovered.emit(stamp)
 

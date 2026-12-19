@@ -21,7 +21,23 @@ from .ui.main_window import MainWindow, app_icon
 from .ui.theme import stylesheet
 
 
+def own_taskbar_identity() -> bool:
+    """Run from source, the process is python.exe, and Windows groups its windows
+    under Python's icon. An application ID of our own makes the taskbar use the
+    window's icon. The built .exe needs none: it already is its own application,
+    and an ID would part it from a shortcut pinned to the taskbar."""
+    if sys.platform != "win32" or getattr(sys, "frozen", False):
+        return False
+    import ctypes
+    try:
+        return ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            ctypes.c_wchar_p(APP_NAME)) == 0
+    except (AttributeError, OSError):         # cosmetic: never a reason not to start
+        return False
+
+
 def main() -> int:
+    own_taskbar_identity()                    # has to come before the first window
     QApplication.setApplicationName(APP_NAME)
     QApplication.setApplicationVersion(VERSION)
     QApplication.setOrganizationName(ORG_NAME)

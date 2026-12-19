@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -461,6 +462,73 @@ class TwoShopViewTests(ViewTest):
         self.assertTrue(window.windowTitle().endswith("from Gjirafa50"))
         self.assertEqual(window.shops_text.text(), "real prices from Gjirafa50")
         Settings().save()
+
+
+class ReadoutTests(ViewTest):
+    """The crosshair's readout and the legend are never drawn over each other."""
+
+    def chart(self, width: int, height: int, lines: int) -> "PriceChart":
+        from nandtrack.ui.charts import PriceChart, Series
+        chart = PriceChart()
+        self.addCleanup(chart.deleteLater)
+        chart.resize(width, height)
+        chart.show()
+        chart.set_series([Series(
+            f"Kartelë grafike Gigabyte GeForce RTX 507{i} EAGLE OC, 12GB GDDR7",
+            [(NOW + timedelta(days=d), 700.0 + 40 * i + d) for d in range(10)])
+            for i in range(lines)])
+        QApplication.processEvents()
+        return chart
+
+    def sweep(self, chart) -> list:
+        """(legend shown, legend rect, readout rect, plot rect) over the whole plot."""
+        from PySide6.QtCore import QPointF, QRectF
+        view = chart.plot.getPlotItem().vb
+        area, seen = view.sceneBoundingRect(), []
+        for i in range(1, 20):
+            for j in range(1, 12):
+                chart._on_move(QPointF(area.left() + area.width() * i / 20,
+                                       area.top() + area.height() * j / 12))
+                # Not the item's own scene rect: that is only right once painted.
+                box = QRectF(view.mapViewToScene(chart.readout.pos()),
+                             chart.readout.textItem.boundingRect().size())
+                seen.append((chart.legend.isVisible(), chart.legend.sceneBoundingRect(), box, area))
+        return seen
+
+    def test_with_room_both_stay_readable(self) -> None:
+        seen = self.sweep(self.chart(1100, 600, 3))
+        self.assertTrue(all(shown for shown, *_ in seen))
+        for _, legend, box, area in seen:
+            self.assertFalse(box.intersects(legend))
+            self.assertTrue(area.adjusted(-2, -2, 2, 2).contains(box))
+
+    def test_without_room_the_legend_steps_aside_and_comes_back(self) -> None:
+        from PySide6.QtCore import QEvent
+        chart = self.chart(460, 200, 5)
+        seen = self.sweep(chart)
+        self.assertTrue(any(not shown for shown, *_ in seen))
+        self.assertFalse(any(shown and box.intersects(legend) for shown, legend, box, _ in seen))
+        chart.leaveEvent(QEvent(QEvent.Type.Leave))
+        self.assertTrue(chart.legend.isVisible())
+        self.assertFalse(chart.readout.isVisible())
+
+
+class TaskbarIdentityTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "a Windows taskbar matter")
+    def test_from_source_the_process_has_its_own_id(self) -> None:
+        import subprocess
+        code = ("import ctypes; from nandtrack.app import own_taskbar_identity as own; own(); "
+                "p = ctypes.c_wchar_p(); ctypes.windll.shell32."
+                "GetCurrentProcessExplicitAppUserModelID(ctypes.byref(p)); print(p.value)")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                             cwd=str(Path(__file__).resolve().parent.parent))
+        self.assertEqual(out.stdout.strip(), "NANDTrack", out.stderr)
+
+    def test_the_built_exe_is_left_alone(self) -> None:
+        from unittest import mock
+        from nandtrack.app import own_taskbar_identity
+        with mock.patch.object(sys, "frozen", True, create=True):
+            self.assertFalse(own_taskbar_identity())
 
 
 class DelistingNoteTests(ViewTest):
