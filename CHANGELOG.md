@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.2.1
+
+Datacentre drives leave the SSD categories, and two display fixes.
 
 - **Datacentre drives** (Ultrastar, Kioxia CD/CM, Micron 5400/7500/7600, Solidigm
   D-series, Samsung PM893/PM9A3/PM9D3a, Kingston DC, Exos, and server drives from
