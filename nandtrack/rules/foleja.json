@@ -1,0 +1,162 @@
+{
+  "retailer": "foleja",
+  "display_name": "Foleja",
+  "order": 2,
+  "schema": 1,
+  "domains": ["foleja.com"],
+  "base_url": "https://www.foleja.com/",
+  "currency": "EUR",
+  "delay_seconds": [2.0, 3.0],
+
+  "_notes": [
+    "Extraction rules for foleja.com (Shopware 6), a marketplace: several resellers",
+    "can list the same item, each as its own product. Proven against 47 listing and",
+    "13 product pages saved 2026-12-18, and all 47 listing pages again, sorted by",
+    "name, on 2026-12-19. Change a rule as described in gjirafa50.json, with a",
+    "foleja.json in %APPDATA%\\NANDTrack\\rules\\.",
+    "THE BIG PRICE ON THE PAGE IS NOT THE PRICE: 'Për ty -32%' is for members of the",
+    "shop's loyalty programme (.whole-advanced-price). The public price is the one",
+    "styled as struck through (.whole-original-price), and is what the product",
+    "page's microdata gives. The members' price is never read.",
+    "The was-price (.list-price-price) is not read either: of 747 on 2026-12-18, 161",
+    "were no higher than the price itself and 12 were more than twice it.",
+    "The id is the SKU in the address; the 'product-id' in a tile is not on the",
+    "product page. SKU prefixes (KST, ELT, YLL, ABS...) are the resellers."
+  ],
+
+  "product": {
+    "fields": {
+      "name": {
+        "select": "h1",
+        "type": "text",
+        "missing": "fail",
+        "source": "page heading"
+      },
+      "price": {
+        "select": "meta[itemprop=price]",
+        "attr": "content",
+        "type": "price",
+        "missing": "fail",
+        "source": "microdata: the public price, equal to the JSON-LD offer on 13 of 13 pages"
+      },
+      "stock": {
+        "select": "script[type='application/ld+json']",
+        "regex": "\"availability\"\\s*:\\s*\"[^\"]*?([A-Za-z]+)\"",
+        "type": "enum",
+        "map": {
+          "InStock": "in_stock",
+          "LimitedAvailability": "in_stock",
+          "OutOfStock": "out_of_stock",
+          "SoldOut": "out_of_stock",
+          "Discontinued": "discontinued",
+          "PreOrder": "preorder",
+          "BackOrder": "backorder"
+        },
+        "missing": "warn",
+        "source": "JSON-LD; the microdata has no availability"
+      },
+      "url": {
+        "select": "link[rel=canonical]",
+        "attr": "href",
+        "type": "url",
+        "missing": "fail",
+        "source": "page head"
+      },
+      "id": {
+        "select": "link[rel=canonical]",
+        "attr": "href",
+        "regex": "foleja\\.com/([A-Za-z]+-\\d[\\d.]*)/",
+        "type": "text",
+        "missing": "warn",
+        "source": "the SKU in the address, as on listing tiles"
+      },
+      "gtin": {
+        "select": "meta[itemprop^=gtin]",
+        "attr": "content",
+        "regex": "^(\\d{8,14})$",
+        "type": "text",
+        "missing": "ok",
+        "source": "microdata"
+      }
+    }
+  },
+
+  "listing": {
+    "item": "div.card.product-box",
+    "fields": {
+      "id": {
+        "select": "a.product-name",
+        "attr": "href",
+        "regex": "foleja\\.com/([A-Za-z]+-\\d[\\d.]*)/",
+        "type": "text",
+        "missing": "fail",
+        "source": "the SKU in the address"
+      },
+      "name": {
+        "select": "a.product-name",
+        "type": "text",
+        "missing": "fail",
+        "source": "tile title link"
+      },
+      "url": {
+        "select": "a.product-name",
+        "attr": "href",
+        "type": "url",
+        "missing": "fail",
+        "source": "tile title link"
+      },
+      "price": {
+        "select": ".whole-original-price",
+        "type": "split_price",
+        "missing": "fail",
+        "source": "the public price; see the notes on the members' price"
+      },
+      "stock": {
+        "type": "presence",
+        "map": {
+          ".no-stock-overlay": "out_of_stock",
+          ".product-wishlist": "in_stock"
+        },
+        "missing": "warn",
+        "source": "the 'NUK KA STOK' overlay, or the wishlist button that only a tile in stock has: exactly one of them on every tile"
+      }
+    }
+  },
+
+  "classify_extra": {
+    "_notes": [
+      "Added to classify.json for this shop only: its own spelling of 'kartelë'."
+    ],
+    "categories": {
+      "gpu": {
+        "says": ["^kartel\\s+grafike\\b"]
+      }
+    }
+  },
+
+  "discovery": {
+    "_notes": [
+      "No in-stock filter, so each day's crawl reads every page: 47 requests, about",
+      "30 MB and 3 minutes. Every crawl therefore counts towards delisting, and",
+      "delist_after 7 means gone for about a week.",
+      "order=name-asc because the default order shifts between requests: 11 products",
+      "came twice on 2026-12-18. By name, every list read without a repeat.",
+      "The page count is the highest page the pager links to."
+    ],
+    "page_param": "p",
+    "sort_param": ["order", "name-asc"],
+    "total_pages": "[?&;]p=(\\d+)",
+    "total_pages_match": "highest",
+    "max_pages": 100,
+    "feeds": [
+      {"name": "ram", "path": "Teknologji/Kompjuter-Laptop-Tablet/Pjese-per-kompjuter/RAM-Memorie/"},
+      {"name": "gpu", "path": "Teknologji/Kompjuter-Laptop-Tablet/Pjese-per-kompjuter/Kartela-Grafike/"},
+      {"name": "disk", "path": "Teknologji/Kompjuter-Laptop-Tablet/Pjese-per-kompjuter/SSD/"}
+    ],
+    "sane_share": 0.8,
+    "max_bad_tiles": 0.1,
+    "delist_after": 7,
+    "page_attempts": 3,
+    "abandon_after_hours": 6
+  }
+}
