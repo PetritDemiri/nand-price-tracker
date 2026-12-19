@@ -27,7 +27,10 @@ was clean and sane - every page read, no page with more than `max_bad_tiles`
 unreadable tiles, and at least `sane_share` of the products the last clean
 read of that feed found. A broken selector or a half crawl therefore delists
 nothing. A real shrink beyond that share is doubted once, then accepted when
-the next crawl finds the same. The in-stock pass never decides presence.
+the next crawl finds the same. Nor does absence count when a full pass met a
+product on two pages: pages that overlap can also leave a product on neither
+(the shop's default order did so every week until `sort_param`, 2026-12-19).
+The in-stock pass never decides presence.
 After `delist_after` counted absences in a row a product is delisted; its
 history stays, and seeing it again lists it again under the same row.
 
@@ -85,6 +88,7 @@ class Config:
     base_url: str
     page_param: str
     in_stock_param: Tuple[str, str]
+    sort_param: Optional[Tuple[str, str]]
     total_pages: Pattern
     max_pages: int
     feeds: Tuple[Feed, ...]
@@ -126,6 +130,10 @@ def config(rules: Dict) -> Config:
     stock = d.get("in_stock_param")
     if not (isinstance(stock, list) and len(stock) == 2 and all(isinstance(s, str) for s in stock)):
         raise DiscoveryRulesError("discovery.in_stock_param: must be [name, value]")
+    sort = d.get("sort_param")
+    if sort is not None and not (isinstance(sort, list) and len(sort) == 2
+                                 and all(isinstance(s, str) for s in sort)):
+        raise DiscoveryRulesError("discovery.sort_param: must be [name, value]")
     if not isinstance(d.get("page_param"), str) or not d["page_param"]:
         raise DiscoveryRulesError("discovery.page_param: must be a parameter name")
     try:
@@ -141,6 +149,7 @@ def config(rules: Dict) -> Config:
         base_url=rules.get("base_url", ""),
         page_param=d["page_param"],
         in_stock_param=(stock[0], stock[1]),
+        sort_param=(sort[0], sort[1]) if sort else None,
         total_pages=pages,
         max_pages=number("max_pages", 1, 10000, int),
         feeds=tuple(parsed),
@@ -159,6 +168,8 @@ def page_url(cfg: Config, feed: Feed, page: int, in_stock: bool) -> str:
         params.append((cfg.page_param, str(page)))
     if in_stock:
         params.append(cfg.in_stock_param)
+    if cfg.sort_param:
+        params.append(cfg.sort_param)
     url = cfg.base_url.rstrip("/") + "/" + feed.path
     return url + ("?" + urlencode(params) if params else "")
 
@@ -344,7 +355,14 @@ class Crawler:
         complete = all(report.get(f"{p}/{f.name}", {}).get("complete") for p, f in steps)
         presence = kind == WEEKLY and all(
             report.get(f"{ALL}/{f.name}", {}).get("complete") for f in self.cfg.feeds)
-        if presence:
+        repeats = sum(report.get(f"{ALL}/{f.name}", {}).get("repeats", 0)
+                      for f in self.cfg.feeds)
+        if presence and repeats:
+            report["absent"] = None                       # not counted: see the docstring
+            log.warning("%s: weekly crawl %d met %d product(s) on two pages, so as many may "
+                        "have been on none - no product's absence counts towards delisting",
+                        self.shop, crawl_id, repeats)
+        elif presence:
             missed, delisted = self.db.count_absences(self.shop, stamp, self.cfg.delist_after)
             report["absent"], report["delisted"] = missed, len(delisted)
             if delisted:
@@ -404,8 +422,11 @@ class Crawler:
         stock = self._stock_for(pass_, feed, report)
         rows = []
         for tile in listing.tiles:
-            if not tile.id or tile.id in seen:
-                continue                              # moved between pages mid-crawl
+            if not tile.id:
+                continue
+            if tile.id in seen:                       # on an earlier page too
+                entry["repeats"] = entry.get("repeats", 0) + 1
+                continue
             seen.add(tile.id)
             entry["unique"] += 1
             pid = self._place(tile, entry, stamp, feed)

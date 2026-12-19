@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed: the weekly crawl missed about 20 products each time. In Gjirafa50's
+  default order the pages of its long lists overlap, so some products came
+  twice and as many not at all. Crawls now read newest first, which doesn't
+  overlap, and a crawl that does meet repeats no longer counts towards
+  delisting.
 - **Move to…** in every category view: put selected products in another
   category or set them aside - rule-placed or reviewed alike. The result is
   recorded as your decision, so no crawl or recheck moves them back. A product

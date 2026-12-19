@@ -136,6 +136,9 @@
 
   "discovery": {
     "_notes": [
+      "orderby=16 (newest first): in the shop's default order, pages overlap. On",
+      "2026-12-18 23 of its memory tiles came twice and as many products never came,",
+      "the same ones on every read. Newest first read every list with no repeat.",
       "Listing pages crawled to find what the shop sells (see nandtrack/discovery.py).",
       "Measured 2026-12-15: pages are server-rendered, reached with ?pagenumber=N;",
       "is=true lists only what is in stock (matched product pages 6 of 6); every",
@@ -145,6 +148,7 @@
     ],
     "page_param": "pagenumber",
     "in_stock_param": ["is", "true"],
+    "sort_param": ["orderby", "16"],
     "total_pages": "totalPages\\s*=\\s*'(\\d+)'",
     "max_pages": 300,
     "feeds": [

@@ -136,6 +136,11 @@ three such absences in a row the product is *delisted*: out of every table,
 count and figure, its alerts paused, its history kept. If the shop lists it
 again, it comes back under the same row.
 
+Nor does absence count in a crawl that met a product on two pages, because
+pages that overlap can also leave a product out. Gjirafa50's default order
+does this in its long lists, so the crawler asks for newest first, which
+doesn't.
+
 ---
 
 ## The price index

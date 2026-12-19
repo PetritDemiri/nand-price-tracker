@@ -171,7 +171,7 @@ class PassTests(CrawlTest):
         self.assertEqual(self.rows("gjirafa50:203"), [(self.stamp(), 603.0, 0, None)])
 
     def test_stock_is_unknown_where_the_in_stock_pass_was_incomplete(self) -> None:
-        bad = "https://gjirafa50.com/kartela-grafike-per-kompjuter?is=true"
+        bad = "https://gjirafa50.com/kartela-grafike-per-kompjuter?is=true&orderby=16"
         self.shop.fail[bad] = 99
         c = self.crawler()
         c.start(WEEKLY)
@@ -235,7 +235,7 @@ class ResumeTests(CrawlTest):
         self.assertTrue(self.crawler().run().finished)
 
     def test_a_failed_fetch_is_retried_on_the_next_run_not_skipped(self) -> None:
-        url = "https://gjirafa50.com/memorie-operative-per-kompjuter?pagenumber=2&is=true"
+        url = "https://gjirafa50.com/memorie-operative-per-kompjuter?pagenumber=2&is=true&orderby=16"
         self.shop.fail[url] = 1
         c = self.crawler()
         c.start(DAILY)
@@ -350,6 +350,20 @@ class DelistingTests(CrawlTest):
             self.assertTrue(believed.report["all/ram"]["complete"])
         self.assertEqual(self.product("100")["status"], DELISTED)
         self.assertEqual(self.product("105")["status"], LISTED)
+
+    def test_overlapping_pages_delist_nothing_but_still_count_as_complete(self) -> None:
+        # What the shop's default order did: one product on two pages, another on none.
+        self.weekly()
+        gpus = self.shop.feeds["kartela-grafike-per-kompjuter"]
+        hidden = gpus.index(next(i for i in gpus if i["id"] == "203"))
+        gpus[hidden] = gpus[0]
+        for _ in range(4):
+            result = self.weekly()
+            self.assertEqual(result.report["all/gpu"]["repeats"], 1)
+            self.assertTrue(result.complete)                 # its prices still count
+            self.assertIsNone(result.report["absent"])
+        self.assertEqual((self.product("203")["status"], self.product("203")["missed_crawls"]),
+                         (LISTED, 0))
 
     def test_a_volatile_in_stock_list_never_blocks_delisting(self) -> None:
         self.weekly()
@@ -517,10 +531,10 @@ class RulesTests(unittest.TestCase):
         cfg = discovery.config(RULES)
         feed = cfg.feeds[0]
         self.assertEqual(discovery.page_url(cfg, feed, 1, False),
-                         "https://gjirafa50.com/memorie-operative-per-kompjuter")
+                         "https://gjirafa50.com/memorie-operative-per-kompjuter?orderby=16")
         self.assertEqual(discovery.page_url(cfg, feed, 3, True),
                          "https://gjirafa50.com/memorie-operative-per-kompjuter"
-                         "?pagenumber=3&is=true")
+                         "?pagenumber=3&is=true&orderby=16")
 
 
 @unittest.skipUnless((SAMPLES / "ram-p1.html").exists(), "saved listing pages not present")

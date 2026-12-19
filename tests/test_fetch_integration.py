@@ -231,7 +231,7 @@ class RunShopsTests(Base):
         self.assertEqual([s for s, _, _ in self.run_shops()], ["other", "gjirafa50"])
 
     def test_an_unreachable_shop_does_not_hold_the_other_up(self) -> None:
-        url = "https://gjirafa50.com/memorie-operative-per-kompjuter?is=true"
+        url = "https://gjirafa50.com/memorie-operative-per-kompjuter?is=true&orderby=16"
         self.sites["gjirafa50"].fail[url] = 1
         out = self.run_shops()
         self.assertEqual([(s, r.finished) for s, _, r in out],
