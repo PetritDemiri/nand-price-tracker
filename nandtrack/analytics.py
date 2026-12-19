@@ -81,6 +81,7 @@ class ProductStat:
     trough: Optional[float]
     in_stock: Optional[bool] = None  # latest real stock reading; None = never reported
     status: str = "listed"
+    shop: str = ""                   # the shop's key; "" for one you added by hand
 
     @property
     def listed(self) -> bool:
@@ -138,14 +139,24 @@ def product_stats(db: Database, category: Optional[str] = None,
             trough=trough,
             in_stock=stock.get(pid, (None, None))[1],
             status=row["status"] or "listed",
+            shop=row["shop"] or "",
         ))
     return stats
 
 
 def cheapest_available(stats: Iterable[ProductStat]) -> Optional[ProductStat]:
-    """Lowest price that is not known to be out of stock. A price from a source
-    that does not report stock counts."""
-    buyable = [s for s in stats if s.current and s.available]
+    """Lowest price at any shop that is not known to be out of stock. A price
+    from a source that does not report stock counts. A shop last heard from more
+    than FOLLOWED_FOR before another - switched off, say - is left out: what it
+    once asked is not what you can pay now."""
+    stats = [s for s in stats if s.current]
+    heard: Dict[str, datetime] = {}
+    for s in stats:
+        if s.shop and s.updated:
+            heard[s.shop] = max(s.updated, heard.get(s.shop, s.updated))
+    latest = max(heard.values(), default=None)
+    silent = {shop for shop, when in heard.items() if latest - when > FOLLOWED_FOR}
+    buyable = [s for s in stats if s.available and s.shop not in silent]
     return min(buyable, key=lambda s: s.current) if buyable else None
 
 
@@ -303,7 +314,9 @@ class CategoryStat:
     in_stock: int                    # ... buyable at the last reading
     lowest: Optional[float]          # cheapest available price
     lowest_name: str
-    index: List[IndexPoint] = field(default_factory=list)
+    lowest_shop: str = ""            # ... and the key of the shop asking it
+    index: List[IndexPoint] = field(default_factory=list)      # across the shops
+    by_shop: Dict[str, List[IndexPoint]] = field(default_factory=dict)   # each shop's own
     week: Optional[float] = None     # real index over 7 days
     since_start: Optional[float] = None   # real index since it started
     modelled: List[Tuple[datetime, float]] = field(default_factory=list)
@@ -320,7 +333,8 @@ def category_stats(db: Database) -> List[CategoryStat]:
         stats = product_stats(db, category=key)
         priced = [s for s in stats if s.current]
         cheapest = cheapest_available(priced)
-        index = real_index(db, key)
+        by_shop = shop_indexes(db, key)
+        index = combine_indexes(by_shop)
         out.append(CategoryStat(
             key=key, label=meta["label"], colour=meta["colour"], blurb=meta["blurb"],
             listed=len(stats),
@@ -328,7 +342,9 @@ def category_stats(db: Database) -> List[CategoryStat]:
             in_stock=sum(1 for s in priced if s.in_stock is True),
             lowest=cheapest.current if cheapest else None,
             lowest_name=cheapest.name if cheapest else "",
+            lowest_shop=cheapest.shop if cheapest else "",
             index=index,
+            by_shop=by_shop,
             week=index_change(index, 7),
             since_start=pct(index[-1].value, index[0].value) if len(index) > 1 else None,
             modelled=modelled_context(key, index[0].when if index else None),
@@ -381,6 +397,7 @@ class BillLine:
     product_id: Optional[int]
     name: str
     price: Optional[float]
+    shop: str = ""
 
 
 @dataclass
@@ -399,12 +416,14 @@ def memory_bill(db: Database) -> Bill:
     whichever product is cheapest that day rather than one fixed listing."""
     matching: Dict[str, List[int]] = {}
     names: Dict[int, str] = {}
+    shop_of: Dict[int, str] = {}
     for part in BILL:
         ids = []
         for row in db.products(category=part.category):
             if part.matches(classify.specs(row["name"], part.category)):
                 ids.append(int(row["id"]))
                 names[int(row["id"])] = row["name"]
+                shop_of[int(row["id"])] = row["shop"] or ""
         matching[part.label] = ids
     every = [pid for ids in matching.values() for pid in ids]
     crawls: Dict[str, List[Tuple[datetime, Dict]]] = {}       # shop -> oldest first
@@ -427,7 +446,7 @@ def memory_bill(db: Database) -> Bill:
             if not options:
                 return None
             price, pid = min(options)
-            lines.append(BillLine(part.label, pid, names[pid], price))
+            lines.append(BillLine(part.label, pid, names[pid], price, shop_of[pid]))
         return lines
 
     moments = sorted({when for mine in crawls.values() for when, _ in mine})

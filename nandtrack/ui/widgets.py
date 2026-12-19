@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSizePolicy,
                                QVBoxLayout, QWidget)
 
+from .. import scrape
 from .theme import NUM_FONT, change_colour, palette
 
 
@@ -28,6 +29,12 @@ def format_change(value: Optional[float], decimals: int = 1) -> str:
         return "\u2014"
     sign = "+" if value > 0 else ("\u2212" if value < 0 else "")
     return f"{sign}{abs(value):.{decimals}f}%"
+
+
+def at_shop(price: str, shop: str) -> str:
+    """"\u20ac36 \u00b7 Foleja": a price and who asks it; just the price for no shop."""
+    name = scrape.shop_name(shop)
+    return f"{price} \u00b7 {name}" if name else price
 
 
 class Sparkline(QWidget):
@@ -200,13 +207,18 @@ class CategoryCard(QFrame):
                              else "The 7-day change needs crawls a week apart")
         self.spark.set_values([p.value for p in stat.index])
         self.spark._colour = stat.colour
-        cheapest = f"cheapest {money(stat.lowest, 0)}" if stat.lowest else "none in stock"
+        cheapest = (f"cheapest {at_shop(money(stat.lowest, 0), stat.lowest_shop)}"
+                    if stat.lowest else "none in stock")
         self.foot.setText(f"{stat.listed:,} listed \u00b7 {stat.in_stock:,} in stock \u00b7 "
                           f"{cheapest}")
-        self.foot.setToolTip(f"Cheapest available: {stat.lowest_name} at {money(stat.lowest)}"
+        self.foot.setToolTip(f"Cheapest available: {stat.lowest_name} at "
+                             f"{at_shop(money(stat.lowest), stat.lowest_shop)}"
                              if stat.lowest else "Nothing here was in stock at the last check")
         about = ("The category's price index: each crawl compared with the one before on "
                  "the same products, 100 on the first.")
+        if len(stat.by_shop) > 1:
+            names = ", ".join(scrape.shop_name(s) for s in stat.by_shop)
+            about += f"\nEach shop weighs the same: {names}."
         if points >= 2:
             tip = f"{about}\nThe last step matched {stat.index[-1].matched} products."
         elif points == 1:

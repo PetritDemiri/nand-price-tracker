@@ -3,8 +3,8 @@
 [![Build Windows executable](https://github.com/PetritDemiri/nand-price-tracker/actions/workflows/build-windows.yml/badge.svg)](https://github.com/PetritDemiri/nand-price-tracker/actions/workflows/build-windows.yml)
 
 A Windows desktop app that records PC hardware prices — desktop and laptop
-RAM, graphics cards, SATA SSDs and NVMe drives — from what a real shop actually
-lists, on one screen, updating while it runs. Its price history starts the day
+RAM, graphics cards, SATA SSDs and NVMe drives — from what real shops actually
+list, on one screen, updating while it runs. Its price history starts the day
 you run your first crawl; nothing before that is a price. Behind it, a dashed
 modelled curve sketches the memory shortage since September 2025, as context
 only.
@@ -59,15 +59,25 @@ it as a downloadable artifact. Push a tag starting with `v` — `git tag v1.0.0
 Every price the app shows is one a shop reported. Nothing is estimated,
 interpolated or modelled into a table, a card or an alert.
 
-The shop is **Gjirafa50** (Kosovo). With shop discovery on, the app reads the
-shop's own category listings for memory, graphics cards and drives, and keeps
-every product in them with the price on the listing. That is about 2,900
-products in the app's five categories, and it is the catalogue: nothing ships
-with the app, and you don't have to add anything.
+The shops are **Gjirafa50** and **Foleja** (Kosovo), each with its own switch.
+For a shop that is on, the app reads its category listings for memory, graphics
+cards and drives, and keeps every product in them with the price on the listing:
+about 2,900 products in the app's five categories at Gjirafa50 and 900 at
+Foleja. That is the catalogue: nothing ships with the app, and you don't have to
+add anything.
+
+A row is one shop's listing. The same card at both shops is two rows, each with
+its own history, stock and alerts, and the Shop column says whose it is. They
+are never matched up: names differ, and a wrong match would invent a price.
+Foleja is a marketplace, so it can list one product several times, from
+different sellers. Its big "Për ty" price is for members of its loyalty
+programme; the app records the public one.
 
 Nothing is fetched until you say so. On first start the dashboard explains what
-a crawl costs and offers **Start tracking** or **Not now**; Settings → Shop
-discovery switches it on or off later and has **Crawl now**.
+a crawl costs and offers **Start tracking** (Gjirafa50) or **Not now**; Settings
+→ Shop discovery has a switch for each shop and **Crawl now**. Switching a shop
+off keeps what it recorded; after a week its prices no longer count as the
+cheapest, and the index stops following it.
 
 Earlier versions shipped 29 products with a modelled price history back to
 September 2025, fitted to published contract-price reports. None of them was
@@ -80,18 +90,20 @@ survives only as faded, dashed context behind the real index on the dashboard
 
 | Crawl | When | What it reads | Cost |
 |---|---|---|---|
-| Daily | every ~20 hours | each listing filtered to what is in stock | about 60 page loads, 3 minutes |
-| Weekly | every 7 days, and the very first one | the in-stock pages, then every page | about 260 page loads, 15 minutes |
+| Gjirafa50, daily | every ~20 hours | each listing filtered to what is in stock | about 60 page loads, 3 minutes |
+| Gjirafa50, weekly | every 7 days, and the very first one | the in-stock pages, then every page | about 260 page loads, 15 minutes |
+| Foleja, daily | every ~20 hours | every page; it has no in-stock filter, but each listing says | about 50 page loads, 3 minutes |
 
-Pages are 2–3 seconds apart — roughly 600 page loads a week. A crawl runs in
+Shops are crawled one after another, and pages are 2–3 seconds apart — roughly
+600 page loads a week at Gjirafa50 and 350 at Foleja. A crawl runs in
 the background inside the normal polling rounds; if a round runs out of time,
 the app is closed or the network drops, the next round carries on from the page
 it stopped at. A crawl that can't finish within six hours of starting is
 abandoned rather than mix old and new prices under one date.
 
 Every price a crawl records carries the crawl's start time, so any two crawls
-can be compared product by product. A product found by the in-stock pass is in
-stock; one found only by the full pass is out of stock. Its price is still
+can be compared product by product. At Gjirafa50, a product found by the
+in-stock pass is in stock; one found only by the full pass is out of stock. Its price is still
 recorded — it is what the shop is asking — but flagged.
 
 Products you starred and the latest crawl did not price have their own product
@@ -129,10 +141,10 @@ the moves you name (`--apply FROM:TO`), after backing the database up.
 ### Delisting
 
 A product missing from the listings is not assumed gone. Its absence counts
-only on a weekly crawl whose every page was read, with no more than 10 % of a
+only on a crawl of the full listings (weekly at Gjirafa50, daily at Foleja) whose every page was read, with no more than 10 % of a
 page's tiles unreadable, and that found at least 80 % of what the last clean
 crawl found — so a broken selector or a half-read crawl removes nothing. After
-three such absences in a row the product is *delisted*: out of every table,
+three such absences in a row (seven at Foleja) the product is *delisted*: out of every table,
 count and figure, its alerts paused, its history kept. If the shop lists it
 again, it comes back under the same row.
 
@@ -158,6 +170,10 @@ bigger drives never moves it — only the same products changing price do.
   category, and moves with each crawl after that.
 - A crawl sharing fewer than 10 products with the last one counted is a gap;
   the next crawl links across it.
+- Each shop's crawls make an index of their own. With two shops the category's
+  index combines them, each weighing the same however many products it lists. A
+  shop that misses a day counts as unmoved until its next crawl; one that joins
+  doesn't move the index; one silent for a week stops counting.
 - Listed prices count whether or not the product is in stock. Product-page
   reads between crawls and unfinished crawls are left out.
 
@@ -199,15 +215,16 @@ None of this ever enters a price, a card figure, a mover or an alert.
 **Dashboard** — how many products are listed and in stock, and when the last
 shop price came in. One card per category: the index's change since it began,
 its 7-day change, a sparkline, and "N listed · M in stock · cheapest X". A chart
-of every category's real index, opening on the period your crawls cover; its
-3M, 1Y and All views add the modelled curve behind it, as context. The products that
+of every category's real index, opening on the period your crawls cover. Once
+two shops have an index, the solid lines are the two combined and a button for
+each shop adds its own as thin lines. Its 3M, 1Y and All views add the modelled curve behind it, as context. The products that
 moved most in the last 7 days. And a mid-range build's memory bill: the
-cheapest in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 the shop
-lists, with its 30-day change.
+cheapest in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 at any shop,
+with its 30-day change. Every "cheapest" names the shop.
 
 **Category views** (Desktop RAM, Laptop RAM, Graphics cards, SATA SSDs, NVMe
 SSDs) — a sortable table with the latest price, the change since the product
-was first seen, its 7-day change and its peak. Filter by name, brand, capacity
+was first seen, its 7-day change and its peak. Filter by name, shop, brand, capacity
 and by what the names say: DDR generation for RAM, GPU chip for graphics cards,
 form factor for drives. *No longer listed* shows delisted products too, greyed
 in italic. Select up to ten rows and the chart overlays their prices; switch
@@ -281,7 +298,7 @@ way is linked to the shop's own product id, which its page carries, so when a
 crawl lists the same product the two become one row — never matched by name or
 URL, which a shop can reuse.
 
-Polling rounds are paced (2–3 seconds between Gjirafa50 requests) and capped at
+Polling rounds are paced (2–3 seconds between requests to a shop) and capped at
 three quarters of the polling interval; a round that runs out of time stops,
 and the next one — even after a restart — picks up at the next product.
 `round_budget_seconds` in `sources.json` overrides the cap. Products you added
@@ -309,9 +326,8 @@ file is logged and ignored rather than allowed to take the shop offline. And
 because of the delisting guard above, a broken listing selector costs you a
 crawl's prices, never your catalogue.
 
-One shop is one point of failure: if Gjirafa50 changes its markup, the
-catalogue stops updating until the rules are fixed. Nothing is made up to fill
-the gap.
+If a shop changes its markup, its part of the catalogue stops updating until the
+rules are fixed. Nothing is made up to fill the gap.
 
 ---
 
@@ -333,7 +349,7 @@ nandtrack/
   single.py             one running copy per data folder; a second raises the first
   scrape.py             rule-driven extraction: loads rules, logs every miss
   rules/gjirafa50.json  Gjirafa50 pages and listings (data, overridable)
-  rules/foleja.json     Foleja's, ready but off: there is no switch for it in the app yet
+  rules/foleja.json     Foleja's, with the few names only it uses
   rules/classify.json   what product names mean, the same for every shop (data, overridable)
   sources.py            product-page polling and the plug-in point for other sources
   fetcher.py            QThread worker: polls on a timer, carries crawls forward

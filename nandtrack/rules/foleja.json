@@ -1,6 +1,8 @@
 {
   "retailer": "foleja",
   "display_name": "Foleja",
+  "crawls": "once a day every page (about 50 page loads, 3 minutes). It is a marketplace, so several sellers can list the same product. The price recorded is the public one, not the lower one for members",
+  "first_crawl": "about 50 page loads over 3 minutes",
   "order": 2,
   "schema": 1,
   "domains": ["foleja.com"],

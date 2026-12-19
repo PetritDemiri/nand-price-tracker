@@ -45,16 +45,17 @@ class ViewTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.db.close()
 
-    def product(self, name: str, category: str, price: float = 0.0, **extra) -> int:
+    def product(self, name: str, category: str, price: float = 0.0, shop: str = "gjirafa50",
+                **extra) -> int:
         self._ids += 1
         pid = self.db.add_discovered({
-            "shop": "gjirafa50", "shop_id": str(self._ids), "sku": f"gjirafa50:{self._ids}",
+            "shop": shop, "shop_id": str(self._ids), "sku": f"{shop}:{self._ids}",
             "name": name, "url": f"https://gjirafa50.com/p-{self._ids}", "category": category,
             "brand": extra.get("brand", ""), "capacity_gb": extra.get("capacity_gb"),
             "form_factor": extra.get("form_factor", ""), "interface": extra.get("interface", ""),
             "review_reason": extra.get("reason"), "seen": iso(NOW)})
         if price:
-            self.db.insert_prices([(pid, iso(NOW), price, "gjirafa50", True)])
+            self.db.insert_prices([(pid, iso(NOW), price, shop, True)])
         return pid
 
 
@@ -120,7 +121,7 @@ class ReviewViewTests(ViewTest):
 
     def test_lists_what_waits_with_readable_reasons(self) -> None:
         self.assertEqual(self.view.table.rowCount(), 2)
-        reasons = {self.view.table.item(r, 1).text() for r in range(2)}
+        reasons = {self.view.table.item(r, 2).text() for r in range(2)}
         self.assertIn("looks like Graphics cards but names no GPU chip", reasons)
         self.assertEqual(self.view.summary.text(), "2 waiting · 0 set aside")
 
@@ -323,6 +324,143 @@ class CatchUpTests(ViewTest):
         worker = FetchWorker(self.db.path, 600, False, self.settings, first_round_ms=60_000)
         self.assertEqual(worker._first_round_ms, 60_000)
         self.assertEqual(FetchWorker(self.db.path, 600, False)._first_round_ms, 1200)
+
+
+class TwoShopViewTests(ViewTest):
+    """Gjirafa50 and Foleja side by side: every price says whose it is."""
+
+    GPU = "Kartelë grafike Palit GeForce RTX 5070, 12GB GDDR7"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.settings.track("gjirafa50", True)
+        self.settings.track("foleja", True)
+        self.mine = self.product(self.GPU, "gpu", 700.0)
+        self.theirs = self.product(self.GPU, "gpu", 650.0, shop="foleja")
+
+    def view(self) -> "CategoryView":
+        view = CategoryView(self.db, self.settings, "gpu")
+        view.refresh()
+        return view
+
+    def column(self, table, col: int) -> list:
+        return sorted(table.item(r, col).text() for r in range(table.rowCount()))
+
+    def test_the_shop_column_and_filter(self) -> None:
+        view = self.view()
+        self.assertEqual(view.table.horizontalHeaderItem(2).text(), "Shop")
+        self.assertEqual(self.column(view.table, 2), ["Foleja", "Gjirafa50"])
+        self.assertEqual([view.shop.itemText(i) for i in range(view.shop.count())],
+                         ["All shops", "Foleja", "Gjirafa50"])
+        view.shop.setCurrentIndex(view.shop.findData("foleja"))
+        self.assertEqual(self.column(view.table, 2), ["Foleja"])
+        view.refresh()
+        self.assertEqual(view.shop.currentData(), "foleja", "kept over a refresh")
+        view._clear_filters()
+        self.assertEqual(view.table.rowCount(), 2)
+
+    def test_the_cheapest_names_its_shop(self) -> None:
+        self.assertIn("€650.00 \u00b7 Foleja", self.view().summary.text())
+        dash = Dashboard(self.db, self.settings)
+        dash.refresh()
+        self.assertIn("cheapest €650 \u00b7 Foleja", dash._cards["gpu"].foot.text())
+
+    def test_a_shop_silent_for_over_a_week_is_not_the_cheapest(self) -> None:
+        later = iso(NOW + timedelta(days=7, hours=1))
+        self.db.insert_prices([(self.mine, later, 690.0, "gjirafa50", True)])
+        self.assertIn("€690.00 \u00b7 Gjirafa50", self.view().summary.text())
+
+    def test_the_same_name_at_two_shops_draws_two_lines(self) -> None:
+        view = self.view()
+        view.table.selectAll()
+        self.assertEqual(sorted(view.chart._series),
+                         [f"Foleja: {self.GPU}", f"Gjirafa50: {self.GPU}"])
+
+    def test_one_you_added_has_no_shop(self) -> None:
+        self.db.upsert_product({
+            "sku": "mine", "name": "My RTX 5070", "category": "gpu", "brand": "X",
+            "capacity_gb": 12, "form_factor": "", "interface": "", "baseline": 0,
+            "surge_scale": 1.0, "custom": 1})
+        self.assertIn("\u2014", self.column(self.view().table, 2))
+
+    def test_the_review_list_says_which_shop(self) -> None:
+        self.product("Kartelë grafike e panjohur", "unclassified", 9.0, shop="foleja", reason="x")
+        view = ReviewView(self.db, self.settings)
+        view.refresh()
+        self.assertEqual(self.column(view.table, 1), ["Foleja"])
+        view.search.setText("gjirafa")
+        self.assertEqual(view.table.rowCount(), 0)
+
+    # -- the index ---------------------------------------------------------
+    def crawls(self, shop: str, *factors: float) -> None:
+        ids = [self.product(f"{self.GPU} {shop} {i}", "gpu", shop=shop) for i in range(10)]
+        for day, factor in enumerate(factors):
+            stamp = iso(NOW + timedelta(days=day))
+            crawl = self.db.start_crawl(shop, "daily", stamp, "{}")
+            self.db.insert_prices([(pid, stamp, 100.0 * factor, shop, True) for pid in ids])
+            self.db.end_crawl(crawl, "done", True, stamp, "{}")
+
+    def test_shop_lines_are_offered_once_two_shops_have_an_index(self) -> None:
+        self.crawls("gjirafa50", 1.0, 1.21)
+        dash = Dashboard(self.db, self.settings)
+        dash.refresh()
+        self.assertTrue(dash.shop_row.isHidden())
+        self.assertNotIn("Kosovo", dash.index_title.text())
+
+        self.crawls("foleja", 1.0, 1.0)
+        dash.refresh()
+        self.assertFalse(dash.shop_row.isHidden())
+        self.assertIn("across Kosovo", dash.index_title.text())
+        self.assertIn("Gjirafa50 and Foleja, each weighing the same", dash.legend_note.text())
+        self.assertAlmostEqual(dash.chart._series["Graphics cards"].ys[-1], 110.0)
+        self.assertNotIn("Graphics cards, Foleja", dash.chart._series)
+
+        dash._shop_buttons["foleja"].setChecked(True)
+        self.assertEqual(dash.chart._series["Graphics cards, Foleja"].ys, [100.0, 100.0])
+        self.assertNotIn("Graphics cards, Gjirafa50", dash.chart._series)
+        self.assertEqual(sum("Foleja" in label.text for _, label in dash.chart.legend.items), 0)
+        dash._shop_buttons["gjirafa50"].setChecked(True)
+        self.assertAlmostEqual(dash.chart._series["Graphics cards, Gjirafa50"].ys[-1], 121.0)
+
+    # -- settings ----------------------------------------------------------
+    def test_each_shop_has_its_switch_and_last_crawl(self) -> None:
+        from nandtrack.ui.settings_view import SettingsView
+        settings = Settings()
+        view = SettingsView(self.db, settings)
+        self.assertEqual({k: b.isChecked() for k, b in view.shop_boxes.items()},
+                         {"gjirafa50": False, "foleja": False})
+        self.assertFalse(view.crawl_button.isEnabled())
+        view.shop_boxes["foleja"].setChecked(True)
+        self.assertEqual(settings.tracked_shops(), ["foleja"])
+        self.assertEqual(Settings.load().tracked_shops(), ["foleja"])
+        self.assertTrue(view.crawl_button.isEnabled())
+        self.assertIn("Not crawled yet", view.shop_status["foleja"].text())
+        self.assertEqual(view.shop_status["gjirafa50"].text(), "Never crawled.")
+        self.crawls("foleja", 1.0)
+        view.refresh_crawl_status()
+        self.assertIn("Last crawl: daily", view.shop_status["foleja"].text())
+        Settings().save()
+
+    def test_the_first_run_panel_gives_each_shops_cost(self) -> None:
+        dash = Dashboard(self.db, self.settings)
+        dash.refresh()
+        self.assertIn("Gjirafa50 about 260 page loads over 15 minutes and "
+                      "Foleja about 50 page loads", dash.first_run_text.text())
+
+    def test_the_window_names_the_shops_switched_on(self) -> None:
+        from unittest import mock
+        from nandtrack.ui.main_window import MainWindow
+        with mock.patch.object(MainWindow, "_start_fetching"):
+            window = MainWindow(self.db, self.settings)
+        self.addCleanup(window.deleteLater)
+        window.tray.hide()
+        window._clock.stop()
+        window.fetcher = mock.Mock()
+        self.assertTrue(window.windowTitle().endswith("from Gjirafa50 and Foleja"))
+        window.settings_view.shop_boxes["foleja"].setChecked(False)
+        self.assertTrue(window.windowTitle().endswith("from Gjirafa50"))
+        self.assertEqual(window.shops_text.text(), "real prices from Gjirafa50")
+        Settings().save()
 
 
 class DelistingNoteTests(ViewTest):

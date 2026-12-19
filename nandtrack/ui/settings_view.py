@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Optional
+from typing import Dict, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDesktopServices
@@ -168,31 +168,36 @@ class SettingsView(QWidget):
 
     def _discovery_group(self) -> QGroupBox:
         box = QGroupBox("Shop discovery")
-        shop = scrape.shop_name(FIRST_SHOP)
         layout = QVBoxLayout(box)
         layout.setSpacing(9)
 
         explain = QLabel(
-            f"Find what {shop} sells from its own category pages, and record a real "
-            "price for every product on each crawl. Once a day the app reads the "
-            "in-stock pages (about 60 page loads, 3 minutes); once a week it reads every "
-            "page (about 260 page loads, 15 minutes), which is how it learns what is out "
-            "of stock or no longer sold. Products you star also have their own page "
-            "read at each check. Nothing is fetched from the shop until you switch this on."
+            "Find what a shop sells from its own category pages, and record a real "
+            "price for every product on each crawl. Shops are crawled one after another. "
+            "Products you star also have their own page read at each check. Nothing is "
+            "fetched from a shop until you switch it on; switching it off keeps what was "
+            "recorded."
         )
         explain.setObjectName("CardFoot")
         explain.setWordWrap(True)
         layout.addWidget(explain)
 
-        self.discovery = QCheckBox(f"Track what {shop} sells")
-        self.discovery.setChecked(self.settings.tracks(FIRST_SHOP))
-        self.discovery.toggled.connect(self._save)
-        layout.addWidget(self.discovery)
-
-        self.crawl_status = QLabel()
-        self.crawl_status.setObjectName("CardFoot")
-        self.crawl_status.setWordWrap(True)
-        layout.addWidget(self.crawl_status)
+        self.shop_boxes: Dict[str, QCheckBox] = {}
+        self.shop_status: Dict[str, QLabel] = {}
+        for shop in scrape.shops():
+            tick = QCheckBox(f"Track what {shop.name} sells")
+            tick.setChecked(self.settings.tracks(shop.key))
+            tick.toggled.connect(self._save)
+            layout.addWidget(tick)
+            about = QLabel(f"Reads {shop.crawls}." if shop.crawls else "")
+            status = QLabel()
+            for label in (about, status):
+                label.setObjectName("CardFoot")
+                label.setWordWrap(True)
+                label.setContentsMargins(24, 0, 0, 0)
+                layout.addWidget(label)
+            self.shop_boxes[shop.key], self.shop_status[shop.key] = tick, status
+        self.discovery = self.shop_boxes[FIRST_SHOP]
 
         self.delisting_note = QLabel()
         self.delisting_note.setObjectName("Warning")
@@ -210,7 +215,7 @@ class SettingsView(QWidget):
         return box
 
     def set_discovery(self, on: bool) -> None:
-        """Switch shop discovery on or off as if the box were ticked."""
+        """Switch the first shop on or off as if its box were ticked."""
         self.discovery.setChecked(on)
         self._save()
 
@@ -219,20 +224,24 @@ class SettingsView(QWidget):
         self.notice.emit(f"Crawling {self.settings.shops_label()} - progress shows in the status bar")
 
     def refresh_crawl_status(self) -> None:
-        if not hasattr(self, "crawl_status"):
+        if not hasattr(self, "crawl_button"):
             return
-        self.crawl_button.setEnabled(self.discovery.isChecked())
+        self.crawl_button.setEnabled(any(b.isChecked() for b in self.shop_boxes.values()))
         self._refresh_delisting_note()
-        rows = self.db.crawls(FIRST_SHOP, limit=1)
+        for shop, label in self.shop_status.items():
+            label.setText(self._last_crawl(shop))
+
+    def _last_crawl(self, shop: str) -> str:
+        rows = self.db.crawls(shop, limit=1)
         if not rows:
-            self.crawl_status.setText("Never crawled.")
-            return
+            return ("Not crawled yet: it starts with the next check, or with Crawl now."
+                    if self.shop_boxes[shop].isChecked() else "Never crawled.")
         last = rows[0]
         when = datetime.fromisoformat(last["stamp"]).astimezone().strftime("%d %b %H:%M")
         state = {"running": "still running", "abandoned": "abandoned",
                  "done": "complete" if last["complete"] else "done, some lists incomplete"}
-        self.crawl_status.setText(
-            f"Last crawl: {last['kind']}, started {when} - {state.get(last['state'], last['state'])}.")
+        return (f"Last crawl: {last['kind']}, started {when} - "
+                f"{state.get(last['state'], last['state'])}.")
 
     def _refresh_delisting_note(self) -> None:
         lines = []
@@ -253,7 +262,7 @@ class SettingsView(QWidget):
 
         explain = QLabel(
             "Every price in the app is one a shop reported. Shop discovery covers what "
-            f"{scrape.shop_name(FIRST_SHOP)} lists; for a product it doesn't, write its page into a "
+            "the shops above list; for a product they don't, write its page into a "
             "sources.json file and it is read at each check."
         )
         explain.setObjectName("CardFoot")
@@ -504,8 +513,8 @@ class SettingsView(QWidget):
         s.notifications = self.notify.isChecked()
         s.notify_threshold_pct = float(self.threshold.value())
         s.use_live_sources = self.live.isChecked()
-        if hasattr(self, "discovery"):
-            s.track(FIRST_SHOP, self.discovery.isChecked())
+        for shop, tick in getattr(self, "shop_boxes", {}).items():
+            s.track(shop, tick.isChecked())
         if hasattr(self, "index_provider"):
             s.index_provider = self.index_provider.currentData()
             s.fred_api_key = self.fred_key.text().strip()

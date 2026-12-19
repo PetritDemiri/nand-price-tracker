@@ -295,6 +295,8 @@ def load_rules(retailer: str) -> Dict:
 class Shop:
     key: str                     # 'gjirafa50': names its rules, crawls and prices
     name: str                    # 'Gjirafa50': what the app calls it
+    crawls: str = field(default="", compare=False)        # what its crawls cost, in words
+    first_crawl: str = field(default="", compare=False)   # ... and the first one
 
 
 def shops() -> List[Shop]:
@@ -313,12 +315,15 @@ def _shops_in(folder: Path) -> Tuple[Shop, ...]:
             continue
         if data.get("retailer") and "discovery" in data:
             key = str(data["retailer"])
-            found.append((data.get("order", 100), key, str(data.get("display_name") or key)))
-    return tuple(Shop(key, name) for _, key, name in sorted(found))
+            found.append((data.get("order", 100), key, Shop(
+                key, str(data.get("display_name") or key), str(data.get("crawls", "")),
+                str(data.get("first_crawl", "")))))
+    return tuple(shop for _, _, shop in sorted(found, key=lambda f: f[:2]))
 
 
-def shop_name(key: str) -> str:
-    return next((s.name for s in shops() if s.key == key), key)
+def shop_name(key: Optional[str]) -> str:
+    """What the app calls a shop; "" for a product that is from none."""
+    return next((s.name for s in shops() if s.key == key), key or "")
 
 
 def known_adapters() -> Dict[str, str]:

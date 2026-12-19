@@ -15,21 +15,21 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QFileDialog)
 
-from .. import analytics, classify, review
+from .. import analytics, classify, review, scrape
 from ..analytics import ProductStat
 from ..catalog import CATEGORIES
 from ..paths import exports_dir
 from .add_product import AddProductDialog
 from .charts import SERIES_COLOURS, PriceChart, Series
 from .theme import change_colour
-from .widgets import format_change, num_font
+from .widgets import at_shop, format_change, num_font
 
 STAR_ON = "\u2605"
 STAR_OFF = "\u2606"
 OUT_OF_STOCK_MARK = "\u2298"          # circled slash, matches the chart's hollow marker
 DIM_INK = "#8996A8"
 
-COLUMNS = ["", "Product", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
+COLUMNS = ["", "Product", "Shop", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
 NAME_MIN_WIDTH = 180
 
 # The third filter: whatever splits a category best, read from the product.
@@ -107,9 +107,13 @@ class CategoryView(QWidget):
     def _build_filters(self) -> QFrame:
         bar = QFrame()
         bar.setObjectName("Panel")
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(12, 9, 12, 9)
-        layout.setSpacing(9)
+        rows = QVBoxLayout(bar)
+        rows.setContentsMargins(12, 9, 12, 9)
+        rows.setSpacing(8)
+        layout, actions = QHBoxLayout(), QHBoxLayout()      # what to show; what to do
+        for row in (layout, actions):
+            row.setSpacing(9)
+            rows.addLayout(row)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter by name")
@@ -122,14 +126,16 @@ class CategoryView(QWidget):
         self._search_pause.timeout.connect(self._apply_filters)
         self.search.textChanged.connect(self._search_pause.start)
 
+        self.shop = QComboBox()
         self.brand = QComboBox()
         self.capacity = QComboBox()
         self.form = QComboBox()
-        for combo, label in ((self.brand, "All brands"),
+        for combo, label in ((self.shop, "All shops"),
+                             (self.brand, "All brands"),
                              (self.capacity, "Any capacity"),
                              (self.form, KIND_PLACEHOLDER.get(self.category, "Any kind"))):
             combo.addItem(label, None)
-            combo.setMinimumWidth(128)
+            combo.setMinimumWidth(112)
             combo.currentIndexChanged.connect(self._apply_filters)
 
         self.watch_only = QCheckBox("Watchlist only")
@@ -138,13 +144,14 @@ class CategoryView(QWidget):
         self.show_gone.setToolTip("Also show products the shop has stopped listing")
         self.show_gone.toggled.connect(lambda: self.refresh())
 
-        layout.addWidget(self.search)
+        layout.addWidget(self.search, 1)
+        layout.addWidget(self.shop)
         layout.addWidget(self.brand)
         layout.addWidget(self.capacity)
         layout.addWidget(self.form)
-        layout.addWidget(self.watch_only)
-        layout.addWidget(self.show_gone)
-        layout.addStretch(1)
+        actions.addWidget(self.watch_only)
+        actions.addWidget(self.show_gone)
+        actions.addStretch(1)
 
         reset = QPushButton("Clear filters")
         reset.setObjectName("Ghost")
@@ -154,7 +161,7 @@ class CategoryView(QWidget):
         self.add_btn = QPushButton("Add product")
         self.add_btn.setObjectName("Primary")
         self.add_btn.clicked.connect(self._add_product)
-        layout.addWidget(self.add_btn)
+        actions.addWidget(self.add_btn)
 
         # Change your mind about a product's category: your decision, kept for good.
         self.move_btn = QPushButton("Move to\u2026")
@@ -163,14 +170,14 @@ class CategoryView(QWidget):
                                  "aside. Your choice is kept: crawls never move them back.")
         self.move_btn.setEnabled(False)
         self.move_btn.clicked.connect(self._show_move_menu)
-        layout.addWidget(self.move_btn)
+        actions.addWidget(self.move_btn)
 
         self.remove_btn = QPushButton("Remove")
         self.remove_btn.setObjectName("Ghost")
         self.remove_btn.setToolTip("Removes a product you added yourself")
         self.remove_btn.setEnabled(False)
         self.remove_btn.clicked.connect(self._remove_product)
-        layout.addWidget(self.remove_btn)
+        actions.addWidget(self.remove_btn)
         if self.category is None:
             self.watch_only.setChecked(True)
             self.watch_only.setVisible(False)
@@ -292,7 +299,8 @@ class CategoryView(QWidget):
 
     def _refill_filter_options(self) -> None:
         self._loading = True
-        for combo, key in ((self.brand, "brand"), (self.capacity, "capacity_gb"),
+        for combo, key in ((self.shop, "shop"), (self.brand, "brand"),
+                           (self.capacity, "capacity_gb"),
                            (self.form, "kind")):
             current = combo.currentData()
             placeholder = combo.itemText(0)
@@ -305,7 +313,8 @@ class CategoryView(QWidget):
                             key=lambda v: (isinstance(v, str), v))
             for value in values:
                 label = f"{value // 1000} TB" if key == "capacity_gb" and value >= 1000 else \
-                    (f"{value} GB" if key == "capacity_gb" else str(value))
+                    (f"{value} GB" if key == "capacity_gb" else
+                     scrape.shop_name(value) if key == "shop" else str(value))
                 combo.addItem(label, value)
             index = combo.findData(current)
             combo.setCurrentIndex(index if index >= 0 else 0)
@@ -316,6 +325,7 @@ class CategoryView(QWidget):
         if self._loading:
             return
         text = self.search.text().strip().lower()
+        shop = self.shop.currentData()
         brand = self.brand.currentData()
         capacity = self.capacity.currentData()
         form = self.form.currentData()
@@ -324,6 +334,7 @@ class CategoryView(QWidget):
         self._visible = [
             s for s in self._stats
             if (not text or text in s.name.lower() or text in s.interface.lower())
+            and (shop is None or s.shop == shop)
             and (brand is None or s.brand == brand)
             and (capacity is None or s.capacity_gb == capacity)
             and (form is None or self._kinds.get(s.id) == form)
@@ -363,6 +374,10 @@ class CategoryView(QWidget):
                 name.setFont(font)
                 name.setForeground(QBrush(QColor(DIM_INK)))
 
+            shop = QTableWidgetItem(scrape.shop_name(s.shop) or "\u2014")
+            if not s.shop:
+                shop.setToolTip("Added by you")
+
             cap = QTableWidgetItem(
                 f"{s.capacity_gb // 1000} TB" if s.capacity_gb and s.capacity_gb >= 1000
                 else (f"{s.capacity_gb} GB" if s.capacity_gb else "\u2014")
@@ -382,7 +397,7 @@ class CategoryView(QWidget):
             week.setForeground(QBrush(QColor(change_colour(self.settings.theme, s.week))))
             peak = _numeric_item(money(s.peak), s.peak or 0, font)
 
-            for col, item in enumerate([star, name, cap, now, surge, week, peak]):
+            for col, item in enumerate([star, name, shop, cap, now, surge, week, peak]):
                 self.table.setItem(r, col, item)
 
         self.table.blockSignals(False)
@@ -426,7 +441,8 @@ class CategoryView(QWidget):
         in_stock = sum(1 for s in priced if s.in_stock is True)
         cheapest = analytics.cheapest_available(priced)
         if cheapest:
-            line = f"cheapest available: {cheapest.name} at {self.settings.money(cheapest.current)}"
+            line = (f"cheapest available: {cheapest.name} at "
+                    f"{at_shop(self.settings.money(cheapest.current), cheapest.shop)}")
         elif priced:
             line = "nothing here is in stock right now"
         else:
@@ -472,11 +488,15 @@ class CategoryView(QWidget):
             return
         self.alert_btn.setEnabled(len(ids) == 1)
         series: List[Series] = []
+        shop_of = {s.id: s.shop for s in self._stats}
+        several = len({shop_of.get(pid) for pid in ids[:10]}) > 1
         for i, pid in enumerate(ids[:10]):
             layers = analytics.chart_layers(self.db, pid)
             if layers:
                 series.append(Series(
-                    label=layers.name, points=layers.observed,
+                    label=(f"{scrape.shop_name(shop_of.get(pid)) or 'Yours'}: {layers.name}"
+                           if several else layers.name),
+                    points=layers.observed,
                     colour=SERIES_COLOURS[i % len(SERIES_COLOURS)],
                 ))
         self.chart.set_series(series)
@@ -513,7 +533,7 @@ class CategoryView(QWidget):
 
     def _clear_filters(self) -> None:
         self.search.clear()
-        for combo in (self.brand, self.capacity, self.form):
+        for combo in (self.shop, self.brand, self.capacity, self.form):
             combo.setCurrentIndex(0)
         if self.category is not None:
             self.watch_only.setChecked(False)

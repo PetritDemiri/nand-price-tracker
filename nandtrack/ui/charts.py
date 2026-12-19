@@ -11,7 +11,9 @@ the modelled category curve on the dashboard - drawn thin, dashed and faded
 behind them, kept out of the legend, and read out with a "~" - and can be
 hidden altogether (set_backdrop_visible), as the dashboard does by default so
 the real lines are the subject. Its dots are extra observations shown as
-points only.
+points only. A series can also be thin: a detail beside the main lines - one
+shop's own index - drawn fine, in a pattern that is never the backdrop's dashes,
+and left out of the legend.
 """
 
 from __future__ import annotations
@@ -47,6 +49,8 @@ def epoch(dt: datetime) -> float:
 READOUT_REACH_SECONDS = 3 * 86400
 # Draw a marker on every real price while there are few enough to see.
 MARKER_LIMIT = 250
+# Most lines in the readout: five categories, each with two shops' own lines.
+READOUT_LINES = 15
 # The narrowest date range the chart shows.
 MIN_SPAN_SECONDS = 7 * 86400
 
@@ -59,6 +63,7 @@ class Series:
     backdrop: Sequence[Tuple[datetime, float]] = ()             # context, never data
     baseline: Optional[float] = None                            # percent mode's zero
     dots: Sequence[Tuple[datetime, float]] = ()                 # points-only extras
+    thin: Optional[Sequence[float]] = None                      # a thin line's dash pattern
 
 
 @dataclass
@@ -72,6 +77,7 @@ class _Prepared:
     dx: List[float] = field(default_factory=list)
     dy: List[float] = field(default_factory=list)
     baseline: Optional[float] = None
+    thin: Optional[Sequence[float]] = None
 
     def reference(self) -> Optional[float]:
         """What percent mode measures from: the baseline, else the first value."""
@@ -216,7 +222,11 @@ class PriceChart(QWidget):
             s = item if isinstance(item, Series) else Series(*item)
             if not s.points and not s.backdrop:
                 continue
-            self._series[s.label] = _Prepared(
+            # Two sellers can list the same product under the same name.
+            label, n = s.label, 2
+            while label in self._series:
+                label, n = f"{s.label} ({n})", n + 1
+            self._series[label] = _Prepared(
                 xs=[epoch(p[0]) for p in s.points],
                 ys=[p[1] for p in s.points],
                 colour=s.colour or SERIES_COLOURS[i % len(SERIES_COLOURS)],
@@ -226,6 +236,7 @@ class PriceChart(QWidget):
                 dx=[epoch(p[0]) for p in s.dots],
                 dy=[p[1] for p in s.dots],
                 baseline=s.baseline,
+                thin=s.thin,
             )
         self._rebuild()
 
@@ -267,6 +278,19 @@ class PriceChart(QWidget):
 
             values = self._scaled(s.ys, ref)
             few = len(s.xs) <= MARKER_LIMIT
+            if s.thin:
+                fine = QColor(s.colour)
+                fine.setAlpha(190)
+                pen = pg.mkPen(fine, width=1.2)
+                pen.setDashPattern([float(d) for d in s.thin])
+                curve = self.plot.plot(
+                    s.xs, values, pen=pen, symbol="o" if few else None, symbolSize=3,
+                    symbolPen=pg.mkPen(fine), symbolBrush=pg.mkBrush(fine),
+                    autoDownsample=not few)
+                curve.setZValue(-1)
+                self._curves[label] = curve
+                continue
+
             # Always plotted, even with no points, so the legend names the series.
             curve = self.plot.plot(
                 s.xs, values, name=label,
@@ -422,9 +446,9 @@ class PriceChart(QWidget):
         if not lines:
             self.readout.hide()
             return
-        text = stamp + "\n" + "\n".join(lines[:10])
-        if len(lines) > 10:
-            text += f"\n+{len(lines) - 10} more"
+        text = stamp + "\n" + "\n".join(lines[:READOUT_LINES])
+        if len(lines) > READOUT_LINES:
+            text += f"\n+{len(lines) - READOUT_LINES} more"
         self.readout.setText(text)
 
         # Flip the box away from whichever edge the cursor is near, otherwise it

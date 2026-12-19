@@ -8,8 +8,15 @@
 - The app says when delisting has stopped, because full crawls meet repeated
   products or can't be read in full: in Settings with the reason, and in the
   status bar from the second such crawl in a row.
-- Rules for a second shop, Foleja. Off, and not yet in Settings: its prices
-  would show without the shop's name until the views have a Shop column.
+- A second shop, **Foleja**. It is off until you switch it on in Settings, where
+  each shop now has its own switch, crawl cost and last crawl. Category views
+  and the review list have a Shop column, category views a shop filter, and
+  every "cheapest" names its shop. With both on, a category's index combines
+  them, each weighing the same, and a button per shop adds its own as thin
+  lines. Foleja's public prices are recorded, never its members' prices.
+- A shop not heard from for over a week no longer counts as the cheapest.
+- Products with the same name no longer replace each other in the chart.
+- Category views fit the default window: the filters and buttons have a row each.
 - Fixed: the weekly crawl missed about 20 products each time. In Gjirafa50's
   default order the pages of its long lists overlap, so some products came
   twice and as many not at all. Crawls now read newest first, which doesn't

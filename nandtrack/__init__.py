@@ -1,7 +1,7 @@
 """NANDTrack - desktop price tracker for NAND/DRAM-driven PC hardware."""
 
 APP_NAME = "NANDTrack"
-APP_TAGLINE = "real PC hardware prices from Gjirafa50"
+APP_TAGLINE = "real PC hardware prices"  # the window adds "from <the shops switched on>"
 VERSION = "2.1.1"
 ORG_NAME = "NANDTrack"
 

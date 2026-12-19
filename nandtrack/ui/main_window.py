@@ -70,7 +70,6 @@ class MainWindow(QMainWindow):
         self._crawling = ""              # the shop being crawled, by name
         self._delisting_note = ""        # shops where nothing is delisted any more
 
-        self.setWindowTitle(f"{APP_NAME} \u2014 {APP_TAGLINE}")
         self.setWindowIcon(app_icon())
         self.resize(1360, 860)
         self.setMinimumSize(1040, 640)
@@ -151,11 +150,12 @@ class MainWindow(QMainWindow):
         brand.setSpacing(1)
         mark = QLabel(APP_NAME)
         mark.setObjectName("WordMark")
-        sub = QLabel(f"real prices from {self.settings.shops_label()}")
-        sub.setObjectName("WordMarkSub")
-        sub.setWordWrap(True)
+        self.shops_text = QLabel()
+        self.shops_text.setObjectName("WordMarkSub")
+        self.shops_text.setWordWrap(True)
+        self._name_shops()
         brand.addWidget(mark)
-        brand.addWidget(sub)
+        brand.addWidget(self.shops_text)
         layout.addLayout(brand)
 
         self._group = QButtonGroup(self)
@@ -177,6 +177,12 @@ class MainWindow(QMainWindow):
         version.setContentsMargins(17, 8, 0, 0)
         layout.addWidget(version)
         return rail
+
+    def _name_shops(self) -> None:
+        """The window and the sidebar name the shops switched on."""
+        shops = self.settings.shops_label()
+        self.setWindowTitle(f"{APP_NAME} \u2014 {APP_TAGLINE} from {shops}")
+        self.shops_text.setText(f"real prices from {shops}")
 
     def _nav_label(self, text: str) -> QLabel:
         label = QLabel(text)
@@ -408,6 +414,7 @@ class MainWindow(QMainWindow):
 
     def _on_settings_changed(self) -> None:
         self.fetcher.apply_settings(self.settings.poll_seconds, self.settings.use_live_sources)
+        self._name_shops()
         self._check_delisting()
 
     # -- theming ----------------------------------------------------------

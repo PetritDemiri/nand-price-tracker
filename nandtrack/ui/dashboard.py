@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Dict
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
                                QLabel, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
@@ -13,12 +13,20 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, Q
 from .. import analytics, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from .charts import PriceChart, Series
-from .theme import change_colour
-from .widgets import CategoryCard, StatBlock, format_change, num_font
+from .theme import change_colour, palette
+from .widgets import CategoryCard, StatBlock, at_shop, format_change, num_font
 
 
 # The meta key that remembers "Not now".
 FIRST_RUN_DISMISSED = "first_run_dismissed"
+# How each shop's own index lines are drawn, in the shops' order: dots, then
+# dash-dot. Never plain dashes, which are the modelled curve.
+SHOP_DASHES = ((1, 3), (7, 3, 1, 3), (1, 2, 1, 6), (10, 3, 1, 3, 1, 3))
+
+
+def _names(names) -> str:
+    names = list(names)
+    return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else "".join(names)
 
 
 class Dashboard(QWidget):
@@ -32,6 +40,8 @@ class Dashboard(QWidget):
         self.settings = settings
         self._cards: Dict[str, CategoryCard] = {}
         self._crawl_progress = ""
+        self._cats: list = []
+        self._indexed: list = []         # shops with an index of their own, by key
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 12)
@@ -121,8 +131,8 @@ class Dashboard(QWidget):
             self.first_run_text.setText(
                 (f"Now reading: {self._crawl_progress}. " if self._crawl_progress else
                  "It starts with the next check. ")
-                + "The first crawl reads every listing page, about 260 page loads over "
-                "15 minutes. Each category fills in as its list finishes; the price index "
+                + f"The first crawl reads every listing page: {self._first_crawls()}. "
+                "Each category fills in as its list finishes; the price index "
                 "begins once a crawl is complete, and its first change comes with the "
                 "next one.")
             self.start_button.hide()
@@ -135,13 +145,19 @@ class Dashboard(QWidget):
             "listings, with a real price for each on every crawl. Its price history starts "
             "with your first crawl: until then there is no price in the app, only the dashed "
             "curve below, which is a model. The first crawl reads every "
-            "listing page: about 260 page loads over 15 minutes. After that, a daily crawl of "
+            f"listing page: {self._first_crawls()}. After that, a daily crawl of "
             "the in-stock pages takes about 60 page loads and 3 minutes, and a weekly one "
             "rereads everything to learn what is out of stock or gone. Nothing is fetched "
             "until you start; you can stop it in Settings. The dashed lines below are the "
             "modelled curve from published contract pricing: context, not prices.")
         self.start_button.show()
         self.not_now.show()
+
+    def _first_crawls(self) -> str:
+        """What the first crawl costs at the shops switched on (the first, if none)."""
+        on = [s for s in scrape.shops() if self.settings.tracks(s.key)] or scrape.shops()[:1]
+        return on[0].first_crawl if len(on) == 1 else _names(
+            f"{s.name} {s.first_crawl}" for s in on)
 
     def _build_cards(self) -> QGridLayout:
         grid = QGridLayout()
@@ -162,11 +178,33 @@ class Dashboard(QWidget):
         layout.setSpacing(8)
 
         head = QHBoxLayout()
-        title = QLabel("Every category\u2019s price index")
-        title.setObjectName("Heading")
-        title.setStyleSheet("font-size:15px;")
-        head.addWidget(title)
+        self.index_title = QLabel()
+        self.index_title.setObjectName("Heading")
+        self.index_title.setStyleSheet("font-size:15px;")
+        head.addWidget(self.index_title)
         head.addStretch(1)
+        # One per shop, shown once two shops have an index: that shop's own lines.
+        self.shop_row = QWidget()
+        shop_row = QHBoxLayout(self.shop_row)
+        shop_row.setContentsMargins(0, 0, 0, 0)
+        shop_row.setSpacing(6)
+        shop_label = QLabel("Add one shop\u2019s own index")
+        shop_label.setObjectName("CardFoot")
+        shop_row.addWidget(shop_label)
+        self._shop_buttons: Dict[str, QPushButton] = {}
+        for shop in scrape.shops():
+            btn = QPushButton(shop.name)
+            btn.setObjectName("Range")
+            btn.setCheckable(True)
+            btn.setIconSize(QSize(26, 10))
+            btn.setToolTip(f"{shop.name}'s own index in each category: a thin line in the "
+                           "category's colour, 100 on its own first crawl")
+            btn.toggled.connect(lambda _on: self._draw_index())
+            btn.hide()
+            self._shop_buttons[shop.key] = btn
+            shop_row.addWidget(btn)
+        shop_row.addStretch(1)
+        self.shop_row.hide()
         # "Real prices" - the crawls only, no modelled curve - is the default;
         # the longer ranges bring the modelled curve back as context.
         self._range = "real"
@@ -174,7 +212,7 @@ class Dashboard(QWidget):
         group = QButtonGroup(panel)
         group.setExclusive(True)
         for key, label, tip in (
-                ("real", "Real prices", "Only the period the shop's crawls cover"),
+                ("real", "Real prices", "Only the period the crawls cover"),
                 ("3m", "3M", "Three months, with the modelled curve as context"),
                 ("1y", "1Y", "A year, with the modelled curve as context"),
                 ("all", "All", "The whole modelled shortage, as context")):
@@ -189,6 +227,7 @@ class Dashboard(QWidget):
             head.addWidget(btn)
         self._range_buttons["real"].setChecked(True)
         layout.addLayout(head)
+        layout.addWidget(self.shop_row)
 
         self.chart = PriceChart(self.settings.theme)
         self.chart.set_mode("price")
@@ -246,18 +285,21 @@ class Dashboard(QWidget):
         for stat in cats:
             self._cards[stat.key].update_stat(stat, money)
 
-        # Solid: the real index from the shop's crawls. Dashed, behind it: the
-        # modelled curve, rebased to the same day, for the shortage's shape.
-        series = [Series(stat.label, [(p.when, p.value) for p in stat.index], stat.colour,
-                         backdrop=stat.modelled)
-                  for stat in cats]
+        self._cats = cats
+        self._indexed = [s.key for s in scrape.shops() if any(s.key in c.by_shop for c in cats)]
+        several = len(self._indexed) > 1
+        self.index_title.setText("Every category\u2019s price index"
+                                 + (" across Kosovo" if several else ""))
+        self.shop_row.setVisible(several)
+        for i, (key, btn) in enumerate(self._shop_buttons.items()):
+            btn.setVisible(several and key in self._indexed)
+            btn.setIcon(self._line_icon(SHOP_DASHES[i % len(SHOP_DASHES)]))
         self.chart.set_money_formatter(lambda v, d=1: f"{v:,.1f}")
-        self.chart.set_series(series)
-        self.set_range(self._range)
+        self._update_provenance(cats)
+        self._draw_index()
 
         self._fill_movers()
         self._fill_bill()
-        self._update_provenance(cats)
         self._update_first_run()
 
         last = self.db.last_ts()
@@ -268,6 +310,33 @@ class Dashboard(QWidget):
             + (f"last shop price {last.astimezone().strftime('%d %b %H:%M')}" if last
                else "no shop prices yet")
         )
+
+    def _draw_index(self) -> None:
+        """Solid: each category's real index, across the shops. Thin, when asked
+        for: each shop's own. Dashed, behind: the modelled curve, rebased to the
+        same day, for the shortage's shape."""
+        series = [Series(stat.label, [(p.when, p.value) for p in stat.index], stat.colour,
+                         backdrop=stat.modelled)
+                  for stat in self._cats]
+        for i, (key, btn) in enumerate(self._shop_buttons.items()):
+            if btn.isChecked() and len(self._indexed) > 1:
+                series += [Series(f"{stat.label}, {scrape.shop_name(key)}",
+                                  [(p.when, p.value) for p in stat.by_shop[key]], stat.colour,
+                                  thin=SHOP_DASHES[i % len(SHOP_DASHES)])
+                           for stat in self._cats if key in stat.by_shop]
+        self.chart.set_series(series)
+        self.set_range(self._range)
+
+    def _line_icon(self, dashes) -> QIcon:
+        pixmap = QPixmap(26, 10)
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        pen = QPen(QColor(palette(self.settings.theme)["ink"]), 1.6)
+        pen.setDashPattern([float(d) for d in dashes])
+        painter.setPen(pen)
+        painter.drawLine(1, 5, 25, 5)
+        painter.end()
+        return QIcon(pixmap)
 
     def _fill_bill(self) -> None:
         bill = analytics.memory_bill(self.db)
@@ -286,8 +355,8 @@ class Dashboard(QWidget):
         self.basket.setToolTip(
             "The cheapest in-stock match for each part, from the crawl of "
             f"{bill.when.astimezone().strftime('%d %b %Y')}:\n"
-            + "\n".join(f"{line.part}: {line.name} at {money(line.price)}"
-                        for line in bill.lines))
+            + "\n".join(f"{line.part}: {line.name} at "
+                        f"{at_shop(money(line.price), line.shop)}" for line in bill.lines))
 
     def set_range(self, key: str) -> None:
         """Real prices (default): the crawled period, modelled curve hidden.
@@ -313,8 +382,12 @@ class Dashboard(QWidget):
         started = [c.started for c in cats if c.started]
         if started:
             first = min(started).astimezone().strftime("%d %b %Y")
-            real = (f"Solid lines are real price indexes from the shop\u2019s crawls: the same "
+            real = ("Solid lines are real price indexes from the crawls: the same "
                     f"products compared crawl to crawl, 100 on the first ({first}).")
+            if len(self._indexed) > 1:
+                real += (f" They combine {_names(map(scrape.shop_name, self._indexed))}, each "
+                         "weighing the same; the shop buttons add each one\u2019s own index, "
+                         "100 on its own first crawl.")
         else:
             real = ("No real index yet: it begins at 100 on the first complete crawl and "
                     "moves as later crawls price the same products.")
@@ -338,7 +411,8 @@ class Dashboard(QWidget):
         for r, (stat, change) in enumerate(rows):
             name = QTableWidgetItem(stat.name)
             name.setData(Qt.UserRole, stat.id)
-            name.setToolTip(f"{stat.brand} \u00b7 {stat.interface}\nDouble-click to open the chart")
+            name.setToolTip(f"{at_shop(stat.brand, stat.shop)} \u00b7 {stat.interface}\n"
+                            "Double-click to open the chart")
             dot = QColor(CATEGORIES[stat.category]["colour"])
             name.setForeground(QBrush(dot.lighter(120)))
 

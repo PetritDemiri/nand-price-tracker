@@ -1,6 +1,8 @@
 {
   "retailer": "gjirafa50",
   "display_name": "Gjirafa50",
+  "crawls": "once a day the in-stock pages (about 60 page loads, 3 minutes), and once a week every page (about 260 page loads, 15 minutes), which is how the app learns what is out of stock or no longer sold",
+  "first_crawl": "about 260 page loads over 15 minutes",
   "order": 1,
   "schema": 1,
   "domains": ["gjirafa50.com"],

@@ -17,12 +17,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout
                                QHeaderView, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import review
+from .. import review, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from .widgets import num_font
 
 WAITING, SET_ASIDE = "waiting", "set_aside"
-COLUMNS = ["Product", "Why it is here", "Price"]
+COLUMNS = ["Product", "Shop", "Why it is here", "Price"]
 
 # Reasons name categories by key ("looks like ram or ram_sodimm ..."); show labels.
 _KEYS = re.compile(r"\b(" + "|".join(sorted(CATEGORIES, key=len, reverse=True)) + r")\b")
@@ -76,7 +76,7 @@ class ReviewView(QWidget):
         self.which.addItem("Set aside", SET_ASIDE)
         self.which.currentIndexChanged.connect(self.refresh)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter by name or reason")
+        self.search.setPlaceholderText("Filter by name, shop or reason")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(220)
         self.search.textChanged.connect(self._fill)
@@ -111,14 +111,15 @@ class ReviewView(QWidget):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         # Grouped by reason, A-Z within (the sort is stable over the list's order).
-        self.table.horizontalHeader().setSortIndicator(1, Qt.AscendingOrder)
+        self.table.horizontalHeader().setSortIndicator(2, Qt.AscendingOrder)
         self.table.itemSelectionChanged.connect(self._sync_buttons)
         self.table.cellDoubleClicked.connect(lambda *_: self._open_page())
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.Interactive)
-        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.table.setColumnWidth(1, 420)
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.Interactive)
+        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.table.setColumnWidth(2, 420)
         root.addWidget(self.table, 1)
 
         hint = QLabel("Select several rows to settle them together; double-click a row to "
@@ -149,6 +150,7 @@ class ReviewView(QWidget):
         text = self.search.text().strip().lower()
         rows = [r for r in self._rows
                 if not text or text in r["name"].lower()
+                or text in scrape.shop_name(r["shop"]).lower()
                 or text in readable(r["review_reason"]).lower()]
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
@@ -158,13 +160,14 @@ class ReviewView(QWidget):
             name.setData(Qt.UserRole, int(row["id"]))
             name.setData(Qt.UserRole + 1, row["url"] or "")
             name.setToolTip(row["name"])
+            shop = QTableWidgetItem(scrape.shop_name(row["shop"]) or "\u2014")
             why = readable(row["review_reason"])
             reason = QTableWidgetItem(why)
             reason.setToolTip(why)
             price = QTableWidgetItem(money(row["price"]) if row["price"] else "—")
             price.setFont(num_font(10))
             price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            for col, item in enumerate((name, reason, price)):
+            for col, item in enumerate((name, shop, reason, price)):
                 self.table.setItem(i, col, item)
         self.table.setSortingEnabled(True)
         self._sync_buttons()
