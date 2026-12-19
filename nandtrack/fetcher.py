@@ -19,7 +19,7 @@ from typing import Dict, List, Optional
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 
-from . import discovery
+from . import discovery, scrape
 from .db import Database
 from .sources import apply_page_reads, build_sources
 
@@ -47,7 +47,7 @@ class FetchWorker(QObject):
     finished_cycle = Signal(list, str, str)   # movements, source label, error or ""
     started_cycle = Signal()
     catalog_changed = Signal()                # a crawl added or re-priced products
-    crawl_progress = Signal(str)              # where a running crawl is, after each page
+    crawl_progress = Signal(str, str)         # the shop, and where its crawl is, after each page
 
     def __init__(self, db_path: str, interval_seconds: int, use_live: bool,
                  settings=None, first_round_ms: int = 1200) -> None:
@@ -63,7 +63,7 @@ class FetchWorker(QObject):
         self._timer: Optional[QTimer] = None
         self._db: Optional[Database] = None
         self._busy = False
-        self._force_crawl = False
+        self._force_crawl: List[str] = []          # shops still owed a Crawl now
         # Set from the UI thread on shutdown. A queued stop() slot cannot run
         # while poll() is busy on this thread, so the round checks this instead
         # and ends between two products rather than being killed mid-write.
@@ -106,41 +106,46 @@ class FetchWorker(QObject):
 
     @Slot()
     def crawl_now(self) -> None:
-        """Run a crawl on this poll even if none is due (a daily one, unless the
-        weekly is due anyway)."""
-        self._force_crawl = True
+        """Run a crawl of every shop switched on, on this poll, even if none is
+        due (a daily one, unless the weekly is due anyway)."""
+        self._force_crawl = self._shops()
         self.poll()
 
-    def _discovery_on(self) -> bool:
-        return bool(getattr(self._settings, "discovery", False))
+    def _shops(self) -> List[str]:
+        """The shops switched on, in crawling order."""
+        return self._settings.tracked_shops() if self._settings is not None else []
 
     def _crawl(self) -> str:
-        """Carry the crawl schedule forward; a status note, or ''."""
-        force, self._force_crawl = self._force_crawl, False
-        if self._db is None or not (self._discovery_on() or force):
+        """Carry every shop's crawl schedule forward; a status note, or ''."""
+        shops = self._shops()
+        if self._db is None or not shops:
             return ""
-        def on_page(list_done: bool) -> None:
-            self.crawl_progress.emit(discovery.progress(self._db, crawler))
+
+        def on_page(crawler, list_done: bool) -> None:
+            self.crawl_progress.emit(scrape.shop_name(crawler.shop),
+                                     discovery.progress(self._db, crawler))
             if list_done:                       # a category has new prices to show
                 self.catalog_changed.emit()
 
-        try:
-            crawler = discovery.Crawler(self._db)
-            result = discovery.run_due(self._db, budget_seconds=self._round_budget(),
-                                       cancel=self._cancel, force=force, crawler=crawler,
-                                       on_page=on_page)
-        except Exception:                                  # noqa: BLE001
-            log.exception("the crawl could not run")
-            return "the crawl failed - details in nandtrack.log"
-        if result is None:
-            return ""
-        if result.requests:
+        # A shop the budget left out keeps its Crawl now for the next round.
+        forced = [s for s in self._force_crawl if s in shops]
+        outcomes = discovery.run_shops(self._db, shops, budget_seconds=self._round_budget(),
+                                       cancel=self._cancel, force=forced, on_page=on_page)
+        reached = {shop for shop, _, _ in outcomes}
+        self._force_crawl = [s for s in forced if s not in reached]
+        notes = []
+        for shop, crawler, result in outcomes:
+            if result is None:
+                notes.append("the crawl failed - details in nandtrack.log")
+            elif not result.finished:
+                notes.append(discovery.progress(self._db, crawler))
+            elif not result.complete:
+                notes.append(f"{shop} {result.kind} crawl done, some lists incomplete")
+            else:
+                notes.append(f"{shop} {result.kind} crawl done")
+        if any(result and result.requests for _, _, result in outcomes):
             self.catalog_changed.emit()
-        if not result.finished:
-            return discovery.progress(self._db, crawler)
-        if not result.complete:
-            return f"{crawler.shop} {result.kind} crawl done, some lists incomplete"
-        return f"{crawler.shop} {result.kind} crawl done"
+        return " + ".join(notes)
 
     # -- work -------------------------------------------------------------
     @Slot()
@@ -202,9 +207,11 @@ class FetchWorker(QObject):
                 pid: price for pid, (_, price) in self._db.latest_map().items()
             }
             quotes = []
-            covered = discovery.covered_since(self._db, "gjirafa50")
-            live = build_sources(self._use_live, self._discovery_on(), covered)
-            if not live and not self._discovery_on():
+            shops = self._shops()
+            covered = {s.key: discovery.covered_since(self._db, s.key)
+                       for s in scrape.shops()}
+            live = build_sources(self._use_live, shops, covered)
+            if not live and not shops:
                 labels.append("No live sources")
             for source in live:
                 if self._cancel.is_set():
@@ -279,7 +286,7 @@ class FetchController(QObject):
     cycle_finished = Signal(list, str, str)
     cycle_started = Signal()
     catalog_changed = Signal()
-    crawl_progress = Signal(str)
+    crawl_progress = Signal(str, str)
 
     _poll_requested = Signal()
     _stop_requested = Signal()

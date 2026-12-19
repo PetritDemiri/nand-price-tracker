@@ -10,15 +10,14 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, Q
                                QLabel, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import analytics
+from .. import analytics, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from .charts import PriceChart, Series
 from .theme import change_colour
 from .widgets import CategoryCard, StatBlock, format_change, num_font
 
 
-# The shop discovery crawls, and the meta key that remembers "Not now".
-SHOP = "gjirafa50"
+# The meta key that remembers "Not now".
 FIRST_RUN_DISMISSED = "first_run_dismissed"
 
 
@@ -110,8 +109,8 @@ class Dashboard(QWidget):
         self._update_first_run()
 
     def _update_first_run(self) -> None:
-        crawled = bool(self.db.crawls(SHOP, state="done", limit=1))
-        tracking = bool(getattr(self.settings, "discovery", False))
+        crawled = any(self.db.crawls(s.key, state="done", limit=1) for s in scrape.shops())
+        tracking = bool(self.settings.tracked_shops())
         dismissed = self.db.get_meta(FIRST_RUN_DISMISSED) == "1"
         if crawled or (dismissed and not tracking):
             self.first_run.hide()
@@ -129,9 +128,10 @@ class Dashboard(QWidget):
             self.start_button.hide()
             self.not_now.hide()
             return
-        self.first_run_title.setText("Track what Gjirafa50 sells")
+        shops = self.settings.shops_label()
+        self.first_run_title.setText(f"Track what {shops} sells")
         self.first_run_text.setText(
-            "NANDTrack follows every memory module, graphics card and SSD in Gjirafa50's "
+            f"NANDTrack follows every memory module, graphics card and SSD in {shops}'s "
             "listings, with a real price for each on every crawl. Its price history starts "
             "with your first crawl: until then there is no price in the app, only the dashed "
             "curve below, which is a model. The first crawl reads every "
@@ -318,7 +318,7 @@ class Dashboard(QWidget):
         else:
             real = ("No real index yet: it begins at 100 on the first complete crawl and "
                     "moves as later crawls price the same products.")
-            if (not getattr(self.settings, "discovery", False)
+            if (not self.settings.tracked_shops()
                     and self.db.get_meta(FIRST_RUN_DISMISSED) == "1"):
                 real += " Turn on shop discovery in Settings to start it."
         feed = self.db.get_meta("index_feed") if market.has_extension() else None

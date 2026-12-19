@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict
+from typing import Any, Dict, List
 
+from . import scrape
 from .paths import config_path
+
+FIRST_SHOP = "gjirafa50"                # the shop `Settings.discovery` switches
 
 CURRENCIES = {
     "EUR": "\u20ac",
@@ -30,10 +33,12 @@ class Settings:
     # until switched on in Settings.
     start_with_windows: bool = False
     use_live_sources: bool = False       # requires sources.json
-    # Crawl Gjirafa50's listings for what it sells (daily in-stock pass, weekly
-    # full pass), and read the pages of products you star. Off until you opt in:
-    # nothing is fetched from the shop before then.
+    # Which shops to crawl for what they sell, and whose pages to read for the
+    # products you star: shop key -> on. Off until you opt in: nothing is
+    # fetched from a shop before then. `discovery` is the first shop's switch,
+    # from when there was only one; see tracks().
     discovery: bool = False
+    shops: Dict[str, bool] = field(default_factory=dict)
     default_chart_mode: str = "price"    # price | percent
     log_scale: bool = False
     last_view: str = "dashboard"
@@ -65,6 +70,27 @@ class Settings:
             )
         except OSError:
             pass  # a read-only profile must not take the app down
+
+    # -- shops ------------------------------------------------------------
+    def tracks(self, shop: str) -> bool:
+        return self.discovery if shop == FIRST_SHOP else bool(self.shops.get(shop))
+
+    def track(self, shop: str, on: bool) -> None:
+        if shop == FIRST_SHOP:
+            self.discovery = on
+        else:
+            self.shops[shop] = on
+
+    def tracked_shops(self) -> List[str]:
+        """Keys of the shops switched on, in crawling order."""
+        return [s.key for s in scrape.shops() if self.tracks(s.key)]
+
+    def shops_label(self) -> str:
+        """The shops switched on, by name; the first shop's while none is."""
+        names = [s.name for s in scrape.shops() if self.tracks(s.key)]
+        if not names:
+            return scrape.shop_name(FIRST_SHOP)
+        return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
 
     # -- helpers ----------------------------------------------------------
     @property

@@ -1,5 +1,7 @@
 {
   "retailer": "gjirafa50",
+  "display_name": "Gjirafa50",
+  "order": 1,
   "schema": 1,
   "domains": ["gjirafa50.com"],
   "base_url": "https://gjirafa50.com/",
@@ -155,114 +157,5 @@
     "delist_after": 3,
     "page_attempts": 3,
     "abandon_after_hours": 6
-  },
-
-  "classify": {
-    "_notes": [
-      "Never guess (see nandtrack/classify.py). A category needs: a 'says' pattern",
-      "(what the name states it is - Albanian names lead with the type), every",
-      "'requires' check, and no 'rejects'. Exactly one category must pass, or the",
-      "product is unclassified and kept out of every average until reviewed.",
-      "'out_of_scope' and 'ignore' only ever drop things; they never place one.",
-      "Weak words such as 'rpm' appear only in rejects: a washing machine",
-      "('Lavatrice ... 1200rpm') sat in the RAM listing on 2026-12-15.",
-      "Labels are shown to the reviewer: 'looks like ram but names no <requires label>'.",
-      "Since 2026-12-16 (the first real crawl's review list): server and ECC memory,",
-      "SAS/SCSI/IDE drives and DDR2/DDR3-era cards are out of scope; parts are set",
-      "aside by their own type noun ('Modul', 'Kit' and 'Set' only with the word after).",
-      "ECC skips the gaming lines that print 'ECC' for DDR5's on-die ECC (Lancer,",
-      "Viper Venom, XPOWER, ARES RGB, Crucial Pro): those stay for a reviewer.",
-      "Separators vary: 'SO DIMM', 'R-DIMM', 'U DIMM' and CSODIMM/CUDIMM are all",
-      "matched (2026-12-18); unicode hyphens are plain ones after normalise().",
-      "A speed gives the generation when no DDR is named (1600 DDR3, 3200/3600 DDR4,",
-      "5600+ DDR5) - never desktop or laptop: Desktop RAM then needs a desktop word.",
-      "A name that mentions DDR is never set aside as a memory card: the shop calls",
-      "an HP DDR4 module 'Kartë memorie' (memory card).",
-      "Server parts by part number (2026-12-18): Kingston KSM, G.Skill T5 Neo / Zeta R5",
-      "(F5-....R), Samsung M393/M386/M321/M391/M324/M474/M426, Micron MTC..S1R and",
-      "x72 MTA, SK hynix ..GR, HPE ...-B21. Dell SNP and AA codes can't be told apart.",
-      "NVMe counts inside a model code too (Gigabyte G3NVME512G)."
-    ],
-    "categories": {
-      "ram": {
-        "says": ["^(memor(ie|je|ja)|modul[ie]?\\s+(i\\s+|t[eë]\\s+)?(memor\\w*|ram)|set\\s+memorie|ram[eë]?)\\b", "\\bddr\\s?[45]\\b.*\\b(c?so[\\s-]?|c?u[\\s-]?|long[\\s-]?)?dimm\\b"],
-        "requires": {"DDR4 or DDR5 generation": "\\bddr\\s?[45]\\b|\\b(3200|3600|5[6-9]\\d\\d|[6-9]\\d{3}|1[0-2]\\d{3})(\\s?(mhz|mt/?s|hz))?\\b(?!\\s?(mah|wh|rpm|gb|tb|mb|w|v)\\b)"},
-        "rejects": {"an SSD or flash storage": "\\b(ssd|nvme|usb|flash)\\b",
-                    "a laptop SO-DIMM": "\\bc?so[\\s-]?dimm\\b|\\blaptop\\w*|\\bnotebook\\b",
-                    "no desktop word (only its speed gives the generation)": "^(?!.*\\bddr\\s?[45]\\b)(?!.*(\\b(c?u|long)[\\s-]?dimm\\b|(?<!so)(?<!so[\\s-])\\bdimm\\b|\\bdesktop\\b|\\bkompjuter\\w*|\\bpc\\b))",
-                    "server or ECC memory": "(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b|\\b(l?r-?dimm|registered|server\\w*|serverike)\\b",
-                    "a whole computer or board": "^(procesor|motherboard|pllak[eë]\\s+am[eë]|laptop|kompjuter|pc)\\b"},
-        "out_of_scope": {"older (DDR3 or earlier) memory": "^(?!.*\\bddr\\s?[45]\\b).*\\b1600\\s?(mhz|mt/?s)\\b|\\bddr\\s?[123][a-z]?\\b|\\bddr,?\\s?(200|266|333|400)\\s?mhz\\b|\\bddr(200|266|333|400)\\b|\\b(184|200)[\\s-]?pin\\b",
-                         "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash",
-                         "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b|\\bksm\\d{2}[a-z]|\\bt5\\s+neo\\b|\\bzeta\\s+r5\\b|\\bf5-\\d{4}r\\d|\\bm(393|386|321|391|324|474|426)[a-z]{1,3}\\d|\\bmtc\\d+f\\d+s1r|\\bmta\\d+[a-z]{2,3}\\d+72|\\bhmaa?\\d{1,2}gr\\d|\\b[a-z]?\\d{5,6}-b21\\b",
-                         "ECC memory": "^(?!.*\\b(lancer|viper\\s+venom|xpower|ares\\s+rgb|crucial\\s+pro)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
-                         "not memory (a RAID key or transceiver)": "\\b(vroc|sfp)\\b"}
-      },
-      "ram_sodimm": {
-        "says": ["^(memor(ie|je|ja)|modul[ie]?\\s+(i\\s+|t[eë]\\s+)?(memor\\w*|ram)|set\\s+memorie|ram[eë]?)\\b", "\\bddr\\s?[45]\\b.*\\b(c?so[\\s-]?|c?u[\\s-]?|long[\\s-]?)?dimm\\b"],
-        "requires": {"DDR4 or DDR5 generation": "\\bddr\\s?[45]\\b|\\b(3200|3600|5[6-9]\\d\\d|[6-9]\\d{3}|1[0-2]\\d{3})(\\s?(mhz|mt/?s|hz))?\\b(?!\\s?(mah|wh|rpm|gb|tb|mb|w|v)\\b)",
-                     "SO-DIMM or laptop": "\\bc?so[\\s-]?dimm\\b|\\blaptop\\w*|\\bnotebook\\b"},
-        "rejects": {"an SSD or flash storage": "\\b(ssd|nvme|usb|flash)\\b",
-                    "server or ECC memory": "(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b|\\b(l?r-?dimm|registered|server\\w*|serverike)\\b",
-                    "a whole computer or board": "^(procesor|motherboard|pllak[eë]\\s+am[eë]|laptop|kompjuter|pc)\\b"},
-        "out_of_scope": {"older (DDR3 or earlier) memory": "^(?!.*\\bddr\\s?[45]\\b).*\\b1600\\s?(mhz|mt/?s)\\b|\\bddr\\s?[123][a-z]?\\b|\\bddr,?\\s?(200|266|333|400)\\s?mhz\\b|\\bddr(200|266|333|400)\\b|\\b(184|200)[\\s-]?pin\\b",
-                         "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash",
-                         "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b|\\bksm\\d{2}[a-z]|\\bt5\\s+neo\\b|\\bzeta\\s+r5\\b|\\bf5-\\d{4}r\\d|\\bm(393|386|321|391|324|474|426)[a-z]{1,3}\\d|\\bmtc\\d+f\\d+s1r|\\bmta\\d+[a-z]{2,3}\\d+72|\\bhmaa?\\d{1,2}gr\\d|\\b[a-z]?\\d{5,6}-b21\\b",
-                         "ECC memory": "^(?!.*\\b(lancer|viper\\s+venom|xpower|ares\\s+rgb|crucial\\s+pro)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
-                         "not memory (a RAID key or transceiver)": "\\b(vroc|sfp)\\b"}
-      },
-      "gpu": {
-        "says": ["^(kartel[eë]|kart[eë]|karta|karte)\\s+grafike\\b", "^vga\\b", "-\\s*graphics card\\s*$"],
-        "requires": {"GPU chip": "\\b(geforce|radeon|quadro)\\b|\\b(rtx|gtx|gt)\\s?-?(pro\\s|a)?\\d{3,4}|\\brx\\s?\\d{3,4}(xtx|xt|gre)?\\b|\\barc\\s?(pro\\s?)?[ab]\\d{2,3}\\b|\\b(a2|a10|a16|a30|a40|a100|a800|h100|h200|l4|l40s?|t4|t400e?|t600|t1000)\\b|\\br\\d{4}s?\\s+ai\\s+pro\\b"},
-        "rejects": {"a laptop or PC": "\\b(laptop|notebook|desktop)\\b",
-                    "an accessory": "\\b(mbajt\\w*|bracket|riser|kabllo\\w*|ftoh\\w*|waterblock|backplate|adapter)\\b"},
-        "out_of_scope": {"an old display card (DDR2/DDR3)": "^(?!.*\\b(geforce|radeon|quadro|rtx|gtx|gt|rx|arc)\\b).*\\bddr\\s?[123]\\b"}
-      },
-      "nvme_ssd": {
-        "says": ["\\bssd\\b", "nvme"],
-        "requires": {"NVMe or PCIe interface": "nvme|\\bpci[\\s-]?e|pci express"},
-        "rejects": {"a hard drive": "\\bhdd\\b|hard\\s?dis[kc]|\\d\\s?rpm\\b",
-                    "SATA as well": "\\bsata|\\bserial\\s+ata\\b"},
-        "out_of_scope": {"an external drive or enclosure": "\\b(external|portable|usb|enclosure|box)\\b|i\\s+jasht[eë]m",
-                         "a SAS, SCSI or IDE drive": "\\b(sas|scsi|u320|pata|ide)\\b",
-                         "a drive caddy": "\\bcaddy\\b"}
-      },
-      "sata_ssd": {
-        "says": ["\\bssd\\b", "^disk\\b.*\\b(tlc|qlc|nand)\\b"],
-        "requires": {"SATA interface": "\\bsata|\\bserial\\s+ata\\b"},
-        "rejects": {"a hard drive": "\\bhdd\\b|hard\\s?dis[kc]|\\d\\s?rpm\\b",
-                    "NVMe or PCIe as well": "nvme|\\bpci[\\s-]?e|pci express"},
-        "out_of_scope": {"an external drive or enclosure": "\\b(external|portable|usb|enclosure|box)\\b|i\\s+jasht[eë]m",
-                         "a SAS, SCSI or IDE drive": "\\b(sas|scsi|u320|pata|ide)\\b",
-                         "a drive caddy": "\\bcaddy\\b"}
-      }
-    },
-    "ignore": {
-      "a hard drive": "\\bhdd\\b|^hard\\s?disk\\b|^disk\\s+i\\s+fort[eë]\\b|^disk\\b.*\\b3[.,]5\\s?(\"|”|inch\\b)|^disk\\w*\\b.*(\\b\\d+\\s?rpm\\b|\\b\\d+(\\.\\d)?k\\b|\\blff\\b|\\b3[.,]5\\s?(\\\"|''|inch\\b))",
-      "a server drive (SAS, SCSI or IDE)": "^(disk\\w*|hard|ssd)\\b.*\\b(sas|scsi|u320|pata|ide)\\b",
-      "older (DDR3 or earlier) memory": "\\bddr\\s?[123][a-z]?\\b|\\bddr,?\\s?(200|266|333|400)\\s?mhz\\b|\\bddr(200|266|333|400)\\b|\\b(184|200)[\\s-]?pin\\b",
-      "a memory card": "^(?!.*\\bddr\\s?\\d).*?(?:^kart[eë](l[eë])?\\s+(e\\s+)?memor\\w*|\\bmicro\\s?sd(xc|hc)?\\b|^kart[eë](l[eë])?\\s+(\\w+\\s+)?sd(hc|xc)?\\b)",
-      "a cable or adapter": "^(kabllo\\w*|kab[eë]ll\\w*|set\\s+kabllor|adapter|adaptor\\w*|p[eë]rshtat[eë]s|konvert(or|ues))\\b",
-      "a laptop, printer or household part": "^(tastier[eë]|bateri\\w*|ekran\\w*|korniz[eë]|karikues\\w*|kapak\\w*|pjes[eë]|mbules[eë]|ventilator\\w*|mentesh[eë]\\w*|touchpad|logo|poster|radio|bazament\\w*|furnizues\\w*|drum|kok[eë]|shirit\\w*|rul|fuser\\w*|komponent\\w*|aksesor\\w*|kufje|lavatri[cç]e|drit[eë]|flet[eë]|furnizim\\w*|jast[eë]k|kamer[eë]|kas[eë]|klluç|kolektor|kopertin[eë]|kupol[eë]|k[eë]ll[eë]f|mb[eë]shtjell[eë]s|nj[eë]si|panel|pllak[eë]\\s+qarku|prer[eë]s|printkok[eë]|rrota|sirtar|sticker|paket[eë]\\s+bateri\\w*|kit\\s+(bateri\\w*|fuzer\\w*|mir[eë]mbajtje\\w*)|modul\\s+(bateri\\w*|flyback|ftoh[eë]s|kamer\\w*|mekanik|termik)|set\\s+(aksesor\\w*|butonash|kapak|menteshash|montimi))\\b",
-      "a whole computer": "^(kompjuter|laptop)\\b",
-      "a printer part": "\\bprinter\\w*\\b|\\bfuser\\b",
-      "a GPU holder or bracket": "^(mbajt\\w*|kllapa)\\b|\\bbracket\\b",
-      "cooling or thermal": "^(ftoh[eë]s|past[eë]\\s+termale|garnitur[eë])\\b",
-      "another PC component": "^(procesor|motherboard|pllak[eë]\\s+am[eë])\\b",
-      "a peripheral": "^(monitor\\w*|speakerfon|switch|usb|hub|lexues|kuti)\\b",
-      "a network module": "\\b(wwan|lte(-a)?)\\b",
-      "a RAID key, transceiver or caddy": "\\b(vroc|sfp)\\b|^caddy\\b",
-      "not computer hardware": "^(atlete|disk\\s+(fluturues|golfi|rr[eë]shqit[eë]s|rehabilitimi|pastrues)|produkt\\s+praktik)\\b"
-    },
-    "brands": [
-      "ASUS", "MSI", "Gigabyte", "Zotac", "Palit", "XFX", "Sapphire", "PowerColor",
-      "ASRock", "Inno3D", "PNY", "Gainward", "KFA2", "Galax", "Arktek", "Manli", "Biostar",
-      "AFOX", "Sparkle", "Leadtek", "Onix", "Dell", "HP",
-      "Kingston", "Corsair", "G.Skill", "Crucial", "ADATA", "Patriot", "GoodRam",
-      "TeamGroup", "Lexar", "Origin Storage", "Samsung", "Western Digital", "WD",
-      "SanDisk", "Seagate", "Toshiba", "Verbatim", "Silicon Power", "Hiksemi", "Hynix",
-      "Apacer", "KLEVV", "Transcend", "Intenso", "Lenovo",
-      "NVIDIA", "AMD", "Intel"
-    ]
   }
 }

@@ -32,6 +32,11 @@ WINDOW_SLACK = 1.5
 # gap rather than let a handful of parts speak for a category.
 MIN_MATCHED = 10
 
+# Combining shops: how long one can go unheard while others report and still
+# count, and how far apart two shops' crawls can be and still be one reading.
+FOLLOWED_FOR = timedelta(days=7)
+ONE_ROUND = timedelta(hours=6)
+
 
 def pct(new: Optional[float], old: Optional[float]) -> Optional[float]:
     if not new or not old:
@@ -187,18 +192,76 @@ def chain_index(snapshots: Sequence[Snapshot],
     return out
 
 
-def real_index(db: Database, category: str,
-               min_matched: int = MIN_MATCHED) -> List[IndexPoint]:
-    """The category's index from every complete crawl, oldest first.
+def shop_indexes(db: Database, category: str,
+                 min_matched: int = MIN_MATCHED) -> Dict[str, List[IndexPoint]]:
+    """Each shop's own index for the category, from its complete crawls alone,
+    oldest first. Shops whose index hasn't started are left out.
 
     The listed price counts whatever the stock, so the sample stays stable
     from one crawl to the next.
     """
-    by_stamp = db.crawl_prices(category=category)
-    snapshots = [(parse_iso(stamp), {pid: price for pid, (price, _) in
-                                     by_stamp.get(stamp, {}).items()})
-                 for _, stamp in db.complete_crawls()]
-    return chain_index(snapshots, min_matched)
+    stamps: Dict[str, List[str]] = {}
+    for shop, stamp in db.complete_crawls():
+        stamps.setdefault(shop, []).append(stamp)
+    out = {}
+    for shop, mine in stamps.items():
+        by_stamp = db.crawl_prices(shop, category=category)
+        points = chain_index([(parse_iso(stamp), {pid: price for pid, (price, _) in
+                                                  by_stamp.get(stamp, {}).items()})
+                              for stamp in mine], min_matched)
+        if points:
+            out[shop] = points
+    return out
+
+
+def combine_indexes(by_shop: Dict[str, List[IndexPoint]]) -> List[IndexPoint]:
+    """One index from several shops', each weighing the same however many
+    products it lists.
+
+    Every shop's move is applied when its crawl reports it, at 1/n of its size
+    for n shops being followed. So a shop that misses a day counts as unmoved
+    until its next crawl, which then brings the whole move: skipping it and
+    averaging only who reported would count a catch-up move on top of the
+    others' daily ones. A shop joins without moving the index. One not heard
+    from for FOLLOWED_FOR while others were stops counting, and joins afresh if
+    it comes back. Crawls of different shops within ONE_ROUND make one point.
+    With a single shop the result is that shop's index, unchanged.
+    """
+    if len(by_shop) <= 1:
+        return list(next(iter(by_shop.values()), []))
+    events = sorted(((p.when, shop, p) for shop, points in by_shop.items() for p in points),
+                    key=lambda e: (e[0], e[1]))
+    out: List[IndexPoint] = []
+    last: Dict[str, IndexPoint] = {}          # each followed shop's latest point
+    value = 100.0
+    earlier = 0                               # events[:earlier] are of past rounds
+    opened: Optional[datetime] = None         # when the current point began
+    in_point: set = set()
+    for when, shop, point in events:
+        # Judged on past rounds: after weeks with the app closed, the first shop
+        # to report must not make the others, minutes behind it, look gone.
+        while events[earlier][0] < when - ONE_ROUND:
+            earlier += 1
+        if earlier:
+            heard = events[earlier - 1][0]
+            last = {s: p for s, p in last.items() if heard - p.when <= FOLLOWED_FOR}
+        before = last.get(shop)
+        last[shop] = point
+        if before is not None:
+            value *= (point.value / before.value) ** (1.0 / len(last))
+        if opened is not None and shop not in in_point and when - opened <= ONE_ROUND:
+            out[-1] = IndexPoint(when, value, out[-1].matched + point.matched)
+            in_point.add(shop)
+        else:
+            out.append(IndexPoint(when, value, point.matched))
+            opened, in_point = when, {shop}
+    return out
+
+
+def real_index(db: Database, category: str,
+               min_matched: int = MIN_MATCHED) -> List[IndexPoint]:
+    """The category's index across every shop crawled."""
+    return combine_indexes(shop_indexes(db, category, min_matched))
 
 
 def index_change(points: Sequence[IndexPoint], days: int) -> Optional[float]:
@@ -329,8 +392,9 @@ class Bill:
 
 
 def memory_bill(db: Database) -> Bill:
-    """The cheapest in-stock match for each part, as of the latest complete
-    crawl, and what the same rule gave about 30 days earlier. Matches are by
+    """The cheapest in-stock match for each part at any shop, as of the latest
+    complete crawl (each other shop's latest by then, if no older than
+    FOLLOWED_FOR), and what the same rule gave about 30 days earlier. Matches are by
     what each name says (2x16 GB DDR5, 2 TB, RTX 5070), so the bill follows
     whichever product is cheapest that day rather than one fixed listing."""
     matching: Dict[str, List[int]] = {}
@@ -343,10 +407,19 @@ def memory_bill(db: Database) -> Bill:
                 names[int(row["id"])] = row["name"]
         matching[part.label] = ids
     every = [pid for ids in matching.values() for pid in ids]
-    by_stamp = db.crawl_prices(product_ids=every)
+    crawls: Dict[str, List[Tuple[datetime, Dict]]] = {}       # shop -> oldest first
+    for shop, stamp in db.complete_crawls():
+        crawls.setdefault(shop, []).append((parse_iso(stamp), stamp))
+    for shop, mine in crawls.items():
+        by_stamp = db.crawl_prices(shop, product_ids=every)
+        crawls[shop] = [(when, by_stamp.get(stamp, {})) for when, stamp in mine]
 
-    def priced(stamp: str) -> Optional[List[BillLine]]:
-        prices = by_stamp.get(stamp, {})
+    def priced(at: datetime) -> Optional[List[BillLine]]:
+        prices: Dict = {}
+        for mine in crawls.values():
+            upto = [(when, found) for when, found in mine if when <= at]
+            if upto and at - upto[-1][0] <= FOLLOWED_FOR:
+                prices.update(upto[-1][1])
         lines = []
         for part in BILL:
             options = [(prices[pid][0], pid) for pid in matching[part.label]
@@ -357,18 +430,18 @@ def memory_bill(db: Database) -> Bill:
             lines.append(BillLine(part.label, pid, names[pid], price))
         return lines
 
-    stamps = sorted((parse_iso(stamp), stamp) for stamp in by_stamp)
-    for when, stamp in reversed(stamps):
-        lines = priced(stamp)
+    moments = sorted({when for mine in crawls.values() for when, _ in mine})
+    for when in reversed(moments):
+        lines = priced(when)
         if lines is None:
             continue
         total = sum(line.price for line in lines)
         oldest = when - timedelta(days=30 * WINDOW_SLACK)
         newest = when - timedelta(days=30)
         month = None
-        for then_when, then_stamp in reversed(stamps):
-            if oldest <= then_when <= newest:
-                earlier = priced(then_stamp)
+        for then in reversed(moments):
+            if oldest <= then <= newest:
+                earlier = priced(then)
                 if earlier:
                     month = pct(total, sum(line.price for line in earlier))
                     break

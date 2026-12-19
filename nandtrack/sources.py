@@ -59,7 +59,7 @@ import random
 import re
 import time
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Collection, Dict, List, Optional, Tuple
 
 from . import scrape
 from .paths import sources_path
@@ -128,12 +128,13 @@ class HttpSource(PriceSource):
 
     name = "retailer"
 
-    def __init__(self, use_config: bool = True, use_watched: bool = False,
-                 covered_since: Optional[str] = None) -> None:
+    def __init__(self, use_config: bool = True, watched_shops: Collection[str] = (),
+                 covered_since: Optional[Dict[str, str]] = None) -> None:
         self.use_config = use_config
-        self.use_watched = use_watched
-        # Stamp of the latest crawl: a product seen at or after it is priced already.
-        self.covered_since = covered_since
+        # Shops whose starred products get their page read: those switched on.
+        self.watched_shops = frozenset(watched_shops)
+        # Each shop's latest crawl: a product seen at or after it is priced already.
+        self.covered_since = dict(covered_since or {})
         self.page_reads: List[PageRead] = []
         self.config: Dict = {}
         self.error: Optional[str] = None
@@ -166,7 +167,7 @@ class HttpSource(PriceSource):
             self.error = f"sources.json is not valid JSON: {exc}"
 
     def available(self) -> bool:
-        if not (self.use_config and self.config.get("products") or self.use_watched):
+        if not (self.use_config and self.config.get("products") or self.watched_shops):
             return False
         try:
             import requests  # noqa: F401
@@ -202,14 +203,15 @@ class HttpSource(PriceSource):
         return self._rules[adapter]
 
     def _covered(self, p: dict) -> bool:
-        return bool(p.get("shop_id") and p.get("last_seen") and self.covered_since
-                    and p["last_seen"] >= self.covered_since)
+        since = self.covered_since.get(p.get("shop") or "")
+        return bool(p.get("shop_id") and p.get("last_seen") and since
+                    and p["last_seen"] >= since)
 
     def _rule_for(self, p: dict) -> Optional[Dict]:
         """How to read this product's page this round, or None to leave it."""
-        if self.use_watched and p.get("watched") and p.get("url"):
+        if self.watched_shops and p.get("watched") and p.get("url"):
             adapter = scrape.adapter_for_url(p["url"])
-            if adapter:
+            if adapter in self.watched_shops:
                 configured = (self.config.get("products", {}).get(p["sku"]) or {}) \
                     if self.use_config else {}
                 return configured if configured.get("url") else \
@@ -405,13 +407,13 @@ def apply_page_reads(db, reads: List[PageRead]) -> int:
     return links
 
 
-def build_sources(use_live: bool, discovery: bool = False,
-                  covered_since: Optional[str] = None) -> List[PriceSource]:
+def build_sources(use_live: bool, shops: Collection[str] = (),
+                  covered_since: Optional[Dict[str, str]] = None) -> List[PriceSource]:
     """The live sources to poll - possibly none. The model is never one of them.
 
-    use_live reads your sources.json; discovery reads the pages of products you
-    starred from a shop's listings. Either one alone is enough."""
-    if not (use_live or discovery):
+    use_live reads your sources.json; `shops` are the ones switched on, whose
+    starred products get their pages read. Either one alone is enough."""
+    if not (use_live or shops):
         return []
-    http = HttpSource(use_config=use_live, use_watched=discovery, covered_since=covered_since)
+    http = HttpSource(use_config=use_live, watched_shops=shops, covered_since=covered_since)
     return [http] if http.available() else []

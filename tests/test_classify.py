@@ -345,6 +345,35 @@ class RulesTests(unittest.TestCase):
             override.unlink()
 
 
+class SharedRulesTests(unittest.TestCase):
+    """What names mean is the same at every shop: classify.json, plus a shop's
+    own classify_extra."""
+
+    def test_shops_are_the_rules_files_with_listings(self) -> None:
+        self.assertEqual(scrape.shops()[0], scrape.Shop("gjirafa50", "Gjirafa50"))
+        self.assertNotIn("classify", [s.key for s in scrape.shops()])
+
+    def test_extra_adds_to_the_shared_rules(self) -> None:
+        shared = {"brands": ["A"], "categories": {"gpu": {"says": ["x"], "requires": {"r": "1"}}}}
+        out = scrape._extend(shared, {"brands": ["B"],
+                                      "categories": {"gpu": {"says": ["y"]}}})
+        self.assertEqual((out["brands"], out["categories"]["gpu"]["says"]), (["A", "B"], ["x", "y"]))
+        self.assertEqual(out["categories"]["gpu"]["requires"], {"r": "1"})
+        self.assertEqual(shared["brands"], ["A"])
+
+    def test_your_own_classify_file_applies_and_a_broken_one_is_ignored(self) -> None:
+        folder = scrape.user_rules_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        mine = folder / "classify.json"
+        self.addCleanup(lambda: mine.unlink(missing_ok=True))
+        mine.write_text(json.dumps({"brands": ["Only"]}), encoding="utf-8")
+        self.assertEqual(scrape.load_rules("gjirafa50")["classify"]["brands"], ["Only"])
+        mine.write_text(json.dumps({"categories": {"gpu": {"says": ["("]}}}), encoding="utf-8")
+        with self.assertLogs("nandtrack", "ERROR"):
+            rules = scrape.load_rules("gjirafa50")
+        self.assertEqual(rules["classify"], RULES["classify"])
+
+
 class SampleTests(unittest.TestCase):
     """Every listing tile saved on 2026-12-15. A rule change that moves these
     numbers should be a deliberate one: update them with the reason."""

@@ -11,6 +11,11 @@
   G.Skill T5 Neo / Zeta R5, Samsung M393/M386/M321…, Micron, SK hynix, HPE
   -B21) and set aside; `recheck` now takes a set-aside product out of its
   category, which it previously left in place.
+- Groundwork for a second shop, with nothing to see yet: shops are crawled one
+  after another, each with its own index, and a category's index gives every
+  shop the same weight. With Gjirafa50 alone every figure is unchanged. The
+  classification rules moved from `rules/gjirafa50.json` to
+  `rules/classify.json`; an override you wrote for the old place still works.
 
 ## v2.1.1
 

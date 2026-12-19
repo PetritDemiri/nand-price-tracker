@@ -102,7 +102,7 @@ page read in between, so the watchlist stays fresh.
 The shop's categories are mixed: the "memory" listing has laptop batteries and
 a washing machine in it. So a product's category is decided **by its name
 alone**, never by the listing it came from, with rules kept as data in
-`nandtrack/rules/gjirafa50.json`:
+`nandtrack/rules/classify.json`:
 
 - a name that says what it is (`Memorie RAM ... DDR5`, `Kartelë grafike ... RTX
   5070`, `Disk SSD ... M.2 NVMe`) goes in that category, with brand, capacity,
@@ -322,7 +322,8 @@ nandtrack/
   recheck.py            deliberate re-filing of categorised products, counted first
   autostart.py          start with Windows (the per-user Run key)
   scrape.py             rule-driven extraction: loads rules, logs every miss
-  rules/gjirafa50.json  Gjirafa50 pages, listings and classification rules (data, overridable)
+  rules/gjirafa50.json  Gjirafa50 pages and listings (data, overridable)
+  rules/classify.json   what product names mean, the same for every shop (data, overridable)
   sources.py            product-page polling and the plug-in point for other sources
   fetcher.py            QThread worker: polls on a timer, carries crawls forward
   analytics.py          what each view shows: product stats, the chained index, the bill

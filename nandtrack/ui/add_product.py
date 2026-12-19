@@ -16,7 +16,9 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QFormLayout, QGroupBox, QLabel, QLineEdit, QSpinBox,
                                QVBoxLayout, QWidget)
 
+from .. import scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
+from ..config import FIRST_SHOP
 from ..db import Database
 from ..sources import write_rule
 
@@ -98,7 +100,7 @@ class AddProductDialog(QDialog):
         live_form.addRow("Product page", self.url)
         live_form.addRow("Price element", self.selector)
         live_hint = QLabel("Saved into sources.json. Leave the price element empty for a "
-                           "Gjirafa50 page: the app knows how to read those. Turn on live "
+                           f"{scrape.shop_name(FIRST_SHOP)} page: the app knows how to read those. Turn on live "
                            "sources in Settings for it to be read.")
         live_hint.setObjectName("CardFoot")
         live_hint.setWordWrap(True)
@@ -163,7 +165,8 @@ class AddProductDialog(QDialog):
             return
         self.preview.setText(
             "It shows no price until its shop page reports one: give the page and "
-            "turn on live sources in Settings. Products Gjirafa50 lists don't need "
+            "turn on live sources in Settings. Products "
+            f"{scrape.shop_name(FIRST_SHOP)} lists don't need "
             "adding; shop discovery finds them.")
 
     def _accept(self) -> None:

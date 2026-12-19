@@ -38,6 +38,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.parse import urljoin, urlparse
@@ -48,6 +49,7 @@ log = logging.getLogger("nandtrack.scrape")
 
 UNKNOWN = "unknown"
 SCHEMA = 1
+CLASSIFY_FILE = "classify.json"
 
 _TYPES = {"text", "price", "url", "enum"}
 _MISSING = {"fail", "warn", "ok"}
@@ -100,6 +102,20 @@ def _merge(base: Dict, patch: Dict) -> Dict:
     for key, value in patch.items():
         if isinstance(value, dict) and isinstance(out.get(key), dict):
             out[key] = _merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def _extend(base: Dict, extra: Dict) -> Dict:
+    """Like _merge, but a list adds to the list it meets instead of replacing it."""
+    out = copy.deepcopy(base)
+    for key, value in extra.items():
+        mine = out.get(key)
+        if isinstance(value, dict) and isinstance(mine, dict):
+            out[key] = _extend(mine, value)
+        elif isinstance(value, list) and isinstance(mine, list):
+            out[key] = mine + copy.deepcopy(value)
         else:
             out[key] = copy.deepcopy(value)
     return out
@@ -176,8 +192,30 @@ def _read_json(path: Path) -> Dict:
     return data
 
 
+def _shared_classify() -> Dict:
+    """What product names mean: classify.json, the same for every shop, with
+    the user's own classify.json merged over it (a broken one is ignored)."""
+    from . import classify                        # pure; imports nothing of ours
+    from .catalog import CATEGORIES
+    shipped = _read_json(bundled_rules_dir() / CLASSIFY_FILE)
+    override = user_rules_dir() / CLASSIFY_FILE
+    if not override.exists():
+        return shipped
+    try:
+        merged = _merge(shipped, _read_json(override))
+        classify.build({"classify": merged}, set(CATEGORIES))
+    except (OSError, ValueError) as exc:
+        log.error("ignoring rules override %s - %s. Using the shipped rules.", override, exc)
+        return shipped
+    log.info("classification rules override in effect from %s", override)
+    return merged
+
+
 def load_rules(retailer: str) -> Dict:
     """Shipped rules for a retailer, with the user's override merged on top.
+
+    `classify` is the shared classify.json plus the shop's own `classify_extra`;
+    an override may patch `classify` as if it were in the shop's file.
 
     A broken override is reported and ignored rather than allowed to take the
     retailer offline; the shipped rules are used instead.
@@ -187,6 +225,7 @@ def load_rules(retailer: str) -> Dict:
         raise RulesError(f"no rules ship for {retailer!r}")
     try:
         base = _read_json(bundled)
+        base["classify"] = _extend(_shared_classify(), base.get("classify_extra") or {})
         validate(base)
     except (OSError, ValueError) as exc:
         raise RulesError(f"shipped rules for {retailer!r} are unreadable: {exc}") from None
@@ -204,6 +243,36 @@ def load_rules(retailer: str) -> Dict:
     merged["_override"] = str(override)
     log.info("%s: rules override in effect from %s", retailer, override)
     return merged
+
+
+@dataclass(frozen=True)
+class Shop:
+    key: str                     # 'gjirafa50': names its rules, crawls and prices
+    name: str                    # 'Gjirafa50': what the app calls it
+
+
+def shops() -> List[Shop]:
+    """The shops the app can crawl - every shipped rules file with a `discovery`
+    section - in the order they are crawled and shown."""
+    return list(_shops_in(bundled_rules_dir()))
+
+
+@lru_cache(maxsize=None)
+def _shops_in(folder: Path) -> Tuple[Shop, ...]:
+    found = []
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            data = _read_json(path)
+        except (OSError, ValueError):
+            continue
+        if data.get("retailer") and "discovery" in data:
+            key = str(data["retailer"])
+            found.append((data.get("order", 100), key, str(data.get("display_name") or key)))
+    return tuple(Shop(key, name) for _, key, name in sorted(found))
+
+
+def shop_name(key: str) -> str:
+    return next((s.name for s in shops() if s.key == key), key)
 
 
 def known_adapters() -> Dict[str, str]:

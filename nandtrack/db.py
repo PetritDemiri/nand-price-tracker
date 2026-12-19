@@ -817,15 +817,16 @@ class Database:
             "SELECT shop, stamp FROM crawls WHERE state='done' AND complete=1 "
             "ORDER BY stamp")]
 
-    def crawl_prices(self, category: Optional[str] = None,
+    def crawl_prices(self, shop: str, category: Optional[str] = None,
                      product_ids: Optional[Sequence[int]] = None) -> dict:
         """stamp -> {product_id: (cheapest price, in_stock)} for what each
-        complete crawl recorded, in one category or for the given products.
+        complete crawl of one shop recorded, in one category or for the given
+        products. Two shops' crawls can share a stamp, so they never mix here.
 
         Only the crawl's own rows count (its shop, its stamp): a product page
         read at another moment is not part of any crawl.
         """
-        where, args = [], []
+        where, args = ["c.shop = ?"], [shop]
         if category is not None:
             where.append("p.category = ?")
             args.append(category)

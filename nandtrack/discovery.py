@@ -47,7 +47,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional, Pattern, Tuple
+from functools import partial
+from typing import Callable, Collection, Dict, List, Optional, Pattern, Sequence, Tuple
 from urllib.parse import urlencode
 
 from . import classify, scrape
@@ -191,6 +192,7 @@ class RunResult:
     complete: bool               # ... and every feed was read in full and sane
     requests: int                # made by this run
     stopped: str = ""            # why this run ended before the crawl did
+    unreachable: bool = False    # ... because a page could not be fetched
     report: Dict = field(default_factory=dict)
 
 
@@ -318,6 +320,7 @@ class Crawler:
                 if cursor["attempts"] < self.cfg.page_attempts:
                     save()
                     result.stopped = f"{url} could not be fetched; retrying on the next run"
+                    result.unreachable = True
                     break
                 _fail(entry, f"page {cursor['page']}: not fetched - {exc}")
                 self._next_page(cursor, entry)
@@ -579,6 +582,42 @@ def run_due(db: Database, *, budget_seconds: Optional[float] = None,
             return None
         crawler.start(kind)
     return crawler.run(budget_seconds=budget_seconds, cancel=cancel, on_page=on_page)
+
+
+def run_shops(db: Database, shops: Sequence[str], *, budget_seconds: Optional[float] = None,
+              cancel: Optional[threading.Event] = None, force: Collection[str] = (),
+              make: Callable[..., Crawler] = Crawler,
+              on_page: Optional[Callable[[Crawler, bool], None]] = None,
+              clock: Callable[[], float] = time.monotonic
+              ) -> List[Tuple[str, Optional[Crawler], Optional[RunResult]]]:
+    """One step of every shop's schedule, one shop after another within one
+    budget. A crawl already running is carried on before another shop's starts;
+    otherwise the given order holds. A shop that can't be reached or fails
+    doesn't hold the others up. `force` names shops to crawl even if nothing is
+    due. Returns (shop, crawler, result) for each shop
+    that had something to do; a crawl that raised has no result."""
+    started = clock()
+    out: List[Tuple[str, Optional[Crawler], Optional[RunResult]]] = []
+    for shop in sorted(shops, key=lambda s: db.running_crawl(s) is None):
+        left = None if budget_seconds is None else budget_seconds - (clock() - started)
+        if out and left is not None and left <= 0 or cancel is not None and cancel.is_set():
+            break
+        crawler = None
+        try:
+            crawler = make(db, retailer=shop)
+            result = run_due(db, budget_seconds=left, cancel=cancel, force=shop in force,
+                             crawler=crawler,
+                             on_page=on_page and partial(on_page, crawler))
+        except Exception:                                  # noqa: BLE001
+            log.exception("%s: the crawl could not run", shop)
+            out.append((shop, crawler, None))
+            continue
+        if result is None:
+            continue
+        out.append((shop, crawler, result))
+        if not result.finished and not result.unreachable:
+            break                                          # out of time, or stopped
+    return out
 
 
 # What a feed holds, in words, for progress lines; a feed not here shows its name.

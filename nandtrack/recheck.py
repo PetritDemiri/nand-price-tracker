@@ -110,7 +110,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     db = Database()
-    moves = plan(db)
+    by_shop = {shop.key: plan(db, shop.key) for shop in scrape.shops()}
+    moves: Dict[Tuple[str, str], List[Move]] = defaultdict(list)
+    for found in by_shop.values():
+        for key, items in found.items():
+            moves[key] += items
     if not moves:
         print("Every categorised product is where today's rules would put it.")
         return 0
@@ -129,12 +133,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if len(key) != 2 or key not in moves:
             print(f"\nNo such move listed: {spec}", file=sys.stderr)
             return 2
-        wanted += moves[key]
+        wanted.append(key)
     if not wanted:
         print("\nNothing changed. Apply a move with --apply FROM:TO.")
         return 0
     saved = backup(db)
-    changed = apply(db, wanted)
+    changed = sum(apply(db, [m for key in dict.fromkeys(wanted) for m in found.get(key, [])],
+                        shop) for shop, found in by_shop.items())
     print(f"\nMoved {changed} product(s). The database before: {saved}")
     return 0
 

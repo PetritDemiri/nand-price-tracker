@@ -37,10 +37,11 @@ class TempDb(unittest.TestCase):
     def tearDown(self) -> None:
         self.db.close()
 
-    def product(self, sku: str, category: str = "nvme_ssd", name: str = "") -> int:
+    def product(self, sku: str, category: str = "nvme_ssd", name: str = "",
+                shop: str = "gjirafa50") -> int:
         self._shop_ids += 1
         return self.db.add_discovered({
-            "shop": "gjirafa50", "shop_id": str(self._shop_ids), "sku": sku,
+            "shop": shop, "shop_id": str(self._shop_ids), "sku": sku,
             "name": name or sku.upper(), "url": f"https://x/{sku}", "category": category,
             "brand": "B", "capacity_gb": 1000, "form_factor": "M.2", "interface": "PCIe",
             "seen": iso(T0), "review_reason": None})
@@ -49,11 +50,11 @@ class TempDb(unittest.TestCase):
         return next(s for s in analytics.product_stats(self.db) if s.id == pid)
 
     def crawl(self, when: datetime, prices: dict, complete: bool = True,
-              in_stock: bool = True) -> None:
+              in_stock: bool = True, shop: str = "gjirafa50") -> None:
         """A finished crawl that recorded these {product_id: price}."""
         stamp = iso(when)
-        crawl_id = self.db.start_crawl("gjirafa50", "daily", stamp, "{}")
-        self.db.insert_prices([(pid, stamp, price, "gjirafa50", in_stock)
+        crawl_id = self.db.start_crawl(shop, "daily", stamp, "{}")
+        self.db.insert_prices([(pid, stamp, price, shop, in_stock)
                                for pid, price in prices.items()])
         self.db.end_crawl(crawl_id, "done", complete, stamp, "{}")
 
@@ -254,6 +255,95 @@ class NoPerProductModelTests(unittest.TestCase):
 
 
 # -- the memory bill ----------------------------------------------------------------
+class CombineIndexTests(unittest.TestCase):
+    """Several shops' indexes in one, each weighing the same."""
+
+    @staticmethod
+    def series(*points):
+        return [IndexPoint(day(0) + timedelta(days=d), v, 12) for d, v in points]
+
+    def combine(self, **shops):
+        return analytics.combine_indexes(shops)
+
+    def test_one_shop_is_its_own_index_to_the_last_digit(self) -> None:
+        a = self.series((0, 100.0), (0.1, 100.0441), (1, 100.2117), (30, 91.3))
+        self.assertEqual(self.combine(a=a), a)
+        self.assertEqual(self.combine(), [])
+
+    def test_shops_weigh_the_same(self) -> None:
+        out = self.combine(a=self.series((0, 100), (1, 121)), b=self.series((0.01, 100), (1.01, 100)))
+        self.assertAlmostEqual(out[-1].value, 110.0)                 # sqrt(1.21 * 1.00)
+
+    def test_one_round_is_one_point(self) -> None:
+        out = self.combine(a=self.series((0, 100), (1, 110)), b=self.series((0.01, 100), (1.01, 110)))
+        self.assertEqual([p.when for p in out], [day(0) + timedelta(days=d) for d in (0.01, 1.01)])
+        self.assertAlmostEqual(out[-1].value, 110.0)
+        self.assertEqual(out[-1].matched, 24)
+
+    def test_a_shop_joins_without_a_jump_or_a_rebase(self) -> None:
+        a = self.series((0, 100), (1, 150), (2, 150), (3, 150))
+        out = self.combine(a=a, b=self.series((2.01, 100), (3.01, 100)))
+        self.assertEqual([round(p.value, 9) for p in out], [100, 150, 150, 150])
+
+    def test_a_missed_day_is_made_up_not_counted_twice(self) -> None:
+        # Both shops rise 2 % a day; b misses day 1 and reports 4.04 % on day 2.
+        out = self.combine(a=self.series((0, 100), (1, 102), (2, 104.04)),
+                           b=self.series((0.01, 100), (2.01, 104.04)))
+        self.assertAlmostEqual(out[1].value, 100 * 1.02 ** 0.5)
+        self.assertAlmostEqual(out[-1].value, 104.04)
+
+    def test_a_shop_gone_quiet_stops_holding_the_others_back(self) -> None:
+        a = self.series(*[(d, 100 + d) for d in range(0, 21)])
+        out = self.combine(a=a, b=self.series((0.01, 100), (20.5, 500)))
+        at = {round((p.when - day(0)).total_seconds() / 86400): p.value for p in out}
+        self.assertAlmostEqual(at[10] / at[9], 110 / 109)            # a alone again
+        self.assertAlmostEqual(out[-1].value, out[-2].value)         # b back: no jump
+
+    def test_the_app_closed_for_weeks_is_a_gap_for_both_not_a_restart(self) -> None:
+        out = self.combine(a=self.series((0, 100), (30, 120)), b=self.series((0.01, 100), (30.01, 120)))
+        self.assertAlmostEqual(out[-1].value, 120.0)
+
+
+class TwoShopTests(TempDb):
+    """Two shops' crawls in one database: neither hides the other."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.a = [self.product(f"a{i}") for i in range(12)]
+        self.b = [self.product(f"b{i}", shop="other") for i in range(12)]
+
+    def both(self, when, a: float, b: float, apart: timedelta = timedelta(minutes=5)) -> None:
+        self.crawl(when, {p: 100.0 * a for p in self.a})
+        self.crawl(when + apart, {p: 80.0 * b for p in self.b}, shop="other")
+
+    def test_interleaved_crawls_chain_shop_by_shop(self) -> None:
+        self.both(day(0), 1, 1)
+        self.both(day(1), 1.21, 1)
+        by_shop = analytics.shop_indexes(self.db, "nvme_ssd")
+        self.assertEqual({s: round(p[-1].value, 9) for s, p in by_shop.items()},
+                         {"gjirafa50": 121.0, "other": 100.0})
+        self.assertAlmostEqual(analytics.real_index(self.db, "nvme_ssd")[-1].value, 110.0)
+
+    def test_crawls_sharing_a_stamp_do_not_mix(self) -> None:
+        self.both(day(0), 1, 1, apart=timedelta(0))
+        self.both(day(1), 1.21, 1, apart=timedelta(0))
+        self.assertEqual([p.matched for p in analytics.shop_indexes(self.db, "nvme_ssd")["other"]],
+                         [12, 12])
+
+    def test_the_bill_takes_the_cheapest_at_any_shop(self) -> None:
+        kit = self.product("k", "ram", "Memorie Kingston Fury 32GB (2x16GB) DDR5 6000MHz CL30")
+        gpu = self.product("g", "gpu", "Kartelë grafike MSI GeForce RTX 5070 12GB GDDR7")
+        mine = self.product("n", "nvme_ssd", "SSD Samsung 990 EVO Plus 2TB M.2 NVMe")
+        theirs = self.product("m", "nvme_ssd", "SSD Kingston NV3 2TB M.2 NVMe", shop="other")
+        self.crawl(day(0), {theirs: 150.0}, shop="other")
+        self.crawl(day(0) + timedelta(minutes=5), {kit: 300.0, gpu: 700.0, mine: 200.0})
+        bill = analytics.memory_bill(self.db)
+        self.assertEqual((bill.total, bill.lines[1].product_id), (1150.0, theirs))
+        # A shop's prices are not used once they are over a week behind the other's.
+        self.crawl(day(9), {kit: 300.0, gpu: 700.0, mine: 200.0})
+        self.assertEqual(analytics.memory_bill(self.db).total, 1200.0)
+
+
 class MemoryBillTests(TempDb):
     def setUp(self) -> None:
         super().setUp()

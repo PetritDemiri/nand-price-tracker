@@ -67,6 +67,7 @@ class MainWindow(QMainWindow):
         self._last_poll: Optional[datetime] = db.last_ts()
         self._quitting = False
         self._crawl_progress = ""
+        self._crawling = ""              # the shop being crawled, by name
 
         self.setWindowTitle(f"{APP_NAME} \u2014 {APP_TAGLINE}")
         self.setWindowIcon(app_icon())
@@ -148,7 +149,7 @@ class MainWindow(QMainWindow):
         brand.setSpacing(1)
         mark = QLabel(APP_NAME)
         mark.setObjectName("WordMark")
-        sub = QLabel("real prices from Gjirafa50")
+        sub = QLabel(f"real prices from {self.settings.shops_label()}")
         sub.setObjectName("WordMarkSub")
         sub.setWordWrap(True)
         brand.addWidget(mark)
@@ -294,9 +295,10 @@ class MainWindow(QMainWindow):
         self.settings_view.set_discovery(True)
         self.dashboard.refresh()
         self._crawl_now()
-        self.flash("Crawling Gjirafa50 - progress shows in the status bar")
+        self.flash(f"Crawling {self.settings.shops_label()} - progress shows in the status bar")
 
-    def _on_crawl_progress(self, text: str) -> None:
+    def _on_crawl_progress(self, shop: str, text: str) -> None:
+        self._crawling = shop
         self._crawl_progress = text
         self.dashboard.set_crawl_progress(text)
         self._update_status()
@@ -356,7 +358,7 @@ class MainWindow(QMainWindow):
         detail = getattr(self, "_status_detail", "")
         source = getattr(self, "_source_label", "") or "no live sources"
         if state == "checking":
-            self.status_text.setText(f"Crawling Gjirafa50 \u2014 {self._crawl_progress}"
+            self.status_text.setText(f"Crawling {self._crawling} \u2014 {self._crawl_progress}"
                                      if self._crawl_progress else "Checking prices\u2026")
             return
         if self._last_poll:

@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, 
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QHeaderView)
 
-from .. import marketdata
-from ..config import CURRENCIES
+from .. import marketdata, scrape
+from ..config import CURRENCIES, FIRST_SHOP
 from ..marketdata import DEFAULT_FRED_SERIES
 from ..paths import data_dir, sources_path
 from ..sources import HttpSource
@@ -168,11 +168,12 @@ class SettingsView(QWidget):
 
     def _discovery_group(self) -> QGroupBox:
         box = QGroupBox("Shop discovery")
+        shop = scrape.shop_name(FIRST_SHOP)
         layout = QVBoxLayout(box)
         layout.setSpacing(9)
 
         explain = QLabel(
-            "Find what Gjirafa50 sells from its own category pages, and record a real "
+            f"Find what {shop} sells from its own category pages, and record a real "
             "price for every product on each crawl. Once a day the app reads the "
             "in-stock pages (about 60 page loads, 3 minutes); once a week it reads every "
             "page (about 260 page loads, 15 minutes), which is how it learns what is out "
@@ -183,8 +184,8 @@ class SettingsView(QWidget):
         explain.setWordWrap(True)
         layout.addWidget(explain)
 
-        self.discovery = QCheckBox("Track what Gjirafa50 sells")
-        self.discovery.setChecked(self.settings.discovery)
+        self.discovery = QCheckBox(f"Track what {shop} sells")
+        self.discovery.setChecked(self.settings.tracks(FIRST_SHOP))
         self.discovery.toggled.connect(self._save)
         layout.addWidget(self.discovery)
 
@@ -210,13 +211,13 @@ class SettingsView(QWidget):
 
     def _crawl_now(self) -> None:
         self.crawl_requested.emit()
-        self.notice.emit("Crawling Gjirafa50 - progress shows in the status bar")
+        self.notice.emit(f"Crawling {self.settings.shops_label()} - progress shows in the status bar")
 
     def refresh_crawl_status(self) -> None:
         if not hasattr(self, "crawl_status"):
             return
         self.crawl_button.setEnabled(self.discovery.isChecked())
-        rows = self.db.crawls("gjirafa50", limit=1)
+        rows = self.db.crawls(FIRST_SHOP, limit=1)
         if not rows:
             self.crawl_status.setText("Never crawled.")
             return
@@ -234,7 +235,7 @@ class SettingsView(QWidget):
 
         explain = QLabel(
             "Every price in the app is one a shop reported. Shop discovery covers what "
-            "Gjirafa50 lists; for a product it doesn't, write its page into a "
+            f"{scrape.shop_name(FIRST_SHOP)} lists; for a product it doesn't, write its page into a "
             "sources.json file and it is read at each check."
         )
         explain.setObjectName("CardFoot")
@@ -486,7 +487,7 @@ class SettingsView(QWidget):
         s.notify_threshold_pct = float(self.threshold.value())
         s.use_live_sources = self.live.isChecked()
         if hasattr(self, "discovery"):
-            s.discovery = self.discovery.isChecked()
+            s.track(FIRST_SHOP, self.discovery.isChecked())
         if hasattr(self, "index_provider"):
             s.index_provider = self.index_provider.currentData()
             s.fred_api_key = self.fred_key.text().strip()
