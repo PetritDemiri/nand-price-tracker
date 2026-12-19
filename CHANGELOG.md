@@ -1,45 +1,60 @@
 # Changelog
 
-## Unreleased
+## v2.2.0
 
-- Only one copy runs per data folder. Starting a second brings the first one's
-  window up and exits; two copies would crawl everything twice and count each
-  absent product twice. If Windows starts the second, it just exits.
-- The app says when delisting has stopped, because full crawls meet repeated
-  products or can't be read in full: in Settings with the reason, and in the
-  status bar from the second such crawl in a row.
-- A second shop, **Foleja**. It is off until you switch it on in Settings, where
-  each shop now has its own switch, crawl cost and last crawl. Category views
-  and the review list have a Shop column, category views a shop filter, and
-  every "cheapest" names its shop. With both on, a category's index combines
-  them, each weighing the same, and a button per shop adds its own as thin
-  lines. Foleja's public prices are recorded, never its members' prices.
+A second shop, weekly crawls that no longer miss products, and a way to change
+your mind about a product's category.
+
+### Foleja, and more than one shop
+- **Foleja** can be tracked beside Gjirafa50. It is off until you switch it on
+  in Settings → Shop discovery, where each shop now has its own switch, crawl
+  cost and last crawl. Its public prices are recorded, never its members'
+  prices. It has no in-stock filter, so it is read in full once a day: about 50
+  page loads, 3 minutes.
+- **Shop column** in category views, the watchlist and the review list, and a
+  shop filter in category views. Every "cheapest" names its shop. The same
+  product at two shops stays two rows, each with its own history.
+- **One index across the shops**: with both on, a category's index combines
+  them, each weighing the same, and a button per shop adds its own index as
+  thin lines. With Gjirafa50 alone every figure is as before.
 - A shop not heard from for over a week no longer counts as the cheapest.
+- Shops are crawled one after another; one that can't be reached doesn't hold
+  up the other.
+- The classification rules moved from `rules/gjirafa50.json` to
+  `rules/classify.json`, shared by every shop. An override you wrote for the old
+  place still works.
+
+### Crawling
+- **Skipped products fixed**: the weekly crawl missed about 20 products each
+  time. In Gjirafa50's default order the pages of its long lists overlap, so
+  some products came twice and others not at all. Crawls now read newest
+  first, which read every list without a repeat.
+- A crawl that still meets a product on two pages no longer counts towards
+  delisting, since it may have missed others.
+- **Delisting warning**: when full crawls can't count what is gone, because of
+  repeats or lists not read in full, Settings says so with the reason, and the
+  status bar does from the second such crawl in a row.
+- A price like "80 00" is refused instead of being read as 8000.
+
+### Categories
+- **Move to…** in category views and the watchlist: put selected products in
+  another category or set them aside, whether the rules or you placed them. It
+  is kept as your decision, so no crawl or recheck moves them back. A product
+  set aside by mistake can be put in a category straight from the review list's
+  Set aside view.
+- **Server and workstation memory by part number** (Kingston KSM, G.Skill T5
+  Neo / Zeta R5, Samsung M393/M386/M321…, Micron, SK hynix, HPE -B21) is set
+  aside even when the name doesn't say "server".
+- **Recheck fix**: `python -m nandtrack.recheck` now takes a product it sets
+  aside out of its category; it used to leave it there.
+
+### The app
+- **One copy per data folder**: starting a second brings up the first one's
+  window and exits. Two copies would crawl everything twice and count each
+  absent product twice. If Windows starts the second, it just exits.
 - Products with the same name no longer replace each other in the chart.
-- Category views fit the default window: the filters and buttons have a row each.
-- Fixed: the weekly crawl missed about 20 products each time. In Gjirafa50's
-  default order the pages of its long lists overlap, so some products came
-  twice and as many not at all. Crawls now read newest first, which doesn't
-  overlap, and a crawl that does meet repeats no longer counts towards
-  delisting.
-- **Move to…** in every category view: put selected products in another
-  category or set them aside - rule-placed or reviewed alike. The result is
-  recorded as your decision, so no crawl or recheck moves them back. A product
-  set aside by mistake can be put in a category directly from the review
-  list's Set aside view.
-- Server and workstation memory recognised by part number (Kingston KSM,
-  G.Skill T5 Neo / Zeta R5, Samsung M393/M386/M321…, Micron, SK hynix, HPE
-  -B21) and set aside; `recheck` now takes a set-aside product out of its
-  category, which it previously left in place.
-- Groundwork for a second shop, with nothing to see yet: shops are crawled one
-  after another, each with its own index, and a category's index gives every
-  shop the same weight. With Gjirafa50 alone every figure is unchanged. The
-  classification rules moved from `rules/gjirafa50.json` to
-  `rules/classify.json`; an override you wrote for the old place still works.
-- The rules can now describe a shop built differently from Gjirafa50: prices
-  split into euros and cents, stock shown on the tile, no in-stock filter (every
-  crawl is then a daily full one), and a page count taken from the pager. A
-  price like "80 00" is now refused instead of being read as 8000.
+- Category views fit the default window: filters and buttons have a row each.
+- Bringing the window up from the notification area keeps it maximised.
 
 ## v2.1.1
 
