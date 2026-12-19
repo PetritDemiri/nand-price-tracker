@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Only one copy runs per data folder. Starting a second brings the first one's
+  window up and exits; two copies would crawl everything twice and count each
+  absent product twice. If Windows starts the second, it just exits.
+- The app says when delisting has stopped, because full crawls meet repeated
+  products or can't be read in full: in Settings with the reason, and in the
+  status bar from the second such crawl in a row.
+- Rules for a second shop, Foleja. Off, and not yet in Settings: its prices
+  would show without the shop's name until the views have a Shop column.
 - Fixed: the weekly crawl missed about 20 products each time. In Gjirafa50's
   default order the pages of its long lists overlap, so some products came
   twice and as many not at all. Crawls now read newest first, which doesn't

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout,
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout,
                                QWidget)
 
-from .. import APP_NAME, APP_TAGLINE, VERSION, alerts
+from .. import APP_NAME, APP_TAGLINE, VERSION, alerts, discovery, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..config import Settings
 from ..db import Database
@@ -68,6 +68,7 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self._crawl_progress = ""
         self._crawling = ""              # the shop being crawled, by name
+        self._delisting_note = ""        # shops where nothing is delisted any more
 
         self.setWindowTitle(f"{APP_NAME} \u2014 {APP_TAGLINE}")
         self.setWindowIcon(app_icon())
@@ -79,6 +80,7 @@ class MainWindow(QMainWindow):
         self.apply_theme(settings.theme, refresh=False)
         self.refresh_all()
         self._update_review_count()
+        self._check_delisting()
         self._start_fetching()
 
         self._clock = QTimer(self)
@@ -232,7 +234,7 @@ class MainWindow(QMainWindow):
         self.tray.setToolTip(APP_NAME)
         menu = QMenu()
         show = QAction("Open NANDTrack", self)
-        show.triggered.connect(self._restore_window)
+        show.triggered.connect(self.restore)
         check = QAction("Check prices now", self)
         check.triggered.connect(self._manual_poll)
         quit_action = QAction("Quit", self)
@@ -243,7 +245,7 @@ class MainWindow(QMainWindow):
         menu.addAction(quit_action)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(
-            lambda reason: self._restore_window()
+            lambda reason: self.restore()
             if reason == QSystemTrayIcon.Trigger else None)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
@@ -307,6 +309,16 @@ class MainWindow(QMainWindow):
         self.refresh_all()
         self.settings_view.refresh_crawl_status()
         self._update_review_count()
+        self._check_delisting()
+
+    def _check_delisting(self) -> None:
+        """One full crawl that counts no absences can be chance; two in a row
+        means delisting has stopped. Settings says why, from the first on."""
+        paused = [scrape.shop_name(s) for s in self.settings.tracked_shops()
+                  if discovery.delisting_paused(self.db, s)[0] >= 2]
+        self._delisting_note = (f"Delisting paused at {' and '.join(paused)} - see Settings"
+                                if paused else "")
+        self._update_status()
 
     def _on_reviewed(self) -> None:
         self._update_review_count()
@@ -372,6 +384,8 @@ class MainWindow(QMainWindow):
                f"{self.settings.poll_minutes} min"
         if state == "error" and detail:
             text = f"Last updated {when} \u00b7 {detail}"
+        if self._delisting_note:
+            text += f" \u00b7 {self._delisting_note}"
         self.status_text.setText(text)
 
     def flash(self, message: str) -> None:
@@ -394,7 +408,7 @@ class MainWindow(QMainWindow):
 
     def _on_settings_changed(self) -> None:
         self.fetcher.apply_settings(self.settings.poll_seconds, self.settings.use_live_sources)
-        self._update_status()
+        self._check_delisting()
 
     # -- theming ----------------------------------------------------------
     def apply_theme(self, theme: str, refresh: bool = True) -> None:
@@ -412,8 +426,10 @@ class MainWindow(QMainWindow):
         self.themed.emit(theme)
 
     # -- window lifecycle -------------------------------------------------
-    def _restore_window(self) -> None:
-        self.showNormal()
+    def restore(self) -> None:
+        """Bring the window up from the tray or the taskbar, maximised if it was."""
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
         self.raise_()
         self.activateWindow()
 

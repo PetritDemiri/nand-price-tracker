@@ -141,6 +141,10 @@ pages that overlap can also leave a product out. Gjirafa50's default order
 does this in its long lists, so the crawler asks for newest first, which
 doesn't.
 
+While full crawls count no absences, for either reason, nothing is ever
+delisted. Settings says so under the last crawl, with the reason, from the
+first such crawl on; from the second in a row the status bar does too.
+
 ---
 
 ## The price index
@@ -326,8 +330,10 @@ nandtrack/
   review.py             your verdicts on unclassified products
   recheck.py            deliberate re-filing of categorised products, counted first
   autostart.py          start with Windows (the per-user Run key)
+  single.py             one running copy per data folder; a second raises the first
   scrape.py             rule-driven extraction: loads rules, logs every miss
   rules/gjirafa50.json  Gjirafa50 pages and listings (data, overridable)
+  rules/foleja.json     Foleja's, ready but off: there is no switch for it in the app yet
   rules/classify.json   what product names mean, the same for every shop (data, overridable)
   sources.py            product-page polling and the plug-in point for other sources
   fetcher.py            QThread worker: polls on a timer, carries crawls forward

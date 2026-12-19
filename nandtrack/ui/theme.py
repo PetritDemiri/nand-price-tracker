@@ -121,6 +121,7 @@ QToolTip {{
 #CardTitle {{ color: {c['ink_dim']}; font-size: 12.5px; }}
 #CardValue {{ font-family: {NUM_FONT}; font-size: 26px; font-weight: 600; }}
 #CardFoot {{ color: {c['ink_faint']}; font-size: 11.5px; }}
+#Warning {{ color: {c['rise']}; font-size: 11.5px; }}
 #Heading {{ font-size: 19px; font-weight: 650; }}
 #SubHeading {{ color: {c['ink_dim']}; font-size: 12.5px; }}
 #Numeral {{ font-family: {NUM_FONT}; }}

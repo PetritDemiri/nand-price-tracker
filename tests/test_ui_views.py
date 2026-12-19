@@ -6,11 +6,12 @@ Needs Qt: runs offscreen, and skips if PySide6 is not installed.
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
@@ -322,6 +323,83 @@ class CatchUpTests(ViewTest):
         worker = FetchWorker(self.db.path, 600, False, self.settings, first_round_ms=60_000)
         self.assertEqual(worker._first_round_ms, 60_000)
         self.assertEqual(FetchWorker(self.db.path, 600, False)._first_round_ms, 1200)
+
+
+class DelistingNoteTests(ViewTest):
+    """Delisting that has stopped says so: in Settings at once, in the status
+    bar from the second full crawl in a row."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.settings.track("gjirafa50", True)
+        self.day = 0
+
+    def full(self, repeats: int = 0, complete: bool = True, counted: bool = False) -> None:
+        self.day += 7
+        stamp = iso(NOW + timedelta(days=self.day))
+        report = {"all/ram": {"complete": complete, "repeats": repeats},
+                  "absent": 3 if counted else None}
+        self.db.end_crawl(self.db.start_crawl("gjirafa50", "weekly", stamp, "{}"),
+                          "done", complete, stamp, json.dumps(report))
+
+    def daily(self) -> None:
+        stamp = iso(NOW + timedelta(days=self.day, hours=20))
+        self.db.end_crawl(self.db.start_crawl("gjirafa50", "daily", stamp, "{}"), "done", True,
+                          stamp, json.dumps({"in_stock/ram": {"complete": True}}))
+
+    def note(self) -> str:
+        from nandtrack.ui.settings_view import SettingsView
+        view = SettingsView(self.db, self.settings)
+        self.assertEqual(view.delisting_note.isHidden(), not view.delisting_note.text())
+        return view.delisting_note.text()
+
+    def window(self):
+        from unittest import mock
+        from nandtrack.ui.main_window import MainWindow
+        with mock.patch.object(MainWindow, "_start_fetching"):
+            window = MainWindow(self.db, self.settings)
+        self.addCleanup(window.deleteLater)
+        window.tray.hide()
+        window._clock.stop()
+        return window
+
+    def status(self) -> str:
+        return self.window().status_text.text()
+
+    def test_restoring_the_window_keeps_it_maximised(self) -> None:
+        from PySide6.QtCore import Qt
+        window = self.window()
+        window.setWindowState(Qt.WindowMaximized | Qt.WindowMinimized)
+        self.assertFalse(window.isVisible())
+        window.restore()
+        self.assertTrue(window.isVisible())
+        self.assertEqual((window.isMaximized(), window.isMinimized()), (True, False))
+        window.hide()
+
+    def test_quiet_while_absences_are_counted(self) -> None:
+        self.assertEqual(self.note(), "")
+        self.full(counted=True)
+        self.assertEqual(self.note(), "")
+
+    def test_one_then_two_then_cleared(self) -> None:
+        self.full(counted=True)
+        self.full(repeats=4)
+        self.daily()                             # says nothing either way
+        self.assertIn("the last full crawl was", self.note())
+        self.assertIn("4 products came up on two pages", self.note())
+        self.assertNotIn("Delisting", self.status())
+        self.full(complete=False)
+        self.assertIn("the last 2 full crawls were", self.note())
+        self.assertIn("not every list could be read in full", self.note())
+        self.assertIn("Delisting paused at Gjirafa50 - see Settings", self.status())
+        self.full(counted=True)
+        self.assertEqual(self.note(), "")
+        self.assertNotIn("Delisting", self.status())
+
+    def test_a_shop_switched_off_is_not_mentioned(self) -> None:
+        self.full(repeats=1)
+        self.settings.track("gjirafa50", False)
+        self.assertEqual(self.note(), "")
 
 
 class AutostartTests(ViewTest):

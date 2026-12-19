@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, 
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QHeaderView)
 
-from .. import marketdata, scrape
+from .. import discovery, marketdata, scrape
 from ..config import CURRENCIES, FIRST_SHOP
 from ..marketdata import DEFAULT_FRED_SERIES
 from ..paths import data_dir, sources_path
@@ -194,6 +194,11 @@ class SettingsView(QWidget):
         self.crawl_status.setWordWrap(True)
         layout.addWidget(self.crawl_status)
 
+        self.delisting_note = QLabel()
+        self.delisting_note.setObjectName("Warning")
+        self.delisting_note.setWordWrap(True)
+        layout.addWidget(self.delisting_note)
+
         row = QHBoxLayout()
         self.crawl_button = QPushButton("Crawl now")
         self.crawl_button.clicked.connect(self._crawl_now)
@@ -217,6 +222,7 @@ class SettingsView(QWidget):
         if not hasattr(self, "crawl_status"):
             return
         self.crawl_button.setEnabled(self.discovery.isChecked())
+        self._refresh_delisting_note()
         rows = self.db.crawls(FIRST_SHOP, limit=1)
         if not rows:
             self.crawl_status.setText("Never crawled.")
@@ -227,6 +233,18 @@ class SettingsView(QWidget):
                  "done": "complete" if last["complete"] else "done, some lists incomplete"}
         self.crawl_status.setText(
             f"Last crawl: {last['kind']}, started {when} - {state.get(last['state'], last['state'])}.")
+
+    def _refresh_delisting_note(self) -> None:
+        lines = []
+        for shop in self.settings.tracked_shops():
+            count, why = discovery.delisting_paused(self.db, shop)
+            if count:
+                crawls = "full crawl was" if count == 1 else f"{count} full crawls were"
+                lines.append(f"Delisting paused at {scrape.shop_name(shop)}: the last {crawls} "
+                             f"not complete enough to tell what is gone ({why}). Prices are "
+                             "still recorded.")
+        self.delisting_note.setText("\n".join(lines))
+        self.delisting_note.setVisible(bool(lines))
 
     def _data_group(self) -> QGroupBox:
         box = QGroupBox("Price sources")

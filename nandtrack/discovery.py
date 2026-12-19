@@ -614,6 +614,28 @@ def covered_since(db: Database, shop: str) -> Optional[str]:
     return rows[0]["stamp"] if rows else None
 
 
+def delisting_paused(db: Database, shop: str) -> Tuple[int, str]:
+    """(How many of the shop's latest full crawls in a row counted no absences,
+    why the last one didn't); (0, "") when the last one counted them. While this
+    goes on, nothing the shop stops selling is ever delisted."""
+    count, why = 0, ""
+    for crawl in db.crawls(shop, state="done", limit=60):
+        report = json.loads(crawl["report"] or "{}")
+        if "absent" not in report:
+            continue                                       # only read what is in stock
+        if report["absent"] is not None:
+            break
+        count += 1
+        if not why:
+            lists = [e for k, e in report.items() if k.startswith(f"{ALL}/")]
+            repeats = sum(e.get("repeats", 0) for e in lists)
+            why = ("not every list could be read in full"
+                   if not all(e.get("complete") for e in lists) else
+                   f"{repeats} product{'s' if repeats != 1 else ''} came up on two pages, "
+                   "so others may have been missed")
+    return count, why
+
+
 def run_due(db: Database, *, budget_seconds: Optional[float] = None,
             cancel: Optional[threading.Event] = None, force: bool = False,
             crawler: Optional[Crawler] = None, now: Optional[datetime] = None,
