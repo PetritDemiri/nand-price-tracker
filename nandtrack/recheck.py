@@ -13,6 +13,9 @@ apply:
 Left alone always: products you reviewed (your category or set-aside
 stands) and products you added yourself. --apply copies the database
 next to it first (prices.before-recheck-<time>.db).
+
+It does not run while NANDTrack is open on the same data folder, not even
+to list: a crawl could change the products between the count and the move.
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from . import classify, scrape
 from .catalog import CATEGORIES
 from .db import Database
+from .paths import data_dir
+from .single import SingleInstance
 
 UNCLASSIFIED = classify.UNCLASSIFIED_CATEGORY
 IGNORED = "ignored"          # a move "to" this means the rules now set it aside
@@ -109,7 +114,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--examples", type=int, default=5, help="names shown per move")
     args = parser.parse_args(argv)
 
-    db = Database()
+    folder = SingleInstance(data_dir())
+    if not folder.lock():
+        print(f"NANDTrack is open on {data_dir()}, so nothing was read or changed.\n"
+              "Quit it (right-click its notification-area icon, then Quit) and run "
+              "this again.", file=sys.stderr)
+        return 1
+    try:
+        db = Database()
+        try:
+            return _run(db, args)
+        finally:
+            db.close()
+    finally:
+        folder.release()
+
+
+def _run(db: Database, args: argparse.Namespace) -> int:
     by_shop = {shop.key: plan(db, shop.key) for shop in scrape.shops()}
     moves: Dict[Tuple[str, str], List[Move]] = defaultdict(list)
     for found in by_shop.values():

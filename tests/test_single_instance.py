@@ -19,6 +19,7 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtWidgets import QApplication
+    from nandtrack.db import Database
     from nandtrack.single import SingleInstance
 except ImportError:                              # pragma: no cover
     QApplication = None
@@ -27,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 @unittest.skipIf(QApplication is None, "PySide6 not installed")
-class SingleInstanceTests(unittest.TestCase):
+class FolderTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
@@ -58,6 +59,8 @@ class SingleInstanceTests(unittest.TestCase):
             time.sleep(0.02)
         return False
 
+
+class SingleInstanceTests(FolderTest):
     def test_a_second_copy_shows_the_first_and_exits(self) -> None:
         shown = []
         self.hold().on_show(lambda: shown.append(1))
@@ -100,6 +103,67 @@ class SingleInstanceTests(unittest.TestCase):
         app.wait(10)
         self.assertTrue(self.wait_until(lambda: SingleInstance(self.folder).start(
             False) == "run", 5), "a dead copy's lock is taken over")
+
+
+class RecheckAndTheAppTests(FolderTest):
+    """recheck moves products; a crawl in the app could change them under it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        db = Database(str(self.folder / "prices.db"))
+        self.pid = db.add_discovered({
+            "shop": "gjirafa50", "shop_id": "1", "sku": "gjirafa50:1",
+            "name": "Memorie RAM PNY DDR4 16GB, 3200MHz, SO DIMM", "url": "https://x/1",
+            "category": "ram", "brand": "", "capacity_gb": None, "form_factor": "",
+            "interface": "", "review_reason": None, "seen": "2026-12-16T00:00:00+00:00"})
+        db.close()
+
+    def recheck(self, *args: str) -> subprocess.CompletedProcess:
+        env = {**os.environ, "NANDTRACK_HOME": str(self.folder)}
+        return subprocess.run([sys.executable, "-m", "nandtrack.recheck", *args], cwd=ROOT,
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def category(self) -> str:
+        db = Database(str(self.folder / "prices.db"))
+        try:
+            return db.product(self.pid)["category"]
+        finally:
+            db.close()
+
+    def test_it_refuses_while_the_app_is_open_and_works_once_it_has_quit(self) -> None:
+        app = self.start_app()
+        self.assertTrue(self.wait_until(lambda: not self.free()))
+        for args in ([], ["--apply", "ram:ram_sodimm"]):
+            done = self.recheck(*args)
+            self.assertEqual((done.returncode, done.stdout), (1, ""), args)
+            self.assertIn("NANDTrack is open", done.stderr)
+        self.assertEqual(self.category(), "ram")
+        self.assertEqual(list(self.folder.glob("prices.before-recheck-*")), [])
+
+        app.kill()
+        app.wait(10)
+        self.assertTrue(self.wait_until(self.free, 5))
+        done = self.recheck("--apply", "ram:ram_sodimm")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.category(), "ram_sodimm")
+        self.assertTrue(self.free(), "it lets go when done")
+
+    def free(self) -> bool:
+        one = SingleInstance(self.folder)
+        if not one.lock():
+            return False
+        one.release()
+        return True
+
+    def test_the_app_waits_for_a_recheck_to_finish(self) -> None:
+        job = SingleInstance(self.folder)
+        self.assertTrue(job.lock())
+        self.addCleanup(job.release)
+        self.assertEqual(SingleInstance(self.folder).start(True, patience=0.3), "stuck")
+        job.release()
+        app = SingleInstance(self.folder)
+        self.addCleanup(app.release)
+        self.assertEqual(app.start(True), "run")
 
 
 if __name__ == "__main__":

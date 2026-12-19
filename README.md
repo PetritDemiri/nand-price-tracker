@@ -50,7 +50,8 @@ If you would rather ship an installer than a loose .exe, point Inno Setup at
 
 Every push to `main` builds the same executable on a Windows runner and leaves
 it as a downloadable artifact. Push a tag starting with `v` — `git tag v1.0.0
-&& git push --tags` — and it publishes a release with the .exe attached.
+&& git push --tags` — and it publishes a release with the .exe attached. The tests
+run first either way: if one fails, nothing is built or released.
 
 ---
 
@@ -138,7 +139,8 @@ changes only ever reach unclassified products — a product with a category
 keeps it. When a rule turns out to have been wrong, correcting what it filed
 is a deliberate step: `python -m nandtrack.recheck` lists every categorised
 product today's rules would file differently, with counts, and changes only
-the moves you name (`--apply FROM:TO`), after backing the database up.
+the moves you name (`--apply FROM:TO`), after backing the database up. It
+refuses to run while NANDTrack is open, so quit the app first.
 
 ### Delisting
 
@@ -241,9 +243,9 @@ shop no longer lists stays here, marked.
 put in a category, set aside, bring back, or double-click to open the shop's
 page.
 
-**Settings** — polling interval, background polling, close-to-tray, start
-with Windows, theme, currency symbol, notifications, shop discovery,
-`sources.json`, the market index feed, and your armed alerts.
+**Settings** — polling interval, close-to-tray, start with Windows, theme,
+currency symbol, notifications, shop discovery, `sources.json`, the market
+index feed, and your armed alerts.
 
 Out of stock: a price that was out of stock at the last check is marked ⊘ in
 the tables, drawn as a hollow marker on the chart, carries a `stock` column in

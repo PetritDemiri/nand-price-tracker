@@ -3,7 +3,8 @@
 Two copies on one folder would crawl the same crawl twice and count each absent
 product twice, so the second asks the first to show its window, and exits.
 
-The lock is a file in the data folder (nandtrack.lock), held while the app runs.
+The lock is a file in the data folder (nandtrack.lock), held while the app runs
+- and while recheck does, so the two never work on one database at once.
 One left by a crash is recognised - its process is gone - and taken over. A copy
 on another data folder (NANDTRACK_HOME) has its own lock and is not affected.
 """
@@ -38,15 +39,26 @@ class SingleInstance:
         self._show: Optional[Callable[[], None]] = None
         self._asked = False
 
-    def acquire(self) -> bool:
-        """True if this copy may run. A folder that can't hold a lock file
-        doesn't stop the app: there is then nothing to tell copies apart by."""
-        if not self._lock.tryLock(0):
-            if self._lock.error() == QLockFile.LockError.LockFailedError:
-                return False
-            log.warning("no lock could be made in %s; a second copy would not be noticed",
-                        self.path.parent)
+    def lock(self) -> bool:
+        """Take the folder; False if something else has it. A folder that can't
+        hold a lock file stops nobody: there is then nothing to tell by.
+
+        On its own this is for a short job without a window (recheck). It answers
+        no other copy, so an app started meanwhile waits for it to finish."""
+        if self._lock.tryLock(0):
             return True
+        if self._lock.error() == QLockFile.LockError.LockFailedError:
+            return False
+        log.warning("no lock could be made in %s; a second copy would not be noticed",
+                    self.path.parent)
+        return True
+
+    def acquire(self) -> bool:
+        """True if this copy of the app may run; it then answers later copies."""
+        if not self.lock():
+            return False
+        if not self._lock.isLocked():
+            return True                          # nothing to tell copies apart by
         QLocalServer.removeServer(self.name)     # a socket file left by a crash
         self._server = QLocalServer()
         self._server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)

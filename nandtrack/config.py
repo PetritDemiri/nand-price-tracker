@@ -28,7 +28,6 @@ class Settings:
     notifications: bool = True
     notify_threshold_pct: float = 2.0    # move since last notification
     minimise_to_tray: bool = True
-    poll_when_minimised: bool = True
     # Start at Windows logon, minimised to the tray (see autostart.py). Off
     # until switched on in Settings.
     start_with_windows: bool = False

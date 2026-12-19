@@ -35,6 +35,15 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -c "import nandtrack.app, nandtrack.ui.main_window; print('imports ok')"
 
+      # Before the build, in the same job: a failure here stops the .exe, the
+      # upload and the release. Tests that read saved shop pages skip, because
+      # samples/ is not in the repository; the rest need no network.
+      - name: Run the tests
+        timeout-minutes: 15
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s tests -t .
+
       - name: Draw the application icon
         env:
           QT_QPA_PLATFORM: offscreen

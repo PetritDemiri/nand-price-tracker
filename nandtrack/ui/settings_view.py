@@ -85,11 +85,6 @@ class SettingsView(QWidget):
         self.interval.valueChanged.connect(self._save)
         form.addRow("Check for new prices every", self.interval)
 
-        self.background = QCheckBox("Keep checking while the window is minimised")
-        self.background.setChecked(self.settings.poll_when_minimised)
-        self.background.toggled.connect(self._save)
-        form.addRow("", self.background)
-
         self.tray = QCheckBox("Close to the notification area instead of quitting")
         self.tray.setChecked(self.settings.minimise_to_tray)
         self.tray.toggled.connect(self._save)
@@ -504,7 +499,6 @@ class SettingsView(QWidget):
             return
         s = self.settings
         s.poll_minutes = self.interval.value()
-        s.poll_when_minimised = self.background.isChecked()
         s.minimise_to_tray = self.tray.isChecked()
         s.start_with_windows = self.autostart.isChecked()
         s.theme = self.theme.currentData()

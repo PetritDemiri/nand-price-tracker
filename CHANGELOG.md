@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Recheck and the app never run at once**: `python -m nandtrack.recheck`
+  refuses while NANDTrack is open on the same data folder, and the app waits
+  for a recheck that is under way. A crawl could otherwise change products
+  between the count you read and the move.
+- **Removed "Keep checking while the window is minimised"**: it did nothing. The
+  app kept checking with it on or off, and still does.
+- The GitHub build runs the tests first, so a release can't ship with one
+  failing.
+
 ## v2.2.1
 
 Datacentre drives leave the SSD categories, and two display fixes.
