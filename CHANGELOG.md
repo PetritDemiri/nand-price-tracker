@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Datacentre drives** (Ultrastar, Kioxia CD/CM, Micron 5400/7500/7600, Solidigm
+  D-series, Samsung PM893/PM9A3/PM9D3a, Kingston DC, Exos, and server drives from
+  HPE, Dell, Lenovo and Fujitsu) are set aside, like server memory. NAS drives for
+  home and small offices (WD Red, SN700, IronWolf) stay. Drives that already have
+  a category keep it until you apply the move with `python -m nandtrack.recheck`.
+
 ## v2.2.0
 
 A second shop, weekly crawls that no longer miss products, and a way to change

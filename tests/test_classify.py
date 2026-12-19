@@ -526,3 +526,54 @@ class ServerPartNumberTests(unittest.TestCase):
                 ("Memorie RAM G.Skill Flare X5 F5-6000J3038F8GH1-FX5, 8GB DDR5 6000 MT/s", "ram")):
             with self.subTest(name=name):
                 self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, category))
+
+
+class DatacentreDriveTests(unittest.TestCase):
+    """Datacentre drives are out of scope (2026-12-19), like server memory.
+    NAS drives for home and small offices are not datacentre drives."""
+
+    def test_datacentre_drives_are_set_aside(self) -> None:
+        for name in (
+                "SSD Sandisk Ultrastar DC SN655, 3.84TB, NVMe PCIe Gen4, U.3",
+                "SSD Western Digital Ultrastar SN150, 3.2 TB, 3000 MB/s, e zezë",
+                "SSD Kioxia CD8-R 3.84TB, NVMe PCIe 4.0 x4, 2.5\", 7200/3800 MB/s, argjendtë",
+                "SSD i brendshëm KIOXIA CD8P-V 3.2TB, 2.5\", PCIe 5.0 NVMe, argjendtë",
+                "SSD i brendshëm Kioxia CM7-V 3.2TB, 2.5\", NVMe PCIe 5.0",
+                "SSD interne Micron 7500 PRO, 1.92TB, U.3 NVMe PCIe 4.0, e zezë",
+                "SSD Micron 7600 PRO 1.92TB NVMe U.2 PCIe 5.0 2.5\" 15mm, e zezë",
+                "SSD Micron 5400 PRO 1.92TB SATA 2.5\" (7mm) Non-SED, Tray",
+                "SSD Solidigm D3-S4520, 1.92TB, 2.5\" SATA III, argjend",
+                "SSD Samsung PM893, 1.92 TB, 2.5\", 550 MB/s, 6 Gbit/s",
+                "SSD Samsung MZ7L3960HCJR-00A07, 960 GB, 2.5\", 550 MB/s",
+                "SSD Samsung PM9A3, 3.84 TB, 2.5\", 6900 MB/s",
+                "SSD i brendshëm Samsung PM9D3a 960GB, PCIe 5.0 NVMe, 2.5\", e zezë",
+                "Disk SSD Samsung PM883, 480GB, SATA III, 550MB/s, i zi",
+                "SSD Kingston DC600M 480GB, 2.5\", 560 MB/s",
+                "SSD Kingston DC3000ME 7.68TB U.2 PCIe 5.0, për servera",
+                "SSD Seagate Exos 1.92TB, SATA III",
+                "SSD HPE 960GB SATA 6G, 2.5\" SFF, Read Intensive, Hot-Plug, e zezë",
+                "SSD interne Hewlett Packard Enterprise 960GB SATA 6G 3.5\" LFF, Read Intensive",
+                "Disk SSD Dell 345-BGSY, 960 GB, 2.5\", SATA 6 Gbit/s",
+                "SSD Lenovo ThinkSystem 1.92TB, 2.5\", SATA 6Gb/s, Hot-Swap, e zezë/argjendtë",
+                "SSD i brendshëm Lenovo 4XB7A90874, 960GB, 2.5\" SATA III"):
+            with self.subTest(name=name):
+                result = C.classify(name)
+                self.assertEqual((result.status, result.reason), (IGNORED, "a datacentre drive"))
+
+    def test_nas_and_pc_drives_are_not(self) -> None:
+        for name, category in (
+                ("SSD disk SanDisk WD Red SN700 WDS400T1R0C 4TB M.2 2280 NVMe PCIe 3.0", "nvme_ssd"),
+                ("SSD WD Red SA500, 2TB, 2.5\", SATA III, për server NAS", "sata_ssd"),
+                ("SSD Seagate IronWolf 125, 1TB, 2.5\", SATA III, për NAS", "sata_ssd"),
+                ("SSD M.2 Synology SNV5420-800G, NVMe, 800GB, 2280", "nvme_ssd"),
+                ("SSD M.2 Gigabyte AORUS Gen4 7300, 1TB, PCIe 4.0 NVMe, 7300/6000 MB/s", "nvme_ssd"),
+                ("SSD M.2 Dell PM9A1, 1TB, NVMe, jeshile", "nvme_ssd"),
+                ("Disk SSD Dell 400-AHIG, 512GB, 2.5\", SATA, Class 20", "sata_ssd"),
+                ("SSD i brendshëm Dell Micron 2300, 1TB, M.2 2280 NVMe PCIe 3.0 x4, jeshil", "nvme_ssd"),
+                ("SSD Solidigm P44 Pro, 1TB, M.2 NVMe PCIe 4.0", "nvme_ssd"),
+                ("SSD Kioxia Toshiba BG4, 256GB, M.2 2242 NVMe, blu", "nvme_ssd"),
+                ("SSD M.2 KIOXIA EXCERIA PLUS G4 LVD10Z002TG8, 2TB, PCIe 5.0 NVMe 2280", "nvme_ssd"),
+                ("SSD Lenovo ThinkPad, 512GB, M.2 PCIe NVMe", "nvme_ssd"),
+                ("SSD HP 480GB, 2.5\", SATA III", "sata_ssd")):
+            with self.subTest(name=name):
+                self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, category))

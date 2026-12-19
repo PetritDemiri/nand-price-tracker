@@ -120,9 +120,11 @@ alone**, never by the listing it came from, with rules kept as data in
   5070`, `Disk SSD ... M.2 NVMe`) goes in that category, with brand, capacity,
   DDR generation or GPU chip read from the name;
 - a name that is confidently something else, named by its own type (a hard
-  drive, a memory card, a cable, a laptop or printer part), is not kept;
+  drive, a memory card, a cable, a laptop or printer part), is not kept. Nor are
+  server memory and datacentre drives, which are priced on other contracts; NAS
+  drives for home and small offices are kept;
 - anything else — a name that looks like RAM but names no DDR generation, an
-  SSD that doesn't say SATA or NVMe, server memory — is **never guessed at**.
+  SSD that doesn't say SATA or NVMe — is **never guessed at**.
   It is kept as *unclassified*, out of every figure, and listed under
   **To review** with the reason.
 
