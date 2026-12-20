@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.2.3
+
+The dashboard fits small windows, and the status bar names the shops.
 
 - **The dashboard fits small windows.** It needs about 1,450 px for everything side
   by side, more than the window's default width and many laptop screens, and cut
