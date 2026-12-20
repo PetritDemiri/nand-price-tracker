@@ -22,6 +22,7 @@ from .dashboard import Dashboard
 from .review import ReviewView
 from .settings_view import SettingsView
 from .theme import palette, stylesheet
+from .widgets import ElidedLabel
 
 
 def app_icon(theme: str = "dark") -> QIcon:
@@ -219,13 +220,13 @@ class MainWindow(QMainWindow):
 
         self.status_dot = QLabel("\u25cf")
         self.status_dot.setObjectName("StatusDot")
-        self.status_text = QLabel()
+        self.status_text = ElidedLabel()
         self.status_text.setObjectName("StatusText")
         layout.addWidget(self.status_dot)
         layout.addWidget(self.status_text)
         layout.addStretch(1)
 
-        self.flash_text = QLabel()
+        self.flash_text = ElidedLabel()
         self.flash_text.setObjectName("StatusText")
         layout.addWidget(self.flash_text)
 
@@ -374,25 +375,32 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         state = getattr(self, "_status_state", "ok")
         detail = getattr(self, "_status_detail", "")
-        source = getattr(self, "_source_label", "") or "no live sources"
         if state == "checking":
             self.status_text.setText(f"Crawling {self._crawling} \u2014 {self._crawl_progress}"
                                      if self._crawl_progress else "Checking prices\u2026")
             return
         if self._last_poll:
             ago = (datetime.now(timezone.utc) - self._last_poll).total_seconds()
-            when = "just now" if ago < 90 else (
+            checked = "last checked " + ("just now" if ago < 90 else (
                 f"{int(ago // 60)} min ago" if ago < 5400 else
-                self._last_poll.astimezone().strftime("%d %b %H:%M"))
+                self._last_poll.astimezone().strftime("%d %b %H:%M")))
         else:
-            when = "not yet"
-        text = f"Last updated {when} \u00b7 {source} \u00b7 next check in " \
-               f"{self.settings.poll_minutes} min"
-        if state == "error" and detail:
-            text = f"Last updated {when} \u00b7 {detail}"
+            checked = "not checked yet"
+        text = f"{self._tracking()} \u00b7 {checked} \u00b7 "
+        text += (detail if state == "error" and detail else
+                 f"checks every {self.settings.poll_minutes} min")
         if self._delisting_note:
             text += f" \u00b7 {self._delisting_note}"
         self.status_text.setText(text)
+        last_round = getattr(self, "_source_label", "")
+        self.status_text.setToolTip(text + (f"\nLast check: {last_round}" if last_round else ""))
+
+    def _tracking(self) -> str:
+        """What is being followed - not what the last check happened to read."""
+        if self.settings.tracked_shops():
+            return f"Tracking {self.settings.shops_label()}"
+        return ("Reading your sources.json" if self.settings.use_live_sources
+                else "No shop is being tracked")
 
     def flash(self, message: str) -> None:
         self.flash_text.setText(message)

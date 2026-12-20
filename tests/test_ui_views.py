@@ -46,6 +46,19 @@ class ViewTest(unittest.TestCase):
         self.db = Database(str(Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"))
         self.settings = Settings()
         self._ids = 0
+        self.addCleanup(self.delete_widgets)     # first in, so it runs last
+
+    @staticmethod
+    def delete_widgets() -> None:
+        """Now, not at the next event loop: there is none here, and every widget
+        still alive is restyled whenever a window opens."""
+        from PySide6.QtCore import QEvent
+        for widget in QApplication.topLevelWidgets():
+            # The app's own views only: menus and popups go with their owners.
+            if widget.parent() is None and type(widget).__module__.startswith("nandtrack."):
+                widget.hide()
+                widget.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def tearDown(self) -> None:
         self.db.close()
@@ -475,7 +488,8 @@ class TwoShopViewTests(ViewTest):
         self.assertIn("€650.00 \u00b7 Foleja", self.view().summary.text())
         dash = Dashboard(self.db, self.settings)
         dash.refresh()
-        self.assertIn("cheapest €650 \u00b7 Foleja", dash._cards["gpu"].foot.text())
+        foot = dash._cards["gpu"].foot.text().replace("\u00a0", " ")
+        self.assertIn("cheapest €650 \u00b7 Foleja", foot)
 
     def test_a_shop_silent_for_over_a_week_is_not_the_cheapest(self) -> None:
         later = iso(NOW + timedelta(days=7, hours=1))
@@ -530,7 +544,8 @@ class TwoShopViewTests(ViewTest):
         dash._shop_buttons["foleja"].setChecked(True)
         self.assertEqual(dash.chart._series["Graphics cards, Foleja"].ys, [100.0, 100.0])
         self.assertNotIn("Graphics cards, Gjirafa50", dash.chart._series)
-        self.assertEqual(sum("Foleja" in label.text for _, label in dash.chart.legend.items), 0)
+        self.assertEqual(dash.chart.legend_names(), ["Desktop RAM", "Laptop RAM", "Graphics cards",
+                                                     "SATA SSDs", "NVMe SSDs"])
         dash._shop_buttons["gjirafa50"].setChecked(True)
         self.assertAlmostEqual(dash.chart._series["Graphics cards, Gjirafa50"].ys[-1], 121.0)
 
@@ -622,6 +637,131 @@ class ReadoutTests(ViewTest):
         chart.leaveEvent(QEvent(QEvent.Type.Leave))
         self.assertTrue(chart.legend.isVisible())
         self.assertFalse(chart.readout.isVisible())
+
+
+class WindowTest(ViewTest):
+    """The whole window, with nothing fetched."""
+
+    def window(self):
+        from nandtrack.ui.main_window import MainWindow
+        with mock.patch.object(MainWindow, "_start_fetching"):
+            window = MainWindow(self.db, self.settings)
+        window.tray.hide()
+        window._clock.stop()
+        window.show()
+        return window
+
+    def two_shops(self) -> None:
+        for shop in ("gjirafa50", "foleja"):
+            self.settings.track(shop, True)
+            ids = [self.product(f"Kartelë grafike MSI GeForce RTX 5070 {shop} {i}", "gpu",
+                                shop=shop) for i in range(10)]
+            for day, price in enumerate((700.0, 812.5)):
+                stamp = iso(NOW + timedelta(days=day))
+                crawl = self.db.start_crawl(shop, "daily", stamp, "{}")
+                self.db.insert_prices([(pid, stamp, price, shop, True) for pid in ids])
+                self.db.end_crawl(crawl, "done", True, stamp, "{}")
+
+
+
+class SmallWindowTests(WindowTest):
+    """Nothing is cut off or drawn over something else, down to the minimum size."""
+
+    def faults(self, view) -> list:
+        """Controls narrower or lower than their own text, or over one another."""
+        from PySide6.QtCore import QPoint, QRect
+        from PySide6.QtWidgets import QLabel, QLineEdit, QComboBox, QPushButton, QTableWidget
+        found, boxes = [], []
+        for kind in (QPushButton, QLabel, QLineEdit, QComboBox, QTableWidget):
+            for w in view.findChildren(kind):
+                if not w.isVisible() or any(isinstance(p, (QTableWidget, QComboBox, QLineEdit))
+                                            for p in self.parents(w, view)):
+                    continue
+                name = getattr(w, "text", lambda: "")() or type(w).__name__
+                if kind in (QPushButton, QLabel):
+                    need = w.minimumSizeHint()
+                    if w.width() < need.width():
+                        found.append(f"cut off: {name} has {w.width()}, needs {need.width()}")
+                    if kind is QLabel and w.wordWrap() and w.height() < w.heightForWidth(w.width()):
+                        found.append(f"lines cut off: {name}")
+                boxes.append((name, QRect(w.mapTo(view, QPoint(0, 0)), w.size())))
+        for i, (name, box) in enumerate(boxes):
+            found += [f"{name} over {other}" for other, at in boxes[i + 1:] if box.intersects(at)]
+        return found
+
+    @staticmethod
+    def parents(widget, top):
+        parent = widget.parentWidget()
+        while parent is not None and parent is not top:
+            yield parent
+            parent = parent.parentWidget()
+
+    def check(self, *sizes) -> None:
+        window = self.window()
+        low = window.minimumSize()
+        for size in sizes or ((low.width(), low.height()),):
+            for key, view in window._views.items():
+                window.show_view(key)
+                window.resize(*size)
+                for _ in range(4):
+                    self.app.processEvents()
+                with self.subTest(view=key, size=size):
+                    self.assertEqual((window.width(), window.height()), size)
+                    if key != "settings":                       # a scrolling form
+                        self.assertEqual(self.faults(view), [])
+                    if key == "dashboard":
+                        self.assertEqual(view.scroll.horizontalScrollBar().maximum(), 0)
+                        self.check_chart(view.chart)
+                    else:
+                        self.assertLessEqual(view.minimumSizeHint().width(), view.width())
+
+    def check_chart(self, chart) -> None:
+        """The y-axis label fits its axis, and the legend is outside the plot."""
+        axis = chart.plot.getAxis("left")
+        label = axis.label.mapRectToParent(axis.label.boundingRect())
+        self.assertGreaterEqual(label.top(), 0)
+        self.assertLessEqual(label.bottom(), axis.height() + 1)
+        self.assertIsNone(chart.legend)
+        self.assertEqual(chart._key.count(), 5)
+        self.assertLessEqual(chart._key.geometry().bottom(), chart.plot.geometry().top())
+
+    def test_a_fresh_install_at_the_minimum(self) -> None:
+        self.check()
+
+    def test_two_shops_from_the_minimum_up(self) -> None:
+        self.two_shops()
+        self.check((1040, 640), (1160, 640), (1200, 700), (1280, 690), (1360, 860), (1700, 950))
+
+    def test_the_default_size_shows_the_dashboard_without_scrolling(self) -> None:
+        self.two_shops()
+        window = self.window()
+        window.show_view("dashboard")
+        for _ in range(4):
+            self.app.processEvents()
+        self.assertEqual(window.dashboard.scroll.verticalScrollBar().maximum(), 0)
+
+
+class StatusBarTests(WindowTest):
+    """It says what is being tracked, not what the last check happened to read."""
+
+    def test_both_shops_are_named_whatever_the_last_check_read(self) -> None:
+        self.two_shops()
+        window = self.window()
+        for last_round in ("product pages", "Foleja daily crawl done", ""):
+            window._on_cycle([], last_round, "")
+            self.assertEqual(window.status_text.text(), "Tracking Gjirafa50 and Foleja \u00b7 "
+                                                        "last checked just now \u00b7 checks "
+                                                        "every 60 min")
+            self.assertIn(last_round, window.status_text.toolTip())
+        window._on_cycle([], "", "the shop did not answer")
+        self.assertIn("Tracking Gjirafa50 and Foleja", window.status_text.text())
+        self.assertIn("the shop did not answer", window.status_text.text())
+
+    def test_one_shop_or_none(self) -> None:
+        self.assertTrue(self.window().status_text.text().startswith(
+            "No shop is being tracked \u00b7 not checked yet"))
+        self.settings.track("foleja", True)
+        self.assertTrue(self.window().status_text.text().startswith("Tracking Foleja \u00b7"))
 
 
 class TaskbarIdentityTests(unittest.TestCase):

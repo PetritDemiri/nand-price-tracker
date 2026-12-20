@@ -134,11 +134,12 @@ class FetchWorker(QObject):
         reached = {shop for shop, _, _ in outcomes}
         self._force_crawl = [s for s in forced if s not in reached]
         notes = []
-        for shop, crawler, result in outcomes:
+        for key, crawler, result in outcomes:
+            shop = scrape.shop_name(key)
             if result is None:
-                notes.append("the crawl failed - details in nandtrack.log")
+                notes.append(f"{shop}: the crawl failed - details in nandtrack.log")
             elif not result.finished:
-                notes.append(discovery.progress(self._db, crawler))
+                notes.append(f"{shop} {discovery.progress(self._db, crawler)}")
             elif not result.complete:
                 notes.append(f"{shop} {result.kind} crawl done, some lists incomplete")
             else:

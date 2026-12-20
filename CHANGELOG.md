@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **The dashboard fits small windows.** It needs about 1,450 px for everything side
+  by side, more than the window's default width and many laptop screens, and cut
+  text off below that. Now the cards wrap their text; where the chart and "Moved
+  most this week" don't fit side by side they stack, and the cards drop their
+  trend lines; where the height runs out, the page scrolls.
+- The dashboard chart's legend sits above the plot instead of over it.
+- To review and the category views no longer cut off buttons at the smallest size.
+- **The status bar says which shops are tracked**, "Tracking Gjirafa50 and Foleja",
+  instead of what the last check happened to read. That is in its tooltip.
+
 ## v2.2.2
 
 Settings that do what they say, DDR5 "ECC" names sent to review, and tests

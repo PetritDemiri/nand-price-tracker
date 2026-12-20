@@ -56,10 +56,10 @@ class ReviewView(QWidget):
         sub = QLabel("Products the rules could not place. They are in no figure until "
                      "you give them a category; set aside what isn't one of ours.")
         sub.setObjectName("SubHeading")
+        sub.setWordWrap(True)
         column.addWidget(title)
         column.addWidget(sub)
-        head.addLayout(column)
-        head.addStretch(1)
+        head.addLayout(column, 1)
         self.summary = QLabel()
         self.summary.setObjectName("SubHeading")
         self.summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -68,9 +68,13 @@ class ReviewView(QWidget):
 
         bar = QFrame()
         bar.setObjectName("Panel")
-        tools = QHBoxLayout(bar)
-        tools.setContentsMargins(12, 9, 12, 9)
-        tools.setSpacing(9)
+        rows = QVBoxLayout(bar)
+        rows.setContentsMargins(12, 9, 12, 9)
+        rows.setSpacing(8)
+        tools, actions = QHBoxLayout(), QHBoxLayout()       # what to show; what to do
+        for row in (tools, actions):
+            row.setSpacing(9)
+            rows.addLayout(row)
         self.which = QComboBox()
         self.which.addItem("Waiting for review", WAITING)
         self.which.addItem("Set aside", SET_ASIDE)
@@ -81,8 +85,8 @@ class ReviewView(QWidget):
         self.search.setMinimumWidth(220)
         self.search.textChanged.connect(self._fill)
         tools.addWidget(self.which)
-        tools.addWidget(self.search)
-        tools.addStretch(1)
+        tools.addWidget(self.search, 1)
+        actions.addStretch(1)
 
         self.category = QComboBox()
         for key in CATEGORY_ORDER:
@@ -98,7 +102,7 @@ class ReviewView(QWidget):
         self.open_btn.setObjectName("Ghost")
         self.open_btn.clicked.connect(self._open_page)
         for widget in (self.category, self.assign_btn, self.aside_btn, self.open_btn):
-            tools.addWidget(widget)
+            actions.addWidget(widget)
         root.addWidget(bar)
 
         self.table = QTableWidget(0, len(COLUMNS))

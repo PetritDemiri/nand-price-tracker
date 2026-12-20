@@ -1,4 +1,9 @@
-"""Dashboard: where every category's real index stands, and what moved this week."""
+"""Dashboard: where every category's real index stands, and what moved this week.
+
+It fits the window it is given: too narrow for the chart and the movers side by
+side, they go one under the other and the cards drop their trend lines; too low
+for everything, the page scrolls. Nothing is squeezed below what it needs.
+"""
 
 from __future__ import annotations
 
@@ -6,8 +11,8 @@ from typing import Dict
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
-                               QLabel, QPushButton, QTableWidget,
+from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QFrame, QGridLayout, QHBoxLayout,
+                               QHeaderView, QLabel, QPushButton, QScrollArea, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import analytics, scrape
@@ -22,6 +27,11 @@ FIRST_RUN_DISMISSED = "first_run_dismissed"
 # How each shop's own index lines are drawn, in the shops' order: dots, then
 # dash-dot. Never plain dashes, which are the modelled curve.
 SHOP_DASHES = ((1, 3), (7, 3, 1, 3), (1, 2, 1, 6), (10, 3, 1, 3, 1, 3))
+# The least that reads: a plot its y-axis label fits beside, and a movers table
+# with room for a product's name.
+CHART_MIN_HEIGHT = 160
+MOVERS_MIN_WIDTH = 300
+MARGIN, GAP, SCROLL_BAR = 20, 14, 10
 
 
 def _names(names) -> str:
@@ -43,19 +53,41 @@ class Dashboard(QWidget):
         self._cats: list = []
         self._indexed: list = []         # shops with an index of their own, by key
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 12)
-        root.setSpacing(14)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        page = QWidget()
+        self.scroll.setWidget(page)
+        outer.addWidget(self.scroll)
+
+        root = QVBoxLayout(page)
+        root.setContentsMargins(MARGIN, 18, MARGIN, 12)
+        root.setSpacing(GAP)
 
         root.addLayout(self._build_header())
         root.addWidget(self._build_first_run())
         root.addLayout(self._build_cards())
 
-        middle = QHBoxLayout()
-        middle.setSpacing(14)
-        middle.addWidget(self._build_index_panel(), 3)
-        middle.addWidget(self._build_movers_panel(), 2)
-        root.addLayout(middle, 1)
+        self.middle = QHBoxLayout()
+        self.middle.setSpacing(GAP)
+        self.index_panel = self._build_index_panel()
+        self.middle.addWidget(self.index_panel, 3)
+        self.middle.addWidget(self._build_movers_panel(), 2)
+        root.addLayout(self.middle, 1)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._arrange()
+
+    def _arrange(self) -> None:
+        """Side by side while both panels fit, else one under the other."""
+        room = self.width() - 2 * MARGIN - SCROLL_BAR
+        narrow = (self.index_panel.minimumSizeHint().width() + GAP + MOVERS_MIN_WIDTH) > room
+        self.middle.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
+        for card in self._cards.values():
+            card.set_compact(narrow)
 
     # -- construction -----------------------------------------------------
     def _build_header(self) -> QHBoxLayout:
@@ -70,11 +102,10 @@ class Dashboard(QWidget):
         self.subtitle.setObjectName("SubHeading")
         left.addWidget(title)
         left.addWidget(self.subtitle)
-        row.addLayout(left)
-        row.addStretch(1)
+        row.addLayout(left, 1)
 
         self.basket = StatBlock("A mid-range build's memory bill")
-        self.basket.setMinimumWidth(270)
+        self.basket.setMinimumWidth(320)
         row.addWidget(self.basket)
         return row
 
@@ -220,7 +251,7 @@ class Dashboard(QWidget):
             btn.setObjectName("Range")
             btn.setCheckable(True)
             btn.setToolTip(tip)
-            btn.setMinimumWidth(46)
+            btn.setMinimumWidth(max(46, btn.sizeHint().width() + 8))   # bold when checked
             btn.clicked.connect(lambda _=False, k=key: self.set_range(k))
             group.addButton(btn)
             self._range_buttons[key] = btn
@@ -229,7 +260,8 @@ class Dashboard(QWidget):
         layout.addLayout(head)
         layout.addWidget(self.shop_row)
 
-        self.chart = PriceChart(self.settings.theme)
+        self.chart = PriceChart(self.settings.theme, legend_above=True)
+        self.chart.plot.setMinimumHeight(CHART_MIN_HEIGHT)
         self.chart.set_mode("price")
         self.chart.set_value_label("index (100 = first crawl)")
         layout.addWidget(self.chart, 1)
@@ -301,6 +333,7 @@ class Dashboard(QWidget):
         self._fill_movers()
         self._fill_bill()
         self._update_first_run()
+        self._arrange()                          # the shop buttons change what fits
 
         last = self.db.last_ts()
         listed = sum(c.listed for c in cats)

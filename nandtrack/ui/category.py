@@ -118,7 +118,7 @@ class CategoryView(QWidget):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter by name")
         self.search.setClearButtonEnabled(True)
-        self.search.setMinimumWidth(170)
+        self.search.setMinimumWidth(130)
         # Filter once typing pauses, not on every key: a category can hold 2,000 rows.
         self._search_pause = QTimer(self)
         self._search_pause.setSingleShot(True)
@@ -135,7 +135,7 @@ class CategoryView(QWidget):
                              (self.capacity, "Any capacity"),
                              (self.form, KIND_PLACEHOLDER.get(self.category, "Any kind"))):
             combo.addItem(label, None)
-            combo.setMinimumWidth(112)
+            combo.setMinimumWidth(124 if combo in (self.capacity, self.form) else 112)
             combo.currentIndexChanged.connect(self._apply_filters)
 
         self.watch_only = QCheckBox("Watchlist only")
@@ -247,7 +247,7 @@ class CategoryView(QWidget):
         for label, days in (("3M", 90), ("6M", 180), ("All", None)):
             btn = QPushButton(label)
             btn.setObjectName("Ghost")
-            btn.setFixedWidth(42)
+            btn.setMinimumWidth(46)
             btn.clicked.connect(lambda _=False, d=days: self.chart.zoom_to_days(d))
             controls.addWidget(btn)
         layout.addLayout(controls)

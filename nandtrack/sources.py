@@ -352,7 +352,7 @@ class HttpSource(PriceSource):
                 db.set_meta(CURSOR_KEY, self.cursor)
 
     def describe(self) -> str:
-        return f"{self.name} (live)"
+        return "product pages"
 
 
 def write_rule(sku: str, url: str, selector: str = "", regex: str = "") -> None:

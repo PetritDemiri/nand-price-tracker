@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import List, Optional, Sequence
 
-from PySide6.QtCore import QPointF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSizePolicy,
+from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QSizePolicy,
                                QVBoxLayout, QWidget)
 
 from .. import scrape
@@ -35,6 +35,89 @@ def at_shop(price: str, shop: str) -> str:
     """"\u20ac36 \u00b7 Foleja": a price and who asks it; just the price for no shop."""
     name = scrape.shop_name(shop)
     return f"{price} \u00b7 {name}" if name else price
+
+
+class FlowLayout(QLayout):
+    """Left to right, and on to the next line when the width runs out."""
+
+    def __init__(self, spacing: int = 6) -> None:
+        super().__init__()
+        self._items: list = []
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(spacing)
+
+    def addItem(self, item) -> None:  # noqa: N802
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):  # noqa: N802
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):  # noqa: N802
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):  # noqa: N802
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        return self._flow(QRect(0, 0, width, 0), place=False)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802
+        super().setGeometry(rect)
+        self._flow(rect, place=True)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        hints = [item.sizeHint() for item in self._items if not item.isEmpty()]
+        return QSize(sum(h.width() for h in hints) + self.spacing() * max(len(hints) - 1, 0),
+                     max((h.height() for h in hints), default=0))
+
+    def minimumSize(self) -> QSize:  # noqa: N802
+        size = QSize()
+        for item in self._items:
+            if not item.isEmpty():
+                size = size.expandedTo(item.minimumSize())
+        return size
+
+    def _flow(self, rect: QRect, place: bool) -> int:
+        """Set every item in its line, centred in the line's height; the height used."""
+        lines, x = [[]], 0
+        for item in self._items:
+            if item.isEmpty():
+                continue
+            width = item.sizeHint().width()
+            if lines[-1] and x + width > rect.width():
+                lines.append([])
+                x = 0
+            lines[-1].append((x, item))
+            x += width + self.spacing()
+        y = rect.y()
+        for line in lines:
+            height = max((item.sizeHint().height() for _, item in line), default=0)
+            for x, item in line if place else ():
+                size = item.sizeHint()
+                item.setGeometry(QRect(QPoint(rect.x() + x, y + (height - size.height()) // 2),
+                                       size))
+            y += height + self.spacing()
+        return y - self.spacing() - rect.y()
+
+
+class ElidedLabel(QLabel):
+    """One line that ends in an ellipsis where it has no room, not mid-letter."""
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, self.width())
+        self.style().drawItemText(painter, self.rect(), int(self.alignment()), self.palette(),
+                                  self.isEnabled(), text, QPalette.WindowText)
+        painter.end()
 
 
 class Sparkline(QWidget):
@@ -144,7 +227,6 @@ class CategoryCard(QFrame):
         self._colour = "#F2994A"
         self.setObjectName("Card")
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumWidth(228)
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -164,14 +246,12 @@ class CategoryCard(QFrame):
         self.value = QLabel("\u2014")
         self.value.setObjectName("CardValue")
 
-        row = QHBoxLayout()
-        row.setSpacing(6)
+        row = FlowLayout(spacing=6)
         self.pill = ChangePill(theme)
         self.since = QLabel("no index yet")
         self.since.setObjectName("CardFoot")
         row.addWidget(self.pill)
         row.addWidget(self.since)
-        row.addStretch(1)
 
         self.spark = Sparkline(theme)
         self.foot = QLabel()
@@ -188,6 +268,10 @@ class CategoryCard(QFrame):
         self._theme = theme
         self.pill.set_theme(theme)
         self.spark.set_theme(theme)
+
+    def set_compact(self, compact: bool) -> None:
+        """Without the trend line, where height is short: the chart draws the same one."""
+        self.spark.setHidden(compact)
 
     def update_stat(self, stat, money) -> None:
         """Real figures only: the category's index, and what is listed now."""
@@ -209,8 +293,9 @@ class CategoryCard(QFrame):
         self.spark._colour = stat.colour
         cheapest = (f"cheapest {at_shop(money(stat.lowest, 0), stat.lowest_shop)}"
                     if stat.lowest else "none in stock")
+        # The dots hold on to the word before them, so no line begins with one.
         self.foot.setText(f"{stat.listed:,} listed \u00b7 {stat.in_stock:,} in stock \u00b7 "
-                          f"{cheapest}")
+                          f"{cheapest}".replace(" \u00b7", "\u00a0\u00b7"))
         self.foot.setToolTip(f"Cheapest available: {stat.lowest_name} at "
                              f"{at_shop(money(stat.lowest), stat.lowest_shop)}"
                              if stat.lowest else "Nothing here was in stock at the last check")
@@ -249,6 +334,7 @@ class StatBlock(QFrame):
         self.value.setObjectName("CardValue")
         self.foot = QLabel("")
         self.foot.setObjectName("CardFoot")
+        self.foot.setWordWrap(True)
         layout.addWidget(self.title)
         layout.addWidget(self.value)
         layout.addWidget(self.foot)

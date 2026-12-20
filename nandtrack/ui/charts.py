@@ -14,22 +14,27 @@ the real lines are the subject. Its dots are extra observations shown as
 points only. A series can also be thin: a detail beside the main lines - one
 shop's own index - drawn fine, in a pattern that is never the backdrop's dashes,
 and left out of the legend.
+
+The legend floats in the plot, or sits above it (legend_above), where it can
+cover no line and a low chart can't cut it off.
 """
 
 from __future__ import annotations
 
+import html
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pyqtgraph as pg
-from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt, Signal
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from ..market import BASELINE_DATE
 from .theme import palette
+from .widgets import FlowLayout
 
 pg.setConfigOption("antialias", True)
 pg.setConfigOption("foreground", "#8996A8")
@@ -117,12 +122,21 @@ def place_readout(cursor: QPointF, size: QSizeF, area: QRectF,
     return spots[0], False
 
 
+class _Plot(pg.PlotWidget):
+    """Asks for its minimum height only, and grows into what is left. The stock hint
+    is 480 px, which would make a page that could fit the window scroll."""
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(super().sizeHint().width(), self.minimumHeight())
+
+
 class PriceChart(QWidget):
     """Overlay chart with price / percent-change modes and a crosshair readout."""
 
     hovered = Signal(str)
 
-    def __init__(self, theme: str = "dark", parent: Optional[QWidget] = None) -> None:
+    def __init__(self, theme: str = "dark", parent: Optional[QWidget] = None,
+                 legend_above: bool = False) -> None:
         super().__init__(parent)
         self._theme = theme
         self._mode = "price"          # price | percent
@@ -136,17 +150,22 @@ class PriceChart(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self._key = FlowLayout(spacing=14) if legend_above else None
+        if self._key is not None:
+            layout.addLayout(self._key)
 
         axis = pg.DateAxisItem(orientation="bottom")
-        self.plot = pg.PlotWidget(axisItems={"bottom": axis})
+        self.plot = _Plot(axisItems={"bottom": axis})
         self.plot.setMenuEnabled(False)
         self.plot.showGrid(x=True, y=True, alpha=0.18)
         self.plot.setMouseEnabled(x=True, y=True)
         self.plot.getPlotItem().setClipToView(True)
         self.plot.getPlotItem().setDownsampling(auto=True, mode="peak")
-        layout.addWidget(self.plot)
+        layout.addWidget(self.plot, 1)
 
-        self.legend = self.plot.addLegend(offset=(12, 10), labelTextSize="9pt")
+        self.legend = (None if legend_above else
+                       self.plot.addLegend(offset=(12, 10), labelTextSize="9pt"))
 
         self.vline = pg.InfiniteLine(angle=90, movable=False,
                                      pen=pg.mkPen("#6C8CFF", width=1, style=Qt.DashLine))
@@ -285,9 +304,11 @@ class PriceChart(QWidget):
             self.plot.removeItem(curve)
         self._curves.clear()
         try:
-            self.legend.clear()
+            if self.legend is not None:
+                self.legend.clear()
         except Exception:                       # pyqtgraph version differences
             pass
+        self._fill_key()
 
         panel = palette(self._theme)["panel"]
         for label, s in self._series.items():
@@ -367,6 +388,26 @@ class PriceChart(QWidget):
             self.plot.enableAutoRange()
             self._widen_short_span()
 
+    def legend_names(self) -> List[str]:
+        """What the legend lists: every line but the thin ones."""
+        return [label for label, s in self._series.items() if not s.thin]
+
+    def _fill_key(self) -> None:
+        if self._key is None:
+            return
+        while (item := self._key.takeAt(0)) is not None:
+            item.widget().hide()
+            item.widget().deleteLater()
+        for name in self.legend_names():
+            entry = QLabel(f'<span style="color:{self._series[name].colour}">\u25cf</span> '
+                           f"{html.escape(name)}")
+            entry.setObjectName("CardFoot")
+            self._key.addWidget(entry)
+
+    def _show_legend(self, shown: bool) -> None:
+        if self.legend is not None:
+            self.legend.setVisible(shown)
+
     def _widen_short_span(self) -> None:
         """A single price (or a few within a day) would zoom the date axis into
         seconds; show at least a week around them instead. Likewise a flat line
@@ -440,7 +481,7 @@ class PriceChart(QWidget):
     def _hide_crosshair(self) -> None:
         self.vline.hide()
         self.readout.hide()
-        self.legend.show()
+        self._show_legend(True)
 
     def leaveEvent(self, event) -> None:
         self._hide_crosshair()
@@ -484,7 +525,7 @@ class PriceChart(QWidget):
             stamp = datetime.fromtimestamp(at, tz=timezone.utc).strftime(fmt)
         if not lines:
             self.readout.hide()
-            self.legend.show()
+            self._show_legend(True)
             return
         text = stamp + "\n" + "\n".join(lines[:READOUT_LINES])
         if len(lines) > READOUT_LINES:
@@ -493,10 +534,11 @@ class PriceChart(QWidget):
 
         # In pixels: the box keeps its size whatever the zoom. Where there is no
         # room for both, the legend steps aside - the readout names every line.
-        legend = self.legend.sceneBoundingRect() if self.legend.items else None
+        legend = (self.legend.sceneBoundingRect()
+                  if self.legend is not None and self.legend.items else None)
         corner, clear = place_readout(pos, self.readout.textItem.boundingRect().size(),
                                       view.sceneBoundingRect(), legend)
-        self.legend.setVisible(clear)
+        self._show_legend(clear)
         self.readout.setPos(view.mapSceneToView(corner))
         self.readout.show()
         self.hovered.emit(stamp)
