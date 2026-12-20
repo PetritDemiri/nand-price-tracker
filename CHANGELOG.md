@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.2.5
+
+The views open and change theme without freezing, and the tables sort by number.
 
 - **Switching between dark and light no longer freezes the window.** With some
   3,800 products listed it took 19 seconds on a 2008 processor and now takes
