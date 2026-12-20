@@ -18,6 +18,10 @@
   refitted: two jumps a click. The axes now have room for both shops' lines from the
   start, and a zoom you made is kept. In the categories the plot no longer shifts
   sideways just after you pick another product.
+- **Labels on the charts' axes no longer run into each other** when you zoom in or
+  out: a month and the day after it, a year and its neighbouring months, and prices
+  on the log scale. Where two would touch, the month, the year or the rounder
+  number stays.
 - **FRED is gone**, with its key and series: its index stayed flat through the last
   shortage. Settings that used it are switched off.
 - **A source can't be left without an address.** Source could say CSV with none, and

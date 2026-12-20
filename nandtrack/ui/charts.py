@@ -65,6 +65,8 @@ MARKER_LIMIT = 250
 READOUT_LINES = 15
 # Pixels kept between the readout and the legend.
 READOUT_GAP = 6
+# Empty space pyqtgraph's axis title has around its text.
+TITLE_MARGIN = 4
 # The narrowest date range the chart shows.
 MIN_SPAN_SECONDS = 7 * 86400
 
@@ -137,6 +139,44 @@ def place_readout(cursor: QPointF, size: QSizeF, area: QRectF,
     return spots[0], False
 
 
+class _ClearLabels:
+    """An axis whose labels never touch. pyqtgraph places each level of ticks by
+    itself - months, then every fifth day counted from 1970 - so a day could land
+    on the month beside it. Labels come coarsest first, and one that would touch
+    one already there is left out; its tick stays."""
+
+    LABEL_GAP = (6.0, 1.0)                        # pixels kept clear beside and above
+
+    def generateDrawSpecs(self, p):  # noqa: N802
+        specs = super().generateDrawSpecs(p)
+        if not specs:
+            return specs
+        axis, ticks, texts = specs
+        beside, above = self.LABEL_GAP
+        kept: list = []
+        for rect, flags, text in texts:
+            room = rect.adjusted(-beside, -above, beside, above)
+            if rect.left() >= self._title_edge() and not any(
+                    room.intersects(other) for other, *_ in kept):
+                kept.append((rect, flags, text))
+        return axis, ticks, kept
+
+    def _title_edge(self) -> float:
+        """Where the axis' own title ends: the value axis widens for a longer label
+        only after it has been painted with it, so once it would be drawn over it."""
+        if self.orientation != "left" or not self.label.isVisible():
+            return -math.inf
+        return self.label.mapRectToParent(self.label.boundingRect()).right() - TITLE_MARGIN
+
+
+class _DateAxis(_ClearLabels, pg.DateAxisItem):
+    pass
+
+
+class _ValueAxis(_ClearLabels, pg.AxisItem):
+    pass
+
+
 class _Plot(pg.PlotWidget):
     """Asks for its minimum height only, and grows into what is left. The stock hint
     is 480 px, which would make a page that could fit the window scroll."""
@@ -171,8 +211,8 @@ class PriceChart(QWidget):
             layout.addLayout(self._key)
             self._fill_key()                         # its row is there from the start
 
-        axis = pg.DateAxisItem(orientation="bottom")
-        self.plot = _Plot(axisItems={"bottom": axis})
+        self.plot = _Plot(axisItems={"bottom": _DateAxis(orientation="bottom"),
+                                     "left": _ValueAxis(orientation="left")})
         # Widens for a long label but never narrows again: it is measured while
         # painting, so each change drew the plot once and then moved it sideways.
         self.plot.getAxis("left").setStyle(autoReduceTextSpace=False)

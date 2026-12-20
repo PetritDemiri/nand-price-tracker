@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -1002,6 +1003,111 @@ class StillChartTests(WindowTest):
                     self.geometry(view.chart), bool(view.chart.legend.items),
                     view.chart.legend.isVisible()), lambda: view._select_ids(picked))
                 self.assertEqual([frame for frame in seen if frame != seen[0]], [])
+
+
+class AxisLabelTests(WindowTest):
+    """No two axis labels touch, however far the chart is zoomed and wherever it is
+    moved. Measured from the text itself, not from the boxes the axis works with."""
+
+    DAY = 86400.0
+    APRIL = datetime(2026, 4, 1, tzinfo=timezone.utc).timestamp()
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.two_shops()
+        self.main = self.window()
+
+    def labels(self, chart) -> list:
+        """(axis, text, where it is in the scene) for all that the axes write."""
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QFontMetricsF, QPainter, QPicture
+        found = []
+        for side in ("bottom", "left"):
+            axis, picture = chart.plot.getAxis(side), QPicture()
+            painter = QPainter(picture)
+            texts = axis.generateDrawSpecs(painter)[2]
+            metrics = QFontMetricsF(painter.font(), picture)
+            painter.end()
+            for box, _flags, text in texts:
+                wide, ink = metrics.horizontalAdvance(text), metrics.tightBoundingRect(text)
+                left = box.right() - wide if side == "left" else box.center().x() - wide / 2
+                top = box.center().y() - metrics.height() / 2 if side == "left" else box.top()
+                found.append((side, text, axis.mapRectToScene(QRectF(
+                    left, top + metrics.ascent() + ink.top(), wide, ink.height()))))
+            if axis.label.isVisible():
+                title = axis.label.boundingRect().adjusted(4, 4, -4, -4)
+                found.append((side, axis.label.toPlainText(), axis.label.mapRectToScene(title)))
+        return found
+
+    def touching(self, chart) -> list:
+        """Labels over one another, or under 3 pixels apart along the dates."""
+        labels = self.labels(chart)
+        self.seen.update(text for _, text, _ in labels)
+        out = []
+        for i, (side, text, box) in enumerate(labels):
+            for other_side, other, at in labels[i + 1:]:
+                beside = 3.0 if side == other_side == "bottom" else 0.0
+                shared = box.adjusted(-beside, 0, beside, 0).intersected(at)
+                if shared.width() > 0.5 and shared.height() > 0.5:
+                    out.append((text, other))
+        return out
+
+    def views(self, log: bool):
+        """(dates, values) to show: from seconds to centuries, half of them where
+        days and months meet, each moved somewhere else."""
+        spans = [0.5 * 1.55 ** i for i in range(54)] + [self.DAY * (15 + 1.6 * i)
+                                                       for i in range(54)]
+        for i, span in enumerate(spans):
+            middle = self.APRIL + ((i * 5) % 31 - 15) * (
+                2.03 * self.DAY if i >= 54 else 0.031 * span)
+            high = 0.1 * 1.065 ** i if log else 0.01 * 1.16 ** i
+            at = 1.5 if log else 100.0
+            at += ((i * 7) % 9 - 4) * 0.137 * high
+            yield (middle - span / 2, middle + span / 2), (at - high / 2, at + high / 2)
+
+    def sweep(self, chart, log: bool = False) -> set:
+        bottom, left = chart.plot.getAxis("bottom"), chart.plot.getAxis("left")
+        bad = set()
+        for dates, values in self.views(log):
+            bottom.setRange(*dates)              # as the plot does when it is moved
+            left.setRange(*values)
+            bad.update(self.touching(chart))
+        return bad
+
+    def test_no_two_labels_touch_at_any_zoom(self) -> None:
+        low = self.main.minimumSize()
+        for size in ((low.width(), low.height()), (1360, 860)):
+            self.main.resize(*size)
+            for theme in ("dark", "light"):
+                self.main.apply_theme(theme)
+                for key in ("dashboard", "gpu"):
+                    self.main.show_view(key)
+                    chart = self.main._views[key].chart
+                    for mode in ("price",) if key == "dashboard" else ("price", "percent", "log"):
+                        chart.set_mode("percent" if mode == "percent" else "price")
+                        chart.set_log(mode == "log")
+                        for _ in range(4):
+                            self.app.processEvents()
+                        self.seen: set = set()
+                        with self.subTest(size=size, theme=theme, view=key, mode=mode):
+                            self.assertEqual(self.sweep(chart, mode == "log"), set())
+                            for kind in (r"\d{4}", "[A-Z][a-z]{2}", r"\d\d", r"[A-Z][a-z]{2} \d\d",
+                                         r"\d\d:\d\d", r"\d\d:\d\d:\d\d"):
+                                self.assertTrue(any(re.fullmatch(kind, t) for t in self.seen),
+                                                f"never saw a label like {kind}")
+
+    def test_the_month_is_kept_and_the_day_beside_it_goes(self) -> None:
+        self.main.show_view("dashboard")
+        chart = self.main.dashboard.chart
+        self.seen = set()
+        chart.plot.setXRange(self.APRIL - 20 * self.DAY, self.APRIL + 35 * self.DAY, padding=0)
+        for _ in range(4):
+            self.app.processEvents()
+        dates = [text for side, text, _ in self.labels(chart) if side == "bottom" and text.strip()]
+        self.assertEqual([t for t in dates if t.isalpha()], ["Apr", "May"])
+        self.assertNotIn("02", dates)
+        self.assertGreaterEqual(len(dates), 8)   # the other days are still there
+        self.assertEqual(self.touching(chart), [])
 
 
 class ToggleButtonTests(WindowTest):
