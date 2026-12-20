@@ -303,11 +303,15 @@ def refresh(db, settings) -> Tuple[int, str]:
     return written, "" if written else "the feed returned nothing"
 
 
-def load_into_curve(db) -> Dict[str, str]:
-    """Apply whatever is cached to market.py, and report what happened."""
+def load_into_curve(db, settings) -> Dict[str, str]:
+    """Apply whatever is cached to market.py, and report what happened. With the
+    market index off the shipped curve stands; what was fetched stays cached."""
     from . import market
 
     report: Dict[str, str] = {}
+    if getattr(settings, "index_provider", "off") == "off":
+        market.set_extension({})
+        return report
     feeds = db.index_feeds()
     if not feeds:
         market.set_extension({})

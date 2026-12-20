@@ -7,7 +7,6 @@
   "schema": 1,
   "domains": ["gjirafa50.com"],
   "base_url": "https://gjirafa50.com/",
-  "currency": "EUR",
   "delay_seconds": [2.0, 3.0],
 
   "_notes": [

@@ -1,7 +1,6 @@
 {
   "retailer": "my-retailer",
   "timeout": 12,
-  "currency": "EUR",
   "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NANDTrack/1.0",
   "products": {
     "nvme-sn850x-2tb": {

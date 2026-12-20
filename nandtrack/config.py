@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List
+from typing import Dict, List
 
 from . import scrape
 from .paths import config_path
@@ -41,13 +41,11 @@ class Settings:
     default_chart_mode: str = "price"    # price | percent
     log_scale: bool = False
     last_view: str = "dashboard"
-    window_geometry: str = ""            # base64 QByteArray
     index_provider: str = "off"          # off | fred | csv
     fred_api_key: str = ""
     fred_series: Dict[str, str] = field(default_factory=dict)
     index_csv_urls: Dict[str, str] = field(default_factory=dict)
     index_refresh_hours: int = 12
-    extra: Dict[str, Any] = field(default_factory=dict)
 
     # -- persistence ------------------------------------------------------
     @classmethod

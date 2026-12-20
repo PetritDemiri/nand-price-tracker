@@ -6,13 +6,14 @@ Needs Qt: runs offscreen, and skips if PySide6 is not installed.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -21,11 +22,13 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtWidgets import QApplication
+    from nandtrack import market, marketdata
     from nandtrack.config import Settings
     from nandtrack.db import DELISTED, Database, iso
     from nandtrack.ui.category import CategoryView
     from nandtrack.ui.dashboard import Dashboard
     from nandtrack.ui.review import ReviewView
+    from nandtrack.ui.settings_view import SettingsView
     from nandtrack.fetcher import FetchWorker
 except ImportError:                              # pragma: no cover
     QApplication = None
@@ -118,6 +121,86 @@ class AlertThresholdTests(ViewTest):
         self.assertEqual(dialog.call_count, 1)
         self.assertEqual([(a["product_id"], a["threshold"]) for a in self.db.alerts()],
                          [(pid, 12.0)])
+
+
+class SettingsTakeEffectTests(ViewTest):
+    """A setting that does nothing is worse than no setting."""
+
+    def test_every_setting_is_read_outside_its_own_page(self) -> None:
+        package = Path(__file__).resolve().parent.parent / "nandtrack"
+        read = set()
+        for path in package.rglob("*.py"):
+            if path.name in ("settings_view.py", "config.py"):
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) \
+                        and ast.unparse(node.value).endswith("settings"):
+                    read.add(node.attr)
+                elif isinstance(node, ast.Call) and ast.unparse(node.func) == "getattr" \
+                        and ast.unparse(node.args[0]).endswith("settings"):
+                    read.add(node.args[1].value)
+        # Read through a method of Settings: what stands for each.
+        through = {"currency": "money", "poll_minutes": "poll_seconds",
+                   "discovery": "tracked_shops", "shops": "tracked_shops"}
+        unread = [f for f in Settings.__dataclass_fields__
+                  if f not in read and through.get(f) not in read]
+        self.assertEqual(unread, [])
+
+    def test_an_older_settings_file_with_removed_entries_loads(self) -> None:
+        with mock.patch("nandtrack.config.config_path",
+                        return_value=self.file({"theme": "light", "window_geometry": "x",
+                                                "extra": {}, "poll_when_minimised": True})):
+            self.assertEqual(Settings.load().theme, "light")
+
+    def file(self, content: dict) -> Path:
+        path = Path(tempfile.mkdtemp(dir=_HOME)) / "settings.json"
+        path.write_text(json.dumps(content), encoding="utf-8")
+        return path
+
+    def test_market_index_off_drops_a_fetched_curve(self) -> None:
+        self.addCleanup(market.set_extension, {})
+        market.set_extension({})
+        day = date(2026, 12, 15)
+        shipped = market.category_index("ram", day)
+        self.db.store_index("ram", "csv", [
+            ((market.BASELINE_DATE + timedelta(days=30 * i)).isoformat(), 100.0 + 12 * i)
+            for i in range(18)])
+        self.db.set_meta("index_feed", "csv")
+        self.settings.index_provider = "csv"
+        view = SettingsView(self.db, self.settings)
+        fetched = market.category_index("ram", day)
+        self.assertNotAlmostEqual(fetched, shipped, 2)
+
+        view.index_provider.setCurrentIndex(view.index_provider.findData("off"))
+        self.assertEqual(market.category_index("ram", day), shipped)
+        marketdata.load_into_curve(self.db, self.settings)          # the next start
+        self.assertEqual(market.category_index("ram", day), shipped)
+
+        view.index_provider.setCurrentIndex(view.index_provider.findData("csv"))
+        self.assertEqual(market.category_index("ram", day), fetched)
+
+    def test_charts_open_in_applies_without_a_restart(self) -> None:
+        view, page = CategoryView(self.db, self.settings, "ram"), SettingsView(self.db, self.settings)
+        page.chart_mode.setCurrentIndex(page.chart_mode.findData("percent"))
+        view.refresh()                                               # shown again
+        self.assertEqual((view.mode.currentData(), view.chart._mode), ("percent", "percent"))
+        view.mode.setCurrentIndex(view.mode.findData("price"))       # your pick for this view
+        page.interval.setValue(45)                                   # some other setting
+        view.refresh()
+        self.assertEqual((view.mode.currentData(), view.chart._mode), ("price", "price"))
+
+    def test_the_log_scale_is_kept_and_shared_by_every_chart(self) -> None:
+        path = self.file({})
+        with mock.patch("nandtrack.config.config_path", return_value=path):
+            ram, gpu = (CategoryView(self.db, self.settings, c) for c in ("ram", "gpu"))
+            ram.log_toggle.click()
+            gpu.refresh()
+            self.assertEqual((ram.chart._log, gpu.chart._log, gpu.log_toggle.isChecked()),
+                             (True, True, True))
+            again = CategoryView(self.db, Settings.load(), "ram")     # the next start
+            self.assertEqual((again.log_toggle.isChecked(), again.chart._log), (True, True))
+            gpu.log_toggle.click()
+            self.assertFalse(Settings.load().log_scale)
 
 
 class ReviewViewTests(ViewTest):

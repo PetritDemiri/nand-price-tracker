@@ -233,7 +233,8 @@ class CategoryView(QWidget):
         self.mode = QComboBox()
         self.mode.addItem("Price", "price")
         self.mode.addItem("Change since first price", "percent")
-        self.mode.setCurrentIndex(0 if self.settings.default_chart_mode == "price" else 1)
+        self._opens_in = self.settings.default_chart_mode
+        self.mode.setCurrentIndex(max(self.mode.findData(self._opens_in), 0))
         self.mode.currentIndexChanged.connect(
             lambda: self.chart.set_mode(self.mode.currentData()))
         controls.addWidget(self.mode)
@@ -254,7 +255,8 @@ class CategoryView(QWidget):
         self.chart = PriceChart(self.settings.theme)
         self.chart.set_money_formatter(self.settings.money)
         self.chart.set_mode(self.mode.currentData())
-        self.log_toggle.toggled.connect(self.chart.set_log)
+        self.chart.set_log(self.log_toggle.isChecked())
+        self.log_toggle.toggled.connect(self._on_log)
         layout.addWidget(self.chart, 1)
 
         actions = QHBoxLayout()
@@ -279,7 +281,23 @@ class CategoryView(QWidget):
         return panel
 
     # -- data -------------------------------------------------------------
+    def _on_log(self, on: bool) -> None:
+        self.chart.set_log(on)
+        if on != self.settings.log_scale:
+            self.settings.log_scale = on
+            self.settings.save()
+
+    def _follow_chart_settings(self) -> None:
+        """Take up what changed elsewhere since this view was last shown: the log
+        scale is one choice for every chart, and "Charts open in" replaces the
+        mode picked here only when that setting itself changes."""
+        if self._opens_in != self.settings.default_chart_mode:
+            self._opens_in = self.settings.default_chart_mode
+            self.mode.setCurrentIndex(max(self.mode.findData(self._opens_in), 0))
+        self.log_toggle.setChecked(self.settings.log_scale)
+
     def refresh(self, keep_selection: bool = True) -> None:
+        self._follow_chart_settings()
         selected = self._selected_ids() if keep_selection else []
         gone = self.show_gone.isChecked()
         self._stats = analytics.product_stats(

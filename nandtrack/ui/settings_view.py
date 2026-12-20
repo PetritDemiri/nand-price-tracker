@@ -24,7 +24,6 @@ from ..sources import HttpSource
 SOURCES_TEMPLATE = {
     "retailer": "my-retailer",
     "timeout": 12,
-    "currency": "EUR",
     "products": {
         "nvme-sn850x-2tb": {
             "url": "https://example.com/wd-black-sn850x-2tb",
@@ -366,6 +365,7 @@ class SettingsView(QWidget):
         self.csv_url.setEnabled(provider == "csv")
         self.index_test.setEnabled(provider != "off")
         self._save()
+        marketdata.load_into_curve(self.db, self.settings)     # Off drops a fetched curve at once
         self._refresh_index_status()
 
     def _refresh_index_status(self) -> None:
@@ -394,7 +394,7 @@ class SettingsView(QWidget):
         except Exception as exc:                            # noqa: BLE001
             written, problem = 0, str(exc)
         if written:
-            report = marketdata.load_into_curve(self.db)
+            report = marketdata.load_into_curve(self.db, self.settings)
             detail = "; ".join(f"{k}: {v}" for k, v in report.items())
             self.index_status.setText(
                 f"Fetched {written} point(s). {detail or 'not enough overlap to fit yet'}")

@@ -233,9 +233,9 @@ was first seen, its 7-day change and its peak. Filter by name, shop, brand, capa
 and by what the names say: DDR generation for RAM, GPU chip for graphics cards,
 form factor for drives. *No longer listed* shows delisted products too, greyed
 in italic. Select up to ten rows and the chart overlays their prices; switch
-between price and change since the first price, turn on a log scale, drag to
-pan, scroll to zoom, hover for the nearest price. Export the prices as CSV or
-save the chart as a PNG.
+between price and change since the first price, turn on a log scale (kept, for
+every chart), drag to pan, scroll to zoom, hover for the nearest price. Export
+the prices as CSV or save the chart as a PNG.
 
 **Watchlist** — the products you starred, same view. A starred product the
 shop no longer lists stays here, marked.

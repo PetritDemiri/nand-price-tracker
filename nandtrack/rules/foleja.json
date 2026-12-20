@@ -7,7 +7,6 @@
   "schema": 1,
   "domains": ["foleja.com"],
   "base_url": "https://www.foleja.com/",
-  "currency": "EUR",
   "delay_seconds": [2.0, 3.0],
 
   "_notes": [

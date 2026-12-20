@@ -16,6 +16,13 @@
   back from the review list's Set aside view.
 - **The default alert threshold in Settings works**: a new alert starts at it. It
   was saved but ignored, and every alert started at 5 %.
+- **Market index "Off" means off**: a curve fetched earlier is dropped at once and
+  stays dropped after a restart, as the page already said. It had stayed behind
+  the dashed line. Switching the index on again uses it until the next fetch.
+- **"Charts open in" takes effect without a restart**, and the **log scale** choice
+  is kept, one for every chart.
+- Removed entries nothing read: `window_geometry` and `extra` in `settings.json`,
+  `currency` in `sources.json` and the shop rules. Files that have them still work.
 - The GitHub build runs the tests first, so a release can't ship with one
   failing.
 

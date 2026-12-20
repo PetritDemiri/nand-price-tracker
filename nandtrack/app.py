@@ -88,7 +88,7 @@ def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
     # anything is drawn against it.
     try:
         from .marketdata import load_into_curve
-        load_into_curve(db)
+        load_into_curve(db, settings)
     except Exception:                         # noqa: BLE001
         traceback.print_exc()
 

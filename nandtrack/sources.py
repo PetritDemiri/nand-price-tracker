@@ -16,7 +16,6 @@ sources.json looks like:
     {
       "retailer": "gjirafa50",
       "timeout": 12,
-      "currency": "EUR",
       "products": {
         "nvme-sn850x-2tb": {
           "url": "https://example.com/wd-black-sn850x-2tb",

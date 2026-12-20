@@ -173,7 +173,7 @@ class FetchWorker(QObject):
             return ""
         # Installing the extension is all it takes: the curve is computed when
         # it is drawn, so there is no stored history to redraw.
-        report = marketdata.load_into_curve(self._db)
+        report = marketdata.load_into_curve(self._db, settings)
         if not report:
             return ""
         return self._db.get_meta("index_feed") or "index"
