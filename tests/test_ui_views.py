@@ -22,7 +22,7 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtWidgets import QApplication
-    from nandtrack import market, marketdata
+    from nandtrack import market, marketdata, review
     from nandtrack.config import Settings
     from nandtrack.db import DELISTED, Database, iso
     from nandtrack.ui.category import CategoryView
@@ -231,6 +231,18 @@ class ReviewViewTests(ViewTest):
         self.view.assign_btn.click()
         self.assertEqual(self.view.table.rowCount(), 1)
         self.assertEqual(self.db.product(self.gpu)["category"], "gpu")
+
+    def test_placed_by_hand_in_laptop_ram_it_is_a_so_dimm(self) -> None:
+        # The name never says so: only the photo on the shop's page did (2026-12-20).
+        name = "RAM ADATA Premier 16GB DDR5 ECC, 4800MHz, modul 1x16GB"
+        waiting = self.product(name, "unclassified", 279.5, reason="server or ECC memory")
+        misfiled = self.product(name, "ram", 279.5, form_factor="DIMM")
+        review.assign(self.db, [waiting], "ram_sodimm")
+        review.recategorise(self.db, [misfiled], "ram_sodimm")
+        self.assertEqual([self.db.product(p)["form_factor"] for p in (waiting, misfiled)],
+                         ["SO-DIMM", "SO-DIMM"])
+        review.recategorise(self.db, [misfiled], "ram")             # and back
+        self.assertEqual(self.db.product(misfiled)["form_factor"], "DIMM")
 
     def test_set_aside_and_bring_back(self) -> None:
         self.select(self.camera)

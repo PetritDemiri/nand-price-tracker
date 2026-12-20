@@ -449,6 +449,11 @@ class SeparatorTests(unittest.TestCase):
                 self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, "ram_sodimm"))
                 self.assertEqual(C.attributes(name, "ram_sodimm").form_factor, "SO-DIMM")
 
+    def test_a_notebook_module_is_a_so_dimm_too(self) -> None:
+        name = "Memorie RAM notebook Kingston FURY Impact, 32GB DDR5, 5600MHz, e zezë"
+        self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, "ram_sodimm"))
+        self.assertEqual(C.attributes(name, "ram_sodimm").form_factor, "SO-DIMM")
+
     def test_every_dimm_spec_spelling_places_desktop_memory(self) -> None:
         for dimm in ("DIMM", "UDIMM", "U DIMM", "U-DIMM", "CUDIMM", "Long DIMM", "Longdimm"):
             name = f"Kingston FURY Beast - DDR5 - 16 GB - {dimm} 288-pin"

@@ -19,6 +19,8 @@
 - **Market index "Off" means off**: a curve fetched earlier is dropped at once and
   stays dropped after a restart, as the page already said. It had stayed behind
   the dashed line. Switching the index on again uses it until the next fetch.
+- A product in Laptop RAM is recorded as SO-DIMM even when its name doesn't say so,
+  whether you or the rules placed it; it was recorded as DIMM.
 - **"Charts open in" takes effect without a restart**, and the **log scale** choice
   is kept, one for every chart.
 - Removed entries nothing read: `window_geometry` and `extra` in `settings.json`,

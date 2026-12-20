@@ -300,7 +300,7 @@ def attributes(name: str, category: Optional[str], rules: Classifier) -> Attribu
     text = normalise(name)
     brand = _brand(text, rules)
     if category in ("ram", "ram_sodimm"):
-        return _ram(text, brand)
+        return _ram(text, brand, category)
     if category in ("nvme_ssd", "sata_ssd"):
         return _ssd(text, brand, category)
     if category == "gpu":
@@ -313,7 +313,7 @@ def specs(name: str, category: Optional[str]) -> Attributes:
     name says about capacity, kit, generation and GPU chip."""
     text = normalise(name)
     if category in ("ram", "ram_sodimm"):
-        return _ram(text, "")
+        return _ram(text, "", category)
     if category in ("nvme_ssd", "sata_ssd"):
         return _ssd(text, "", category)
     if category == "gpu":
@@ -321,7 +321,7 @@ def specs(name: str, category: Optional[str]) -> Attributes:
     return Attributes()
 
 
-def _ram(text: str, brand: str) -> Attributes:
+def _ram(text: str, brand: str, category: str) -> Attributes:
     kit = _KIT.search(text)
     modules = module_gb = None
     if kit:
@@ -350,8 +350,10 @@ def _ram(text: str, brand: str) -> Attributes:
         parts.append(f"DDR{generation}" + (f"-{rate}" if rate else ""))
     if cl:
         parts.append(f"CL{cl.group(1)}")
+    # Laptop RAM is SO-DIMMs, also when only the reviewer knew and the name doesn't say.
+    laptop = category == "ram_sodimm" or _SODIMM.search(text)
     return Attributes(brand=brand, capacity_gb=total,
-                      form_factor="SO-DIMM" if _SODIMM.search(text) else "DIMM",
+                      form_factor="SO-DIMM" if laptop else "DIMM",
                       interface=" ".join(parts), modules=modules, module_gb=module_gb)
 
 
