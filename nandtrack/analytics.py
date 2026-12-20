@@ -455,7 +455,7 @@ def _ddr5_kit_32(a: classify.Attributes) -> bool:
 
 
 def _nvme_2tb(a: classify.Attributes) -> bool:
-    return a.capacity_gb in (2000, 2048)
+    return a.capacity_gb in (2000, 2048, 2050)       # "2.05 TB" is 2,048 GB, rounded
 
 
 def _rtx_5070(a: classify.Attributes) -> bool:

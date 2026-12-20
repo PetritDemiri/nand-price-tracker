@@ -23,6 +23,8 @@
   has one entry per size; it listed "1 TB" four times.
 - Sorting by Since first seen or 7 days puts products whose change isn't known yet
   at the bottom, in both directions, not among those at 0%.
+- The memory bill counts NVMe drives listed as 2.05 TB: they are 2,048 GB drives,
+  which already counted as 2 TB. No bill so far changes.
 - Several selected products stay selected, and drawn, when a crawl refreshes the
   category. Only the last one did.
 - With "No longer listed" on, only the names of those products are in italics,

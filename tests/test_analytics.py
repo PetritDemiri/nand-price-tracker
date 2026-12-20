@@ -372,6 +372,15 @@ class MemoryBillTests(TempDb):
         self.assertEqual(bill.when, day(31))
         self.assertAlmostEqual(bill.month, (1230.0 / 1200.0 - 1) * 100)
 
+    def test_a_2048_gb_drive_is_2_tb_however_the_shop_writes_it(self) -> None:
+        for i, size in enumerate(("2048GB", "2.05 TB")):
+            drive = self.product(f"s{i}", "nvme_ssd", f"SSD Kingston KC3000, {size}, M.2 NVMe")
+            self.crawl(day(i), {self.kit_cheap: 300.0, self.nvme: 200.0, self.nvme_1tb: 100.0,
+                                self.gpu: 700.0, drive: 190.0})
+            with self.subTest(size=size):
+                line = analytics.memory_bill(self.db).lines[1]
+                self.assertEqual((line.product_id, line.price), (drive, 190.0))
+
     def test_a_part_with_no_match_in_stock_leaves_the_bill_empty(self) -> None:
         self.crawl(day(0), {self.kit_cheap: 300.0, self.nvme: 200.0})
         bill = analytics.memory_bill(self.db)
