@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import List, Optional, Sequence
+from typing import Callable, Iterable, List, Optional, Sequence
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QSizePolicy,
-                               QTableWidget, QVBoxLayout, QWidget)
+                               QTableView, QVBoxLayout, QWidget)
 
 from .. import scrape
 from .theme import NUM_FONT, change_colour, palette
@@ -37,16 +37,19 @@ def at_shop(price: str, shop: str) -> str:
     return f"{price} \u00b7 {name}" if name else price
 
 
-def fit_columns(table: QTableWidget, columns: Sequence[int]) -> None:
+def fit_columns(table: QTableView, columns: Sequence[int],
+                texts: Optional[Callable[[int], Iterable[str]]] = None) -> None:
     """Size columns to their contents once, from the longest text in each.
+    `texts` gives a column's, row by row; by default they are read from the cells.
 
     Not QHeaderView.ResizeToContents: that measures up to a thousand rows per
     column again whenever the style changes, which took seconds per table."""
     header, model = table.horizontalHeader(), table.model()
+    texts = texts or (lambda col: (model.index(r, col).data() or ""
+                                   for r in range(model.rowCount())))
     for col in columns:
         width = header.sectionSizeHint(col)
-        items = ((r, table.item(r, col)) for r in range(table.rowCount()))
-        longest = max(((len(i.text()), -r) for r, i in items if i is not None), default=None)
+        longest = max(((len(text), -row) for row, text in enumerate(texts(col))), default=None)
         if longest is not None:
             index = model.index(-longest[1], col)
             width = max(width, table.sizeHintForIndex(index).width())

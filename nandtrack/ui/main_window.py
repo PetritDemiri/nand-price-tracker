@@ -134,13 +134,11 @@ class MainWindow(QMainWindow):
 
         for key in CATEGORY_ORDER:
             view = CategoryView(self.db, self.settings, key)
-            view.watch_changed.connect(self._on_watch_changed)
             view.alert_created.connect(self.flash)
             view.recategorised.connect(self._on_reviewed)
             self._register(key, view)
 
         watchlist = CategoryView(self.db, self.settings, None)
-        watchlist.watch_changed.connect(self._on_watch_changed)
         watchlist.alert_created.connect(self.flash)
         watchlist.recategorised.connect(self._on_reviewed)
         self._register("watchlist", watchlist)
@@ -350,8 +348,7 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def _on_reviewed(self) -> None:
-        self._update_review_count()
-        self.dashboard.refresh()
+        self._update_review_count()              # the figures follow when they are opened
 
     def _update_review_count(self) -> None:
         waiting = self.db.review_count()
@@ -435,12 +432,6 @@ class MainWindow(QMainWindow):
             current.refresh()
         elif hasattr(current, "refresh_alerts"):
             current.refresh_alerts()
-
-    def _on_watch_changed(self) -> None:
-        self.dashboard.refresh()
-        watchlist = self._views.get("watchlist")
-        if isinstance(watchlist, CategoryView) and watchlist is not self.stack.currentWidget():
-            watchlist.refresh()
 
     def _on_settings_changed(self) -> None:
         self.fetcher.apply_settings(self.settings.poll_seconds, self.settings.use_live_sources)

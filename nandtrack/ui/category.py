@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import csv
 import re
-from typing import List, Optional
+from functools import cmp_to_key
+from typing import Iterable, List, Optional
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtCore import (QAbstractTableModel, QCollator, QEvent, QItemSelection,
+                            QItemSelectionModel, QModelIndex, Qt, QTimer, Signal)
+from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QMenu,
                                QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSplitter,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout,
-                               QWidget, QFileDialog)
+                               QTableView, QVBoxLayout, QWidget, QFileDialog)
 
 from .. import analytics, classify, review, scrape
 from ..analytics import ProductStat
@@ -30,7 +31,6 @@ OUT_OF_STOCK_MARK = "\u2298"          # circled slash, matches the chart's hollo
 DIM_INK = "#8996A8"
 
 COLUMNS = ["", "Product", "Shop", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
-CHANGE_COLUMNS = (5, 6)               # coloured by direction, in the theme's colours
 NAME_MIN_WIDTH = 180
 
 # The third filter: whatever splits a category best, read from the product.
@@ -54,7 +54,6 @@ def kind_of(stat: ProductStat, gpu_models: dict) -> str:
 class CategoryView(QWidget):
     """Used for the four categories and, with category=None, for the watchlist."""
 
-    watch_changed = Signal()
     alert_created = Signal(str)
     recategorised = Signal()          # products left (or joined) a category
 
@@ -68,6 +67,7 @@ class CategoryView(QWidget):
         self._custom_ids: set[int] = set()
         self._kinds: dict = {}
         self._loading = True   # suppress filter callbacks until the table exists
+        self._filling = False  # ... and selection ones while the rows are replaced
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 12)
@@ -191,8 +191,9 @@ class CategoryView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        self.table = QTableWidget(0, len(COLUMNS))
-        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table = QTableView()
+        self.model = ProductModel(self.settings, self.table)
+        self.table.setModel(self.model)
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
@@ -200,8 +201,8 @@ class CategoryView(QWidget):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.itemSelectionChanged.connect(self._on_selection)
-        self.table.cellClicked.connect(self._on_cell_clicked)
+        self.table.selectionModel().selectionChanged.connect(self._on_selection)
+        self.table.clicked.connect(self._on_cell_clicked)
 
         # The numbers are sized when the table is filled (fit_columns), and the
         # names get the room they leave (_fit_name_column).
@@ -302,8 +303,7 @@ class CategoryView(QWidget):
         self._stats = analytics.product_stats(
             self.db, category=self.category, watched_only=(self.category is None),
             include_delisted=gone)
-        rows = self.db.products(category=self.category, include_delisted=gone)
-        self._custom_ids = {int(r["id"]) for r in rows if r["custom"]}
+        self._custom_ids = {s.id for s in self._stats if s.custom}
         models = {s.id: classify.specs(s.name, "gpu").model
                   for s in self._stats if s.category == "gpu"}
         self._kinds = {s.id: kind_of(s, models) for s in self._stats}
@@ -360,74 +360,18 @@ class CategoryView(QWidget):
         self._fill_table(restore or self._selected_ids())
 
     def _fill_table(self, reselect: List[int]) -> None:
-        self.table.setSortingEnabled(False)
-        self.table.blockSignals(True)
-        # Empty it first: replacing cells one by one in a filled table costs a
-        # relayout per cell, which froze a 500-row category for minutes.
-        self.table.setRowCount(0)
-        self.table.setRowCount(len(self._visible))
-        money = self.settings.money
-        font = num_font(10)
-        for r, s in enumerate(self._visible):
-            star = QTableWidgetItem(STAR_ON if s.watched else STAR_OFF)
-            star.setTextAlignment(Qt.AlignCenter)
-            star.setForeground(QBrush(QColor("#E8C547" if s.watched else "#6B7787")))
-            star.setToolTip("Follow this product on the dashboard")
-            star.setData(Qt.UserRole, s.id)
-
-            name = QTableWidgetItem(s.name)
-            name.setData(Qt.UserRole, s.id)
-            name.setToolTip(
-                f"{s.brand} \u00b7 {s.interface or s.form_factor}\n"
-                + (f"First seen {s.first_seen.astimezone().strftime('%d %b %Y')} at "
-                   f"{money(s.first)}\n" if s.first_seen else "")
-                + (f"Last shop price {s.updated.astimezone().strftime('%d %b %Y, %H:%M')}"
-                   if s.updated else "No shop price yet")
-                + ("" if s.listed else "\nNo longer listed by the shop: in no figure, "
-                   "and its alerts are paused"))
-            if not s.listed:
-                font = name.font()
-                font.setItalic(True)
-                name.setFont(font)
-                name.setForeground(QBrush(QColor(DIM_INK)))
-
-            shop = QTableWidgetItem(scrape.shop_name(s.shop) or "\u2014")
-            if not s.shop:
-                shop.setToolTip("Added by you")
-
-            cap = QTableWidgetItem(
-                f"{s.capacity_gb // 1000} TB" if s.capacity_gb and s.capacity_gb >= 1000
-                else (f"{s.capacity_gb} GB" if s.capacity_gb else "\u2014")
-            )
-            cap.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-
-            now = _numeric_item(money(s.current), s.current or 0, font)
-            if s.in_stock is False:
-                # Kept and shown, never hidden: just not buyable right now.
-                now.setText(f"{OUT_OF_STOCK_MARK} {money(s.current)}")
-                now.setForeground(QBrush(QColor(DIM_INK)))
-                now.setToolTip("Out of stock at the last check - left out of "
-                               "“cheapest available”")
-            surge = _numeric_item(format_change(s.since_first), s.since_first or 0, font)
-            surge.setForeground(QBrush(QColor(change_colour(self.settings.theme, s.since_first))))
-            week = _numeric_item(format_change(s.week), s.week or 0, font)
-            week.setForeground(QBrush(QColor(change_colour(self.settings.theme, s.week))))
-            peak = _numeric_item(money(s.peak), s.peak or 0, font)
-
-            for col, item in enumerate([star, name, shop, cap, now, surge, week, peak]):
-                self.table.setItem(r, col, item)
-
-        self.table.blockSignals(False)
-        self.table.setSortingEnabled(True)
-        fit_columns(self.table, range(2, len(COLUMNS)))
+        self._filling = True
+        self.model.show(self._visible)
+        self._filling = False
+        fit_columns(self.table, range(2, len(COLUMNS)), self.model.texts)
         self._fit_name_column()
 
         if reselect:
             self._select_ids(reselect)
         elif self._visible:
-            self.table.selectRow(0)
+            self._select_rows([0])
         else:
-            self.chart.clear()
+            self._on_selection()
 
     def _fit_name_column(self) -> None:
         """Give the names whatever the numbers leave, but never less than a name.
@@ -437,7 +381,7 @@ class CategoryView(QWidget):
         """
         header = self.table.horizontalHeader()
         numbers = sum(header.sectionSize(c)
-                      for c in range(self.table.columnCount()) if c != 1)
+                      for c in range(len(COLUMNS)) if c != 1)
         spare = self.table.viewport().width() - numbers
         width = max(NAME_MIN_WIDTH, spare)
         if header.sectionSize(1) != width:
@@ -469,32 +413,34 @@ class CategoryView(QWidget):
 
     # -- selection --------------------------------------------------------
     def _selected_ids(self) -> List[int]:
-        ids: List[int] = []
-        for index in self.table.selectionModel().selectedRows() if self.table.selectionModel() else []:
-            item = self.table.item(index.row(), 1)
-            if item:
-                ids.append(int(item.data(Qt.UserRole)))
-        return ids
+        return [self.model.rows[index.row()].id
+                for index in self.table.selectionModel().selectedRows()]
 
     def _select_ids(self, ids: List[int]) -> None:
         wanted = set(ids)
-        self.table.blockSignals(True)
-        self.table.clearSelection()
-        found = False
-        for r in range(self.table.rowCount()):
-            item = self.table.item(r, 1)
-            if item and int(item.data(Qt.UserRole)) in wanted:
-                self.table.selectRow(r)
-                found = True
-        self.table.blockSignals(False)
-        if not found and self.table.rowCount():
-            self.table.selectRow(0)
+        rows = [r for r, s in enumerate(self.model.rows) if s.id in wanted]
+        self._select_rows(rows or [0] * bool(self.model.rows))
+
+    def _select_rows(self, rows: List[int]) -> None:
+        """Select exactly these, and draw them once."""
+        chosen = QItemSelection()
+        for r in rows:
+            chosen.select(self.model.index(r, 0), self.model.index(r, 0))
+        picked = self.table.selectionModel()
+        self._filling = True
+        picked.clearSelection()
+        if rows:
+            picked.setCurrentIndex(self.model.index(rows[-1], 0), QItemSelectionModel.NoUpdate)
+            picked.select(chosen, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+        self._filling = False
         self._on_selection()
 
     def select_product(self, product_id: int) -> None:
         self._select_ids([product_id])
 
-    def _on_selection(self) -> None:
+    def _on_selection(self, *_changed) -> None:
+        if self._filling:                        # drawn once, when it is done
+            return
         ids = self._selected_ids()
         self._sync_remove_button(ids)
         if not ids:
@@ -531,21 +477,13 @@ class CategoryView(QWidget):
             notes.append("hollow markers: out of stock")
         self.empty_note.setText(" · ".join(notes))
 
-    def _on_cell_clicked(self, row: int, column: int) -> None:
-        if column != 0:
+    def _on_cell_clicked(self, index: QModelIndex) -> None:
+        if index.column() != 0:
             return
-        item = self.table.item(row, 0)
-        if not item:
-            return
-        pid = int(item.data(Qt.UserRole))
-        stat = next((s for s in self._stats if s.id == pid), None)
-        if not stat:
-            return
-        self.db.set_watched(pid, not stat.watched)
+        stat = self.model.rows[index.row()]
+        self.db.set_watched(stat.id, not stat.watched)
         stat.watched = not stat.watched
-        item.setText(STAR_ON if stat.watched else STAR_OFF)
-        item.setForeground(QBrush(QColor("#E8C547" if stat.watched else "#6B7787")))
-        self.watch_changed.emit()
+        self.model.resort(0)
 
     def _clear_filters(self) -> None:
         self.search.clear()
@@ -593,7 +531,6 @@ class CategoryView(QWidget):
         self.refresh(keep_selection=False)
         if row and row["category"] == self.category:
             self.select_product(dialog.created_id)
-        self.watch_changed.emit()
         name = row["name"] if row else "the product"
         where = CATEGORIES.get(row["category"], {}).get("label", "") if row else ""
         self.alert_created.emit(
@@ -616,7 +553,6 @@ class CategoryView(QWidget):
             return
         self.db.delete_product(stat.id)
         self.refresh(keep_selection=False)
-        self.watch_changed.emit()
         self.alert_created.emit(f"Removed {stat.name}")
 
     def _create_alert(self) -> None:
@@ -681,32 +617,155 @@ class CategoryView(QWidget):
     def apply_theme(self, theme: str) -> None:
         """Recolour what is shown; nothing is read from the database again."""
         self.chart.apply_theme(theme)
-        if not self.isVisible():                 # opening it fills the table again
-            return
-        model = self.table.model()
-        model.blockSignals(True)                 # one repaint, not one per cell
-        for row in range(self.table.rowCount()):
-            for col in CHANGE_COLUMNS:
-                item = self.table.item(row, col)
-                item.setForeground(QBrush(QColor(
-                    change_colour(theme, item.data(Qt.UserRole + 1)))))
-        model.blockSignals(False)
         self.table.viewport().update()
 
 
-class _NumericItem(QTableWidgetItem):
-    """Sorts on the underlying number, not the formatted string."""
+class ProductModel(QAbstractTableModel):
+    """The table's rows. A cell is worked out when it is drawn, so 2,000 products
+    cost what the twenty on screen do; as 15,000 ready-made items they took over
+    a second to put in place, at every open and every filter."""
 
-    def __lt__(self, other) -> bool:  # noqa: D105
-        try:
-            return float(self.data(Qt.UserRole + 1)) < float(other.data(Qt.UserRole + 1))
-        except (TypeError, ValueError):
-            return super().__lt__(other)
+    def __init__(self, settings, parent=None) -> None:
+        super().__init__(parent)
+        self.settings = settings
+        self.rows: List[ProductStat] = []
+        self._order = (0, Qt.DescendingOrder)        # the header's own starting point
+        self._num_font = num_font(10)
 
+    def show(self, rows: List[ProductStat]) -> None:
+        self.beginResetModel()
+        self.rows = self._sorted(rows)
+        self.endResetModel()
 
-def _numeric_item(text: str, value: float, font=None) -> QTableWidgetItem:
-    item = _NumericItem(text)
-    item.setData(Qt.UserRole + 1, float(value))
-    item.setFont(font or num_font(10))
-    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-    return item
+    # -- what a cell says ---------------------------------------------------
+    def text(self, s: ProductStat, col: int) -> str:
+        if col == 0:
+            return STAR_ON if s.watched else STAR_OFF
+        if col == 1:
+            return s.name
+        if col == 2:
+            return scrape.shop_name(s.shop) or "\u2014"
+        if col == 3:
+            if not s.capacity_gb:
+                return "\u2014"
+            return (f"{s.capacity_gb // 1000} TB" if s.capacity_gb >= 1000
+                    else f"{s.capacity_gb} GB")
+        if col == 4:
+            # Out of stock: kept and shown, never hidden, just not buyable right now.
+            mark = f"{OUT_OF_STOCK_MARK} " if s.in_stock is False else ""
+            return mark + self.settings.money(s.current)
+        if col == 7:
+            return self.settings.money(s.peak)
+        return format_change(s.since_first if col == 5 else s.week)
+
+    def texts(self, col: int) -> Iterable[str]:
+        return (self.text(s, col) for s in self.rows)
+
+    def _tip(self, s: ProductStat, col: int) -> Optional[str]:
+        money = self.settings.money
+        if col == 0:
+            return "Follow this product on the dashboard"
+        if col == 1:
+            return (f"{s.brand} \u00b7 {s.interface or s.form_factor}\n"
+                    + (f"First seen {s.first_seen.astimezone().strftime('%d %b %Y')} at "
+                       f"{money(s.first)}\n" if s.first_seen else "")
+                    + (f"Last shop price {s.updated.astimezone().strftime('%d %b %Y, %H:%M')}"
+                       if s.updated else "No shop price yet")
+                    + ("" if s.listed else "\nNo longer listed by the shop: in no figure, "
+                       "and its alerts are paused"))
+        if col == 2 and not s.shop:
+            return "Added by you"
+        if col == 4 and s.in_stock is False:
+            return "Out of stock at the last check - left out of \u201ccheapest available\u201d"
+        return None
+
+    def _ink(self, s: ProductStat, col: int) -> Optional[str]:
+        if col == 0:
+            return "#E8C547" if s.watched else "#6B7787"
+        if (col == 1 and not s.listed) or (col == 4 and s.in_stock is False):
+            return DIM_INK
+        if col in (5, 6):                            # by direction, in the theme's colours
+            return change_colour(self.settings.theme, s.since_first if col == 5 else s.week)
+        return None
+
+    def _font(self, s: ProductStat, col: int) -> Optional[QFont]:
+        if col >= 4:
+            return self._num_font
+        if col == 1 and not s.listed:
+            font = QFont()
+            font.setItalic(True)
+            return font
+        return None
+
+    # -- what Qt asks -------------------------------------------------------
+    def rowCount(self, parent=QModelIndex()) -> int:  # noqa: N802, B008
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()) -> int:  # noqa: N802, B008
+        return 0 if parent.isValid() else len(COLUMNS)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):  # noqa: N802
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return COLUMNS[section]
+        return super().headerData(section, orientation, role)
+
+    def data(self, index, role=Qt.DisplayRole):
+        s, col = self.rows[index.row()], index.column()
+        if role == Qt.DisplayRole:
+            return self.text(s, col)
+        if role == Qt.ForegroundRole:
+            ink = self._ink(s, col)
+            return QBrush(QColor(ink)) if ink else None
+        if role == Qt.FontRole:
+            return self._font(s, col)
+        if role == Qt.TextAlignmentRole:
+            if col == 0:
+                return Qt.AlignCenter
+            return Qt.AlignRight | Qt.AlignVCenter if col >= 3 else None
+        if role == Qt.ToolTipRole:
+            return self._tip(s, col)
+        if role == Qt.UserRole and col < 2:
+            return s.id
+        return None
+
+    # -- order --------------------------------------------------------------
+    def _sorted(self, rows: List[ProductStat]) -> List[ProductStat]:
+        """Prices and changes by number; the rest by what the cell says, compared
+        as Windows sorts names: whatever the case, "ë" beside "e"."""
+        col, order = self._order
+        number = {4: "current", 5: "since_first", 6: "week", 7: "peak"}.get(col)
+        if number:
+            def key(s):
+                return getattr(s, number) or 0
+        else:
+            compare = QCollator().compare
+            rank, last = {}, None
+            for text in sorted({self.text(s, col) for s in rows}, key=cmp_to_key(compare)):
+                alike = last is not None and compare(last, text) == 0
+                rank[text] = rank[last] if alike else len(rank)
+                last = text
+
+            def key(s):
+                return rank[self.text(s, col)]
+        return sorted(rows, key=key, reverse=order == Qt.DescendingOrder)
+
+    def sort(self, column: int, order=Qt.AscendingOrder) -> None:
+        self._order = (column, order)
+        self._reorder()
+
+    def resort(self, column: int) -> None:
+        """A cell in this column changed."""
+        if self._order[0] == column:
+            self._reorder()
+        elif self.rows:
+            self.dataChanged.emit(self.index(0, column), self.index(len(self.rows) - 1, column))
+
+    def _reorder(self) -> None:
+        self.layoutAboutToBeChanged.emit()
+        held = self.persistentIndexList()            # the selection, kept on its products
+        ids = [self.rows[i.row()].id for i in held]
+        self.rows = self._sorted(self.rows)
+        at = {s.id: r for r, s in enumerate(self.rows)}
+        self.changePersistentIndexList(
+            held, [self.index(at[pid], i.column()) for pid, i in zip(ids, held)])
+        self.layoutChanged.emit()

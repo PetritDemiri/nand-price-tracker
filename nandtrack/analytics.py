@@ -14,7 +14,9 @@ dashed, rebased to the day the real index starts, and never used in a figure.
 
 from __future__ import annotations
 
+import logging
 import math
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -24,6 +26,8 @@ from .catalog import CATEGORIES, CATEGORY_ORDER
 from .db import Database, parse_iso
 from .market import BASELINE_DATE
 
+log = logging.getLogger("nandtrack.analytics")
+
 # A "7-day change" needs a reading from roughly a week ago: anything reported
 # between 7 and 10.5 days back counts, nothing older pretends to be a week.
 WINDOW_SLACK = 1.5
@@ -31,6 +35,10 @@ WINDOW_SLACK = 1.5
 # Fewer matched products than this between two crawls and the index leaves a
 # gap rather than let a handful of parts speak for a category.
 MIN_MATCHED = 10
+
+# Stored index links were made by this rule. Change how chain_index works and
+# change the number: the links made the old way are then worked out again.
+INDEX_RULE = f"1, at least {MIN_MATCHED} matched"
 
 # Combining shops: how long one can go unheard while others report and still
 # count, and how far apart two shops' crawls can be and still be one reading.
@@ -76,12 +84,12 @@ class ProductStat:
     first_seen: Optional[datetime]
     since_first: Optional[float]     # % from the first price to the latest
     week: Optional[float]            # % over 7 days, real price to real price
-    month: Optional[float]           # % over 30 days
     peak: Optional[float]            # highest and lowest price ever reported
     trough: Optional[float]
     in_stock: Optional[bool] = None  # latest real stock reading; None = never reported
     status: str = "listed"
     shop: str = ""                   # the shop's key; "" for one you added by hand
+    custom: bool = False             # you added it yourself
 
     @property
     def listed(self) -> bool:
@@ -104,42 +112,40 @@ def product_stats(db: Database, category: Optional[str] = None,
                   watched_only: bool = False,
                   include_delisted: bool = False) -> List[ProductStat]:
     rows = db.products(category=category, watched_only=watched_only,
-                       include_delisted=include_delisted)
-    latest = db.latest_map()
-    first = db.first_map()
-    stock = db.stock_map()
+                       include_delisted=include_delisted, with_prices=True)
     week_then = db.price_between_map(*_window(7))
-    month_then = db.price_between_map(*_window(30))
-    ranges = db.range_map()
+    moments: Dict[str, datetime] = {}        # a crawl's products share its stamp
+
+    def moment(ts: Optional[str]) -> Optional[datetime]:
+        if ts and ts not in moments:
+            moments[ts] = parse_iso(ts)
+        return moments.get(ts)
 
     stats: List[ProductStat] = []
-    for row in rows:
-        pid = int(row["id"])
-        updated, current = latest.get(pid, (None, None))
-        first_seen, first_price = first.get(pid, (None, None))
-        trough, peak = ranges.get(pid, (None, None))
+    for (pid, sku, name, kind, brand, capacity_gb, form_factor, interface, watched, status,
+         shop, custom, last_ts, current, first_ts, first, in_stock, low, high) in rows:
         stats.append(ProductStat(
             id=pid,
-            sku=row["sku"],
-            name=row["name"],
-            category=row["category"],
-            brand=row["brand"],
-            capacity_gb=row["capacity_gb"],
-            form_factor=row["form_factor"] or "",
-            interface=row["interface"] or "",
-            watched=bool(row["watched"]),
+            sku=sku,
+            name=name,
+            category=kind,
+            brand=brand,
+            capacity_gb=capacity_gb,
+            form_factor=form_factor or "",
+            interface=interface or "",
+            watched=bool(watched),
             current=current,
-            updated=updated,
-            first=first_price,
-            first_seen=first_seen,
-            since_first=pct(current, first_price) if first_seen != updated else None,
+            updated=moment(last_ts),
+            first=first,
+            first_seen=moment(first_ts),
+            since_first=pct(current, first) if first_ts != last_ts else None,
             week=pct(current, week_then.get(pid)),
-            month=pct(current, month_then.get(pid)),
-            peak=peak,
-            trough=trough,
-            in_stock=stock.get(pid, (None, None))[1],
-            status=row["status"] or "listed",
-            shop=row["shop"] or "",
+            peak=high,
+            trough=low,
+            in_stock=None if in_stock is None else bool(in_stock),
+            status=status or "listed",
+            shop=shop or "",
+            custom=bool(custom),
         ))
     return stats
 
@@ -171,8 +177,9 @@ class IndexPoint:
 Snapshot = Tuple[datetime, Dict[int, float]]
 
 
-def chain_index(snapshots: Sequence[Snapshot],
-                min_matched: int = MIN_MATCHED) -> List[IndexPoint]:
+def chain_index(snapshots: Iterable[Snapshot], min_matched: int = MIN_MATCHED,
+                base: Optional[Dict[int, float]] = None, value: float = 100.0
+                ) -> List[IndexPoint]:
     """A chained geometric-mean (Jevons) index over successive snapshots.
 
     Each link takes the products priced in both this snapshot and the last
@@ -182,10 +189,9 @@ def chain_index(snapshots: Sequence[Snapshot],
     against a 256 GB one. The index starts at 100 on the first snapshot with
     at least `min_matched` products; a snapshot that shares fewer than that
     with the last one counted is a gap, and the next is compared across it.
+    To carry an index on, give the prices and the value of its last point.
     """
     out: List[IndexPoint] = []
-    base: Optional[Dict[int, float]] = None
-    value = 100.0
     for when, prices in snapshots:
         prices = {pid: p for pid, p in prices.items() if p and p > 0}
         if base is None:
@@ -196,33 +202,109 @@ def chain_index(snapshots: Sequence[Snapshot],
         shared = prices.keys() & base.keys()
         if len(shared) < min_matched:
             continue
-        logs = [math.log(prices[pid] / base[pid]) for pid in shared]
-        value *= math.exp(sum(logs) / len(logs))
+        # fsum: the same to the last digit in whatever order the products come.
+        value *= math.exp(math.fsum(math.log(prices[pid] / base[pid]) for pid in shared)
+                          / len(shared))
         out.append(IndexPoint(when, value, len(shared)))
         base = prices
     return out
 
 
-def shop_indexes(db: Database, category: str,
-                 min_matched: int = MIN_MATCHED) -> Dict[str, List[IndexPoint]]:
-    """Each shop's own index for the category, from its complete crawls alone,
-    oldest first. Shops whose index hasn't started are left out.
+Link = Tuple[str, Optional[float], int]      # stamp, value (None: not counted), matched
+
+
+def all_shop_indexes(db: Database) -> Dict[str, Dict[str, List[IndexPoint]]]:
+    """category -> {shop: its own index}, from that shop's complete crawls
+    alone, oldest first. Shops whose index hasn't started are left out.
 
     The listed price counts whatever the stock, so the sample stays stable
     from one crawl to the next.
+
+    The links are kept in the database, so only crawls finished since the last
+    time are read. What could change a link - a price, a product's category -
+    deletes it there, from that moment on (see db.DERIVED).
     """
-    stamps: Dict[str, List[str]] = {}
-    for shop, stamp in db.complete_crawls():
-        stamps.setdefault(shop, []).append(stamp)
-    out = {}
-    for shop, mine in stamps.items():
-        by_stamp = db.crawl_prices(shop, category=category)
-        points = chain_index([(parse_iso(stamp), {pid: price for pid, (price, _) in
-                                                  by_stamp.get(stamp, {}).items()})
-                              for stamp in mine], min_matched)
-        if points:
-            out[shop] = points
+    crawls, links = _crawls_and_links(db)
+    if _unlinked(crawls, links):
+        try:
+            with db.index_update(INDEX_RULE) as store:
+                crawls, links = _crawls_and_links(db)
+                _extend(db, crawls, links, store)
+        except sqlite3.OperationalError as exc:      # busy, or the disk is full
+            log.warning("could not store the index (%s); worked out for now only", exc)
+            crawls, links = _crawls_and_links(db)
+            _extend(db, crawls, links, lambda *links: None)
+    when = {stamp: parse_iso(stamp) for stamps in crawls.values() for stamp in stamps}
+    out: Dict[str, Dict[str, List[IndexPoint]]] = {key: {} for key in CATEGORY_ORDER}
+    for shop in crawls:
+        for category in CATEGORY_ORDER:
+            points = [IndexPoint(when[stamp], value, matched)
+                      for stamp, value, matched in links[shop, category] if value is not None]
+            if points:
+                out[category][shop] = points
     return out
+
+
+def _crawls_and_links(db: Database
+                      ) -> Tuple[Dict[str, List[str]], Dict[Tuple[str, str], List[Link]]]:
+    """Each shop's complete crawls, and the links already made from them."""
+    crawls: Dict[str, List[str]] = {}
+    for shop, stamp in db.complete_crawls():
+        mine = crawls.setdefault(shop, [])
+        if stamp not in mine[-1:]:
+            mine.append(stamp)
+    links: Dict[Tuple[str, str], List[Link]] = {
+        (shop, category): [] for shop in crawls for category in CATEGORY_ORDER}
+    for shop, category, *link in db.index_links(INDEX_RULE):
+        if (shop, category) in links:
+            links[shop, category].append(tuple(link))
+    return crawls, links
+
+
+def _unlinked(crawls: Dict[str, List[str]], links: Dict[Tuple[str, str], List[Link]]
+              ) -> Dict[Tuple[str, str], int]:
+    """(shop, category) -> its first crawl without a link, for those that have one."""
+    out = {}
+    for (shop, category), mine in links.items():
+        have = [stamp for stamp, _, _ in mine]
+        if have != crawls[shop]:
+            out[shop, category] = next((i for i, (a, b) in enumerate(zip(have, crawls[shop]))
+                                        if a != b), min(len(have), len(crawls[shop])))
+    return out
+
+
+def _extend(db: Database, crawls: Dict[str, List[str]],
+            links: Dict[Tuple[str, str], List[Link]], store: Callable) -> None:
+    """Add the missing links, in `links` and through `store`, carrying each index
+    on from its last point."""
+    missing = _unlinked(crawls, links)
+    for shop, stamps in crawls.items():
+        todo = {category: at for (s, category), at in missing.items() if s == shop}
+        last: Dict[str, Tuple[Optional[Dict[int, float]], float]] = {}
+        for category, at in todo.items():
+            del links[shop, category][at:]
+            last[category] = (None, 100.0)
+            for stamp, value, _ in reversed(links[shop, category]):
+                if value is not None:
+                    last[category] = (db.crawl_prices(shop, stamp, [category])[category], value)
+                    break
+        for i in range(min(todo.values(), default=len(stamps)), len(stamps)):
+            found = db.crawl_prices(shop, stamps[i], [c for c, at in todo.items() if at <= i])
+            for category, prices in found.items():
+                base, value = last[category]
+                link: Link = (stamps[i], None, 0)
+                for point in chain_index([(parse_iso(stamps[i]), prices)],
+                                         base=base, value=value):
+                    last[category] = (prices, point.value)
+                    link = (stamps[i], point.value, point.matched)
+                links[shop, category].append(link)
+        for category, at in todo.items():
+            store(shop, category, stamps[at - 1] if at else "", links[shop, category][at:])
+
+
+def shop_indexes(db: Database, category: str) -> Dict[str, List[IndexPoint]]:
+    """Each shop's own index for one category."""
+    return all_shop_indexes(db)[category]
 
 
 def combine_indexes(by_shop: Dict[str, List[IndexPoint]]) -> List[IndexPoint]:
@@ -269,10 +351,9 @@ def combine_indexes(by_shop: Dict[str, List[IndexPoint]]) -> List[IndexPoint]:
     return out
 
 
-def real_index(db: Database, category: str,
-               min_matched: int = MIN_MATCHED) -> List[IndexPoint]:
+def real_index(db: Database, category: str) -> List[IndexPoint]:
     """The category's index across every shop crawled."""
-    return combine_indexes(shop_indexes(db, category, min_matched))
+    return combine_indexes(shop_indexes(db, category))
 
 
 def index_change(points: Sequence[IndexPoint], days: int) -> Optional[float]:
@@ -326,14 +407,21 @@ class CategoryStat:
         return self.index[0].when if self.index else None
 
 
-def category_stats(db: Database) -> List[CategoryStat]:
+def category_stats(db: Database, products: Optional[Sequence[ProductStat]] = None
+                   ) -> List[CategoryStat]:
+    """Every category's figures. `products` is product_stats(db), when the caller
+    has just read it for other figures too."""
+    in_category: Dict[str, List[ProductStat]] = {key: [] for key in CATEGORY_ORDER}
+    for stat in product_stats(db) if products is None else products:
+        in_category.setdefault(stat.category, []).append(stat)
+    indexes = all_shop_indexes(db)
     out: List[CategoryStat] = []
     for key in CATEGORY_ORDER:
         meta = CATEGORIES[key]
-        stats = product_stats(db, category=key)
+        stats = in_category[key]
         priced = [s for s in stats if s.current]
         cheapest = cheapest_available(priced)
-        by_shop = shop_indexes(db, key)
+        by_shop = indexes[key]
         index = combine_indexes(by_shop)
         out.append(CategoryStat(
             key=key, label=meta["label"], colour=meta["colour"], blurb=meta["blurb"],
@@ -352,14 +440,11 @@ def category_stats(db: Database) -> List[CategoryStat]:
     return out
 
 
-def movers(db: Database, days: int = 7, limit: int = 8) -> List[Tuple[ProductStat, float]]:
-    """Biggest real moves over the window: (stat, change %), largest first."""
-    then = db.price_between_map(*_window(days))
-    moved: List[Tuple[ProductStat, float]] = []
-    for stat in product_stats(db):
-        change = pct(stat.current, then.get(stat.id))
-        if change is not None and abs(change) >= 0.05:
-            moved.append((stat, change))
+def movers(db: Database, limit: int = 8, products: Optional[Sequence[ProductStat]] = None
+           ) -> List[Tuple[ProductStat, float]]:
+    """Biggest real moves over 7 days: (stat, change %), largest first."""
+    moved = [(stat, stat.week) for stat in (product_stats(db) if products is None else products)
+             if stat.week is not None and abs(stat.week) >= 0.05]
     moved.sort(key=lambda item: abs(item[1]), reverse=True)
     return moved[:limit]
 
@@ -425,20 +510,25 @@ def memory_bill(db: Database) -> Bill:
                 names[int(row["id"])] = row["name"]
                 shop_of[int(row["id"])] = row["shop"] or ""
         matching[part.label] = ids
+    empty = Bill([BillLine(part.label, None, "", None) for part in BILL], None, None, None)
+    buyable = [db.last_in_stock(ids) if ids else None for ids in matching.values()]
+    if None in buyable:
+        return empty
     every = [pid for ids in matching.values() for pid in ids]
-    crawls: Dict[str, List[Tuple[datetime, Dict]]] = {}       # shop -> oldest first
+    crawls: Dict[str, List[Tuple[datetime, str]]] = {}        # shop -> oldest first
     for shop, stamp in db.complete_crawls():
         crawls.setdefault(shop, []).append((parse_iso(stamp), stamp))
-    for shop, mine in crawls.items():
-        by_stamp = db.crawl_prices(shop, product_ids=every)
-        crawls[shop] = [(when, by_stamp.get(stamp, {})) for when, stamp in mine]
+    offers: Dict[Tuple[str, str], Dict] = {}                  # only the crawls looked at
 
     def priced(at: datetime) -> Optional[List[BillLine]]:
         prices: Dict = {}
-        for mine in crawls.values():
-            upto = [(when, found) for when, found in mine if when <= at]
+        for shop, mine in crawls.items():
+            upto = [crawl for crawl in mine if crawl[0] <= at]
             if upto and at - upto[-1][0] <= FOLLOWED_FOR:
-                prices.update(upto[-1][1])
+                key = (shop, upto[-1][1])
+                if key not in offers:
+                    offers[key] = db.crawl_offers(*key, every)
+                prices.update(offers[key])
         lines = []
         for part in BILL:
             options = [(prices[pid][0], pid) for pid in matching[part.label]
@@ -450,7 +540,9 @@ def memory_bill(db: Database) -> Bill:
         return lines
 
     moments = sorted({when for mine in crawls.values() for when, _ in mine})
-    for when in reversed(moments):
+    # Nothing to look for later than the last time every part could be bought.
+    newest_possible = min(buyable) + FOLLOWED_FOR
+    for when in reversed([m for m in moments if m <= newest_possible]):
         lines = priced(when)
         if lines is None:
             continue
@@ -465,7 +557,7 @@ def memory_bill(db: Database) -> Bill:
                     month = pct(total, sum(line.price for line in earlier))
                     break
         return Bill(lines, total, month, when)
-    return Bill([BillLine(part.label, None, "", None) for part in BILL], None, None, None)
+    return empty
 
 
 # -- the product chart -----------------------------------------------------------

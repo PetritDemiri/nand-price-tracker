@@ -123,6 +123,7 @@ class RulesError(Exception):
     """A rules file is missing or does not describe a usable set of rules."""
 
 
+@lru_cache(maxsize=None)            # it ships with the app: it can't move while this runs
 def bundled_rules_dir() -> Path:
     return resource("rules")
 

@@ -35,6 +35,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Dict, List, Optional, Pattern, Tuple
 
 CLASSIFIED, UNCLASSIFIED, IGNORED = "classified", "unclassified", "ignored"
@@ -308,9 +309,13 @@ def attributes(name: str, category: Optional[str], rules: Classifier) -> Attribu
     return Attributes(brand=brand)
 
 
+@lru_cache(maxsize=None)
 def specs(name: str, category: Optional[str]) -> Attributes:
     """attributes() without the brand, which needs a shop's rules: what the
-    name says about capacity, kit, generation and GPU chip."""
+    name says about capacity, kit, generation and GPU chip.
+
+    Remembered for good: nothing but the two arguments goes into it, and a
+    renamed or moved product asks with different ones."""
     text = normalise(name)
     if category in ("ram", "ram_sodimm"):
         return _ram(text, "", category)

@@ -6,9 +6,11 @@ modelled is ever stored here.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
@@ -66,6 +68,11 @@ CREATE TABLE IF NOT EXISTS {name} (
 );
 """
 
+# What a product's figures are made of: its own columns, then price_summary's.
+FIGURE_COLUMNS = ("id, sku, name, category, brand, capacity_gb, form_factor, interface, watched, "
+                  "status, shop, custom, "
+                  "last_ts, last_price, first_ts, first_price, in_stock, low, high")
+
 # Columns a pre-discovery products table can have, in the order they are copied.
 _LEGACY_PRODUCT_COLUMNS = ("id", "sku", "name", "category", "brand", "capacity_gb",
                            "form_factor", "interface", "baseline", "surge_scale",
@@ -88,7 +95,10 @@ CREATE TABLE IF NOT EXISTS prices (
     PRIMARY KEY (product_id, ts, source),
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS ix_prices_pid_ts ON prices(product_id, ts);
+-- The primary key already finds a product's prices by time; this finds its
+-- lowest and highest. (ix_prices_pid_ts repeated the key, up to v2.2.4.)
+DROP INDEX IF EXISTS ix_prices_pid_ts;
+CREATE INDEX IF NOT EXISTS ix_prices_pid_price ON prices(product_id, price);
 -- A crawl's prices all carry its stamp: the real index reads them by it.
 CREATE INDEX IF NOT EXISTS ix_prices_ts ON prices(ts, source);
 
@@ -133,6 +143,116 @@ CREATE TABLE IF NOT EXISTS crawls (
 CREATE INDEX IF NOT EXISTS ix_crawls_shop ON crawls(shop, id);
 """
 
+# -- derived tables -----------------------------------------------------------
+# What the views need from `prices`, kept so that opening one costs the same
+# however long the history is. Nothing here is a source of truth: it can all be
+# dropped and worked out again, and is, when its definition below changes.
+#
+# Triggers keep it right, not the code that writes: they run inside the writing
+# transaction, whoever writes - the crawl's thread, a review decision, recheck
+# in its own process, an older version of the app, the sqlite3 shell. There is
+# no moment at which a price is committed and these tables don't know it.
+DERIVED_META_KEY = "derived_tables"
+INDEX_RULE_META_KEY = "index_rule"      # how the stored index links were made
+
+
+def _summary_of(pid: str) -> str:
+    """The price_summary row of one product, worked out from its prices. Every
+    part is a lookup in an index, so it costs the same for a long history.
+
+    MIN(+price) where the moment is known: the plus keeps SQLite from walking
+    the product's prices in order of price until one of them has that moment."""
+    mine = f"FROM prices WHERE product_id = {pid}"
+    last, first = f"(SELECT MAX(ts) {mine})", f"(SELECT MIN(ts) {mine})"
+    stock = f"(SELECT ts {mine} AND in_stock IS NOT NULL ORDER BY ts DESC LIMIT 1)"
+    return f"""
+        SELECT {pid},
+               {last}, (SELECT MIN(+price) {mine} AND ts = {last}),
+               {first}, (SELECT MIN(+price) {mine} AND ts = {first}),
+               {stock}, (SELECT MAX(in_stock) {mine} AND ts = {stock}),
+               (SELECT MIN(price) {mine}), (SELECT MAX(price) {mine})"""
+
+
+def _summarise(pid: str) -> str:
+    # Not INSERT OR REPLACE: inside a trigger the conflict rule of the statement
+    # that fired it wins, and insert_prices says OR IGNORE.
+    return (f"DELETE FROM price_summary WHERE product_id = {pid}; "
+            f"INSERT INTO price_summary {_summary_of(pid)} "
+            f"WHERE EXISTS (SELECT 1 FROM prices WHERE product_id = {pid});")
+
+
+def _unlink(row: str) -> str:
+    return f"DELETE FROM index_links WHERE shop = {row}.source AND stamp >= {row}.ts;"
+
+
+def _linked(row: str) -> str:
+    return (f"EXISTS (SELECT 1 FROM index_links "
+            f"WHERE shop = {row}.source AND stamp = {row}.ts)")
+
+
+_TRIGGERS = {
+    # A product's summary follows every change to its prices.
+    "tr_summary_insert": f"AFTER INSERT ON prices BEGIN {_summarise('NEW.product_id')} END",
+    "tr_summary_delete": f"AFTER DELETE ON prices BEGIN {_summarise('OLD.product_id')} END",
+    "tr_summary_update": f"AFTER UPDATE ON prices BEGIN {_summarise('OLD.product_id')} "
+                         f"{_summarise('NEW.product_id')} END",
+    # An index link rests on the prices of the crawls up to it and on which
+    # products are in the category. Change one of those and the links from that
+    # moment on go; the next reader works them out again. It rests on which
+    # crawls count, too, but that needs no trigger: the reader compares the links
+    # it finds with the list of crawls, crawl by crawl (analytics._unlinked).
+    "tr_links_price_insert": f"AFTER INSERT ON prices WHEN {_linked('NEW')} "
+                             f"BEGIN {_unlink('NEW')} END",
+    "tr_links_price_delete": f"AFTER DELETE ON prices WHEN {_linked('OLD')} "
+                             f"BEGIN {_unlink('OLD')} END",
+    "tr_links_price_update": "AFTER UPDATE OF product_id, ts, price, source ON prices "
+                             f"WHEN {_linked('OLD')} OR {_linked('NEW')} "
+                             f"BEGIN {_unlink('OLD')} {_unlink('NEW')} END",
+    "tr_links_category": "AFTER UPDATE OF category ON products "
+                         "WHEN OLD.category IS NOT NEW.category BEGIN "
+                         "DELETE FROM index_links WHERE category IN (OLD.category, NEW.category) "
+                         "AND stamp >= (SELECT MIN(ts) FROM prices WHERE product_id = NEW.id); END",
+    "tr_links_product_delete": "AFTER DELETE ON products BEGIN "
+                               "DELETE FROM index_links WHERE category = OLD.category AND stamp >= "
+                               "(SELECT MIN(ts) FROM prices WHERE product_id = OLD.id); END",
+}
+
+DERIVED = """
+BEGIN IMMEDIATE;
+""" + "".join(f"DROP TRIGGER IF EXISTS {name};\n" for name in _TRIGGERS) + """
+DROP TABLE IF EXISTS price_summary;
+DROP TABLE IF EXISTS index_links;
+-- One row per product that has a price.
+CREATE TABLE price_summary (
+    product_id  INTEGER PRIMARY KEY,
+    last_ts     TEXT NOT NULL,          -- its latest reading, the cheapest at that moment
+    last_price  REAL NOT NULL,
+    first_ts    TEXT NOT NULL,          -- ... and its first
+    first_price REAL NOT NULL,
+    stock_ts    TEXT,                   -- the latest reading that knew its stock
+    in_stock    INTEGER,                -- in stock if any source said so then
+    low         REAL NOT NULL,          -- lowest and highest price ever reported
+    high        REAL NOT NULL
+);
+-- A shop's index for a category at each complete crawl (analytics.shop_indexes).
+CREATE TABLE index_links (
+    shop     TEXT NOT NULL,
+    stamp    TEXT NOT NULL,
+    category TEXT NOT NULL,
+    value    REAL,                      -- NULL: too few products in common to count
+    matched  INTEGER NOT NULL,
+    PRIMARY KEY (shop, stamp, category)
+) WITHOUT ROWID;
+INSERT INTO price_summary """ + _summary_of("had.pid") + """
+    FROM (SELECT DISTINCT product_id AS pid FROM prices) had;
+""" + "".join(f"CREATE TRIGGER {name} {body};\n" for name, body in _TRIGGERS.items())
+DERIVED_VERSION = hashlib.sha256(DERIVED.encode()).hexdigest()[:16]
+DERIVED += f"""
+INSERT INTO meta(key, value) VALUES('{DERIVED_META_KEY}', '{DERIVED_VERSION}')
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+COMMIT;
+"""
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(microsecond=0)
@@ -172,6 +292,7 @@ class Database:
             self.conn.executescript(SCHEMA)
             self._migrate()
             self.conn.commit()
+            self._derive()
 
     def _migrate(self) -> None:
         """Bring an older database up to the current shape, in place."""
@@ -194,6 +315,20 @@ class Database:
             if "reviewed" not in columns:
                 self.conn.execute("ALTER TABLE products ADD COLUMN reviewed TEXT")
             self._drop_columns(columns)
+
+    def _derive(self) -> None:
+        """Build the derived tables, unless they are here as defined above with
+        every trigger that keeps them right."""
+        triggers = {r["name"] for r in self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger'")}
+        if (self.get_meta(DERIVED_META_KEY) == DERIVED_VERSION
+                and triggers.issuperset(_TRIGGERS)):
+            return
+        try:
+            self.conn.executescript(DERIVED)
+        except sqlite3.Error:
+            self.conn.rollback()
+            raise
 
     def _drop_columns(self, columns: set) -> None:
         """Drop the per-product model's fit columns. Needs SQLite 3.35; on an
@@ -383,12 +518,18 @@ class Database:
         return 0
 
     def products(self, category: Optional[str] = None, watched_only: bool = False,
-                 include_delisted: bool = False) -> List[sqlite3.Row]:
+                 include_delisted: bool = False, with_prices: bool = False
+                 ) -> List[sqlite3.Row]:
         """Products to show and count: active, placed in one of the app's
         categories (an unclassified one awaits review and is in no figure), and
         still listed. Delisted ones come too when asked for, and always on the
-        watchlist, where a starred product stays after the shop drops it."""
-        sql = "SELECT * FROM products WHERE active=1 AND category != 'unclassified'"
+        watchlist, where a starred product stays after the shop drops it.
+        `with_prices` gives FIGURE_COLUMNS instead of the product's own, NULL
+        where it has no price yet."""
+        sql = ((f"SELECT {FIGURE_COLUMNS} FROM products "
+                "LEFT JOIN price_summary ON product_id = id" if with_prices
+                else "SELECT * FROM products")
+               + " WHERE active=1 AND category != 'unclassified'")
         if not (include_delisted or watched_only):
             sql += " AND status != 'delisted'"
         args: list = []
@@ -405,10 +546,8 @@ class Database:
         """Products the rules could not place: those waiting for you, or those
         you set aside. Only ones a shop still lists; each with its latest price."""
         sql = """
-            SELECT p.*, (SELECT MIN(price) FROM prices pr WHERE pr.product_id = p.id
-                         AND pr.ts = (SELECT MAX(ts) FROM prices WHERE product_id = p.id))
-                       AS price
-            FROM products p
+            SELECT p.*, s.last_price AS price
+            FROM products p LEFT JOIN price_summary s ON s.product_id = p.id
             WHERE p.active = 1 AND p.category = 'unclassified' AND p.status = 'listed'
               AND p.reviewed IS """ + ("'ignored'" if ignored else "NULL") + """
             ORDER BY p.review_reason, p.name
@@ -696,41 +835,19 @@ class Database:
         ignored, so they can't mask the last real reading. If several shops
         reported at that moment, one having it in stock is enough.
         """
-        sql = """
-            SELECT p.product_id AS pid, p.ts AS ts, MAX(p.in_stock) AS s
-            FROM prices p
-            JOIN (SELECT product_id, MAX(ts) AS mts FROM prices
-                  WHERE in_stock IS NOT NULL GROUP BY product_id) m
-              ON m.product_id = p.product_id AND m.mts = p.ts
-            WHERE p.in_stock IS NOT NULL
-            GROUP BY p.product_id
-        """
-        return {int(r["pid"]): (parse_iso(r["ts"]), bool(r["s"]))
-                for r in self.conn.execute(sql)}
+        return {pid: (parse_iso(ts), bool(stock)) for pid, ts, stock in self.conn.execute(
+            "SELECT product_id, stock_ts, in_stock FROM price_summary "
+            "WHERE stock_ts IS NOT NULL")}
 
     def latest(self, product_id: int) -> Optional[Tuple[datetime, float]]:
-        row = self.conn.execute(
-            "SELECT ts, MIN(price) p FROM prices WHERE product_id=? "
-            "AND ts=(SELECT MAX(ts) FROM prices WHERE product_id=?)",
-            (product_id, product_id),
-        ).fetchone()
-        if not row or row["p"] is None:
-            return None
-        return parse_iso(row["ts"]), float(row["p"])
+        row = self.conn.execute("SELECT last_ts, last_price FROM price_summary "
+                                "WHERE product_id=?", (product_id,)).fetchone()
+        return (parse_iso(row["last_ts"]), row["last_price"]) if row else None
 
     def latest_map(self) -> dict:
         """product_id -> (timestamp, lowest price) for every product, one query."""
-        sql = """
-            SELECT p.product_id AS pid, p.ts AS ts, MIN(p.price) AS price
-            FROM prices p
-            JOIN (SELECT product_id, MAX(ts) AS mts FROM prices GROUP BY product_id) m
-              ON m.product_id = p.product_id AND m.mts = p.ts
-            GROUP BY p.product_id
-        """
-        return {
-            int(r["pid"]): (parse_iso(r["ts"]), float(r["price"]))
-            for r in self.conn.execute(sql)
-        }
+        return {pid: (parse_iso(ts), price) for pid, ts, price in self.conn.execute(
+            "SELECT product_id, last_ts, last_price FROM price_summary")}
 
     def price_between_map(self, oldest: str, newest: str) -> dict:
         """product_id -> the cheapest price at the latest observation in [oldest, newest].
@@ -738,26 +855,19 @@ class Database:
         Used to find "the price a week ago": a product with nothing reported in
         that window has no entry, rather than borrowing a reading from another
         time and calling it a week.
+
+        The answer moves with the clock, so it is never kept: every call reads
+        the prices of that window - by time, so the rest of the history costs
+        nothing.
         """
         sql = """
-            SELECT p.product_id AS pid, MIN(p.price) AS price
-            FROM prices p
-            JOIN (SELECT product_id, MAX(ts) AS mts FROM prices
-                  WHERE ts>=? AND ts<=? GROUP BY product_id) m
-              ON m.product_id = p.product_id AND m.mts = p.ts
-            GROUP BY p.product_id
+            SELECT pid, price, MAX(ts) FROM (
+                SELECT product_id AS pid, ts, MIN(price) AS price
+                FROM prices INDEXED BY ix_prices_ts
+                WHERE ts>=? AND ts<=? GROUP BY product_id, ts)
+            GROUP BY pid
         """
-        return {int(r["pid"]): float(r["price"])
-                for r in self.conn.execute(sql, (oldest, newest))}
-
-    def range_map(self) -> dict:
-        """product_id -> (lowest, highest) price ever reported."""
-        return {
-            int(r["pid"]): (float(r["lo"]), float(r["hi"]))
-            for r in self.conn.execute(
-                "SELECT product_id pid, MIN(price) lo, MAX(price) hi FROM prices "
-                "GROUP BY product_id")
-        }
+        return {pid: price for pid, price, _ in self.conn.execute(sql, (oldest, newest))}
 
     def last_ts(self) -> Optional[datetime]:
         """When a source last reported anything; None if nothing ever has."""
@@ -797,19 +907,6 @@ class Database:
             self.conn.execute("DELETE FROM index_points WHERE feed=?", (feed,))
             self.conn.commit()
 
-    # -- observations -----------------------------------------------------
-    def first_map(self) -> dict:
-        """product_id -> (timestamp, cheapest price) of its first observation."""
-        sql = """
-            SELECT p.product_id AS pid, p.ts AS ts, MIN(p.price) AS price
-            FROM prices p
-            JOIN (SELECT product_id, MIN(ts) AS fts FROM prices GROUP BY product_id) f
-              ON f.product_id = p.product_id AND f.fts = p.ts
-            GROUP BY p.product_id
-        """
-        return {int(r["pid"]): (parse_iso(r["ts"]), float(r["price"]))
-                for r in self.conn.execute(sql)}
-
     # -- what complete crawls recorded --------------------------------------
     def complete_crawls(self) -> List[Tuple[str, str]]:
         """(shop, stamp) of every finished, complete crawl, oldest first."""
@@ -817,39 +914,76 @@ class Database:
             "SELECT shop, stamp FROM crawls WHERE state='done' AND complete=1 "
             "ORDER BY stamp")]
 
-    def crawl_prices(self, shop: str, category: Optional[str] = None,
-                     product_ids: Optional[Sequence[int]] = None) -> dict:
-        """stamp -> {product_id: (cheapest price, in_stock)} for what each
-        complete crawl of one shop recorded, in one category or for the given
-        products. Two shops' crawls can share a stamp, so they never mix here.
+    def crawl_prices(self, shop: str, stamp: str, categories: Sequence[str]) -> dict:
+        """category -> {product_id: price} for what one crawl of a shop recorded.
 
         Only the crawl's own rows count (its shop, its stamp): a product page
-        read at another moment is not part of any crawl.
+        read at another moment is not part of any crawl, and two shops' crawls
+        can share a stamp.
         """
-        where, args = ["c.shop = ?"], [shop]
-        if category is not None:
-            where.append("p.category = ?")
-            args.append(category)
-        if product_ids is not None:
-            if not product_ids:
-                return {}
-            where.append(f"pr.product_id IN ({','.join('?' * len(product_ids))})")
-            args.extend(int(i) for i in product_ids)
-        sql = f"""
-            SELECT pr.ts AS ts, pr.product_id AS pid, MIN(pr.price) AS price,
-                   pr.in_stock AS in_stock
-            FROM crawls c
-            JOIN prices pr ON pr.ts = c.stamp AND pr.source = c.shop
-            JOIN products p ON p.id = pr.product_id
-            WHERE c.state = 'done' AND c.complete = 1
-              {''.join(' AND ' + w for w in where)}
-            GROUP BY pr.ts, pr.product_id
-        """
-        out: dict = {}
-        for r in self.conn.execute(sql, args):
-            out.setdefault(r["ts"], {})[int(r["pid"])] = (float(r["price"]),
-                                                         _stock_bool(r["in_stock"]))
+        out: dict = {category: {} for category in categories}
+        for category, pid, price in self.conn.execute(
+                "SELECT p.category, pr.product_id, pr.price FROM prices pr "
+                "JOIN products p ON p.id = pr.product_id "
+                "WHERE pr.ts = ? AND pr.source = ? AND pr.price > 0 "
+                f"AND p.category IN ({','.join('?' * len(out))})", (stamp, shop, *out)):
+            out[category][pid] = price
         return out
+
+    def crawl_offers(self, shop: str, stamp: str, product_ids: Sequence[int]) -> dict:
+        """product_id -> (price, in_stock) one crawl of a shop recorded for these."""
+        return {pid: (price, _stock_bool(stock)) for pid, price, stock in self.conn.execute(
+            "SELECT product_id, price, in_stock FROM prices WHERE ts = ? AND source = ? "
+            f"AND product_id IN ({','.join('?' * len(product_ids))})",
+            (stamp, shop, *product_ids))}
+
+    def last_in_stock(self, product_ids: Sequence[int]) -> Optional[datetime]:
+        """When any of these was last reported in stock; None if never."""
+        these = f"product_id IN ({','.join('?' * len(product_ids))})"
+        # One that still is gives the answer but for readings even later, of one
+        # that has sold out since: seldom any, so the history is left unread.
+        since = self.conn.execute("SELECT MAX(stock_ts) FROM price_summary WHERE in_stock = 1 "
+                                  f"AND {these}", list(product_ids)).fetchone()[0]
+        later = self.conn.execute(f"SELECT MAX(ts) FROM prices WHERE {these} AND ts > ? "
+                                  "AND in_stock = 1", [*product_ids, since or ""]).fetchone()[0]
+        return parse_iso(later or since) if later or since else None
+
+    # -- the index, link by link ----------------------------------------------
+    def index_links(self, rule: str) -> List[Tuple[str, str, str, Optional[float], int]]:
+        """(shop, category, stamp, value, matched), oldest first; none if they
+        were made by another rule. See DERIVED."""
+        if self.get_meta(INDEX_RULE_META_KEY) != rule:
+            return []
+        return [tuple(r) for r in self.conn.execute(
+            "SELECT shop, category, stamp, value, matched FROM index_links ORDER BY stamp")]
+
+    @contextmanager
+    def index_update(self, rule: str):
+        """For working out links: nobody else can write from the first read in
+        here to the last link stored, so a link can't rest on a price, a category
+        or a crawl that changed meanwhile. Yields the function that stores them:
+        all there are after `stamp` for a shop's category, in place of any there
+        were - also those of a crawl that no longer counts."""
+        def store(shop, category, stamp, links) -> None:
+            self.conn.execute("DELETE FROM index_links WHERE shop=? AND category=? AND stamp > ?",
+                              (shop, category, stamp))
+            self.conn.executemany("INSERT INTO index_links(shop, category, stamp, value, matched) "
+                                  "VALUES(?,?,?,?,?)", [(shop, category, *link) for link in links])
+
+        with self._write_lock:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                if self.get_meta(INDEX_RULE_META_KEY) != rule:
+                    self.conn.execute("DELETE FROM index_links")
+                    self.conn.execute(
+                        "INSERT INTO meta(key,value) VALUES(?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (INDEX_RULE_META_KEY, rule))
+                yield store
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
 
     # -- alerts -----------------------------------------------------------
     def alerts(self, enabled_only: bool = True) -> List[sqlite3.Row]:

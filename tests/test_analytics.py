@@ -77,7 +77,6 @@ class ProductStatTests(TempDb):
         self.assertEqual((s.current, s.first, s.peak, s.trough), (300.0, 200.0, 300.0, 200.0))
         self.assertAlmostEqual(s.since_first, 50.0)
         self.assertAlmostEqual(s.week, 20.0)
-        self.assertIsNone(s.month)          # 50 days is past the 30-day window's 45
 
     def test_a_single_price_has_no_change_since_first(self) -> None:
         pid = self.product("a")

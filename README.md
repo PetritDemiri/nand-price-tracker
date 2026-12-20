@@ -390,9 +390,12 @@ ticker, because on this screen a rising line is the bad news. Prices and
 percentages are set in a tabular monospace so decimal points line up down a
 column; everything else uses the system UI face.
 
-The database grows by one row per product per crawl. On a full catalogue the
-five category cards take under half a second and a category of 2,000 products
-refills in about a second.
+The database grows by one row per product per crawl, about a million a year for
+both shops. Opening a view doesn't slow down with it: two small tables hold what
+the views need — each product's first, latest, lowest and highest price, and
+each index link — and SQLite triggers keep them right inside the transaction
+that changes a price or a category. They are derived: drop them and the next
+start works them out again from `prices`.
 
 Network failures, unreadable pages, a missing `sources.json` and a read-only
 profile are all handled quietly: the views keep the last real prices, the

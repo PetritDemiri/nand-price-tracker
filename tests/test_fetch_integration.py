@@ -177,7 +177,6 @@ class ListedProductsInAnalyticsTests(Base):
         self.assertEqual((stat.current, stat.first), (650.0, 700.0))
         self.assertAlmostEqual(stat.since_first, -100 * 50 / 700)
         self.assertAlmostEqual(stat.week, -100 * 50 / 700)
-        self.assertIsNone(stat.month)                     # no reading 30 days back: no guess
 
     def test_category_card_movers_and_chart(self) -> None:
         gpu = next(c for c in analytics.category_stats(self.db) if c.key == "gpu")

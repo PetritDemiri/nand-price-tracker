@@ -21,6 +21,7 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
+    from PySide6.QtCore import QEvent, Qt
     from PySide6.QtWidgets import QApplication, QHeaderView
     from nandtrack import discovery, market, marketdata, review
     from nandtrack.config import Settings
@@ -35,6 +36,11 @@ except ImportError:                              # pragma: no cover
     QApplication = None
 
 NOW = datetime(2026, 12, 15, 6, 0, tzinfo=timezone.utc)
+
+
+def cell(table, row: int, col: int, role=0):
+    """What a table shows there (role 0), or its data for another role."""
+    return table.model().index(row, col).data(role)
 
 
 @unittest.skipIf(QApplication is None, "PySide6 not installed")
@@ -297,9 +303,11 @@ class CategoryFilterTests(ViewTest):
         self.assertEqual(self.shown(), {self.ddr5, self.ddr4})
         self.view.show_gone.setChecked(True)
         self.assertEqual(self.shown(), {self.ddr5, self.ddr4, self.gone})
-        row = next(r for r in range(self.view.table.rowCount())
-                   if self.view.table.item(r, 1).data(256) == self.gone)
-        self.assertTrue(self.view.table.item(row, 1).font().italic())
+        table = self.view.table
+        row = next(r for r in range(table.model().rowCount())
+                   if cell(table, r, 1, Qt.UserRole) == self.gone)
+        self.assertTrue(cell(table, row, 1, Qt.FontRole).italic())
+        self.assertFalse(cell(table, row, 4, Qt.FontRole).italic())
         # Counts and the cheapest stay on what is listed.
         self.assertTrue(self.view.summary.text().startswith("2 products"))
         self.assertIn("at €90.00", self.view.summary.text())
@@ -319,7 +327,7 @@ class CategoryFilterTests(ViewTest):
         started = time.perf_counter()
         view._apply_filters()
         self.app.processEvents()
-        self.assertEqual(view.table.rowCount(), 200)
+        self.assertEqual(view.table.model().rowCount(), 200)
         self.assertLess(time.perf_counter() - started, 4.0)
 
     def test_gpu_chip_filter(self) -> None:
@@ -536,11 +544,11 @@ class TwoShopViewTests(ViewTest):
         return view
 
     def column(self, table, col: int) -> list:
-        return sorted(table.item(r, col).text() for r in range(table.rowCount()))
+        return sorted(cell(table, r, col) for r in range(table.model().rowCount()))
 
     def test_the_shop_column_and_filter(self) -> None:
         view = self.view()
-        self.assertEqual(view.table.horizontalHeaderItem(2).text(), "Shop")
+        self.assertEqual(view.table.model().headerData(2, Qt.Horizontal), "Shop")
         self.assertEqual(self.column(view.table, 2), ["Foleja", "Gjirafa50"])
         self.assertEqual([view.shop.itemText(i) for i in range(view.shop.count())],
                          ["All shops", "Foleja", "Gjirafa50"])
@@ -549,7 +557,7 @@ class TwoShopViewTests(ViewTest):
         view.refresh()
         self.assertEqual(view.shop.currentData(), "foleja", "kept over a refresh")
         view._clear_filters()
-        self.assertEqual(view.table.rowCount(), 2)
+        self.assertEqual(view.table.model().rowCount(), 2)
 
     def test_the_cheapest_names_its_shop(self) -> None:
         self.assertIn("€650.00 \u00b7 Foleja", self.view().summary.text())
@@ -737,11 +745,11 @@ class SmallWindowTests(WindowTest):
     def faults(self, view) -> list:
         """Controls narrower or lower than their own text, or over one another."""
         from PySide6.QtCore import QPoint, QRect
-        from PySide6.QtWidgets import QLabel, QLineEdit, QComboBox, QPushButton, QTableWidget
+        from PySide6.QtWidgets import QLabel, QLineEdit, QComboBox, QPushButton, QTableView
         found, boxes = [], []
-        for kind in (QPushButton, QLabel, QLineEdit, QComboBox, QTableWidget):
+        for kind in (QPushButton, QLabel, QLineEdit, QComboBox, QTableView):
             for w in view.findChildren(kind):
-                if not w.isVisible() or any(isinstance(p, (QTableWidget, QComboBox, QLineEdit))
+                if not w.isVisible() or any(isinstance(p, (QTableView, QComboBox, QLineEdit))
                                             for p in self.parents(w, view)):
                     continue
                 name = getattr(w, "text", lambda: "")() or type(w).__name__
@@ -880,11 +888,11 @@ class ThemeSwitchTests(WindowTest):
         from nandtrack.ui.theme import palette
         self.main.show_view("gpu")
         table = self.main._views["gpu"].table
-        self.assertEqual(table.item(0, 5).foreground().color().name().upper(),
+        self.assertEqual(cell(table, 0, 5, Qt.ForegroundRole).color().name().upper(),
                          palette("dark")["rise"])
         self.main.apply_theme("light")
         for row in (0, self.ROWS - 1):
-            self.assertEqual(table.item(row, 5).foreground().color().name().upper(),
+            self.assertEqual(cell(table, row, 5, Qt.ForegroundRole).color().name().upper(),
                              palette("light")["rise"])
 
     def test_columns_still_fit_their_contents(self) -> None:
@@ -892,9 +900,144 @@ class ThemeSwitchTests(WindowTest):
             self.main.show_view(key)
             table = self.main._views[key].table
             header = table.horizontalHeader()
-            for col in (range(2, table.columnCount()) if key == "gpu" else (1, 3)):
+            for col in (range(2, table.model().columnCount()) if key == "gpu" else (1, 3)):
                 self.assertNotEqual(header.sectionResizeMode(col), QHeaderView.ResizeToContents)
                 self.assertGreaterEqual(header.sectionSize(col), table.sizeHintForColumn(col))
+
+
+class FreshFiguresTests(WindowTest):
+    """Opening a view shows what the database says now, whoever changed it: each
+    view is compared with one in a window whose figures were all worked out anew."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.two_shops()
+        self.kits = [self.product(f"Memorie Kingston Fury 32GB (2x16GB) DDR5 6000MHz nr {i}", "ram",
+                                  300.0 + i, capacity_gb=32) for i in range(12)]
+        self.waiting = self.product("Kartelë grafike RTX 5070 12GB nr 99", "unclassified", 1.0,
+                                    reason="x")
+        self.crawler = Database(self.db.path)            # the crawl's thread has its own
+        self.addCleanup(self.crawler.close)
+        self.main = self.window()
+
+    def shown(self, window) -> dict:
+        """Every word and number in every view, as it is opened."""
+        from PySide6.QtWidgets import QLabel
+        out = {}
+        for key in ("dashboard", "gpu", "ram", "ram_sodimm", "nvme_ssd", "watchlist", "review"):
+            window.show_view(key)
+            view = window._views[key]
+            # Legend labels that were replaced go now, not at the next event loop.
+            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            out[key] = sorted(label.text() + label.toolTip()
+                              for label in view.findChildren(QLabel))
+            for table in (getattr(view, "table", None), getattr(view, "movers", None)):
+                model = table.model() if table is not None else None
+                for row in range(model.rowCount() if model else 0):
+                    out[key].append([cell(table, row, col) for col in range(model.columnCount())])
+        return out
+
+    def from_scratch(self) -> dict:
+        with self.db.conn:
+            self.db.conn.execute("DELETE FROM meta WHERE key='derived_tables'")
+        db, self.db = self.db, Database(self.db.path)
+        self.addCleanup(db.close)
+        return self.shown(self.window())
+
+    def changes(self, *views: str, **now) -> None:
+        """Every view is right, and these show something else than before."""
+        before, self.before = self.before, self.shown(self.main)
+        for key in views:
+            self.assertNotEqual(self.before[key], before[key], key)
+        self.assertEqual(self.before, self.from_scratch())
+
+    def test_after_every_kind_of_change(self) -> None:
+        from nandtrack import classify, recheck
+        self.before = self.shown(self.main)
+
+        stamp = iso(NOW + timedelta(days=2))
+        crawl = self.crawler.start_crawl("gjirafa50", "daily", stamp, "{}")
+        rows = self.db.conn.execute("SELECT id FROM products WHERE shop='gjirafa50'").fetchall()
+        self.crawler.insert_prices([(r["id"], stamp, 555.0, "gjirafa50", True) for r in rows])
+        self.crawler.end_crawl(crawl, "done", True, stamp, "{}")
+        self.changes("dashboard", "gpu", "ram", "review")
+
+        review.assign(self.db, [self.waiting], "gpu")
+        self.changes("dashboard", "gpu", "review")
+
+        self.main._views["ram"].select_product(self.kits[0])
+        self.main._views["ram"].move_selected("ignored")
+        self.changes("dashboard", "ram")
+
+        recheck.apply(self.crawler, [recheck.Move(self.kits[1], "Memorie 16GB DDR4 SODIMM", "ram",
+                                                  "ram_sodimm")],
+                      classifier=mock.Mock(attributes=classify.specs))
+        self.changes("dashboard", "ram", "ram_sodimm")
+
+        self.crawler.delete_product(self.kits[2])
+        self.changes("dashboard", "ram")
+
+    def test_a_star_rebuilds_nothing_hidden_and_shows_when_opened(self) -> None:
+        self.main.show_view("gpu")
+        view = self.main._views["gpu"]
+        with mock.patch.object(Dashboard, "refresh", side_effect=AssertionError), \
+             mock.patch.object(CategoryView, "refresh", side_effect=AssertionError):
+            view._on_cell_clicked(view.model.index(3, 0))
+        self.main.show_view("dashboard")
+        self.assertIn("On your watchlist: Kartelë", self.main.dashboard.watch_note.text())
+        self.main.show_view("watchlist")
+        self.assertEqual(self.main._views["watchlist"].model.rowCount(), 1)
+
+    def test_the_dashboard_reads_the_products_once(self) -> None:
+        from nandtrack import analytics
+        with mock.patch.object(analytics, "product_stats", wraps=analytics.product_stats) as read:
+            self.main.show_view("dashboard")
+        self.assertEqual(read.call_count, 1)
+
+
+class ProductTableTests(ViewTest):
+    """The table works its cells out as they are drawn; it behaves as before."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ids = [self.product(name, "gpu", price, capacity_gb=8) for name, price in (
+            ("Kartelë B", 300.0), ("kartele a", 100.0), ("Kartë C", 200.0), ("Adapter", 400.0))]
+        self.view = CategoryView(self.db, self.settings, "gpu")
+        self.view.refresh()
+
+    def names(self) -> list:
+        return [cell(self.view.table, r, 1) for r in range(self.view.model.rowCount())]
+
+    def test_names_sort_as_words_and_prices_as_numbers(self) -> None:
+        self.view.table.sortByColumn(1, Qt.AscendingOrder)
+        self.assertEqual(self.names(), ["Adapter", "Kartë C", "kartele a", "Kartelë B"])
+        self.view.table.sortByColumn(4, Qt.DescendingOrder)
+        self.assertEqual(self.names(), ["Adapter", "Kartelë B", "Kartë C", "kartele a"])
+        self.view.refresh()
+        self.assertEqual(self.names()[0], "Adapter", "the order outlives a refresh")
+
+    def test_the_selection_stays_on_its_products(self) -> None:
+        picked = {self.ids[0], self.ids[2]}
+        self.view._select_ids(picked)
+        self.assertEqual(len(self.view.chart._series), 2)
+        self.view.table.sortByColumn(4, Qt.DescendingOrder)
+        self.assertEqual(set(self.view._selected_ids()), picked)
+        self.view.refresh()
+        self.assertEqual(set(self.view._selected_ids()), picked)
+        self.view._on_cell_clicked(self.view.model.index(0, 0))      # starred, so it moves
+        self.assertEqual(set(self.view._selected_ids()), picked)
+
+    def test_a_big_table_works_out_only_what_it_shows(self) -> None:
+        for i in range(300):
+            self.product(f"Kartelë grafike {i}", "gpu", 10.0 + i)
+        self.view.resize(1200, 700)
+        self.view.show()
+        self.view.refresh()
+        with mock.patch.object(self.view.model, "text", wraps=self.view.model.text) as asked:
+            self.view.table.grab()
+        products = {call.args[0].id for call in asked.call_args_list}
+        self.assertGreater(len(products), 5)
+        self.assertLess(len(products), 60)
 
 
 class StatusBarTests(WindowTest):

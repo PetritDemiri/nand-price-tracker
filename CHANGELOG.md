@@ -7,7 +7,19 @@
   under a tenth of one; views you aren't looking at follow in the background.
   Every switch measured the columns of every table again, rebuilt every view from
   the database, and restyled hundreds of chart menus the app never shows.
-- Categories open faster, for the same reason.
+- **The dashboard and the categories open several times faster, and stay fast as
+  the history grows.** Every open read the whole price history again, the
+  dashboard seven times over, and a category built 15,000 table cells to show
+  twenty rows. On the same processor the dashboard went from 1.3 seconds to 0.2
+  (0.3 the first time) and Desktop RAM from 1.5 to 0.1; after a year of crawls it
+  would have been 37 and 5, and is now 0.3 and 0.15. What the views need is
+  kept in the database, by the database: the same transaction that writes a
+  price or moves a product brings it up to date. The first start after updating
+  prepares it, once.
+- Several selected products stay selected, and drawn, when a crawl refreshes the
+  category. Only the last one did.
+- With "No longer listed" on, only the names of those products are in italics,
+  not also the prices of the products below them.
 
 ## v2.2.4
 

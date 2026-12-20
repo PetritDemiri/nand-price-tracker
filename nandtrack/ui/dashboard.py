@@ -313,7 +313,8 @@ class Dashboard(QWidget):
     # -- data -------------------------------------------------------------
     def refresh(self) -> None:
         money = self.settings.money
-        cats = analytics.category_stats(self.db)
+        products = analytics.product_stats(self.db)      # read once, for every figure
+        cats = analytics.category_stats(self.db, products)
         for stat in cats:
             self._cards[stat.key].update_stat(stat, money)
 
@@ -330,7 +331,7 @@ class Dashboard(QWidget):
         self._update_provenance(cats)
         self._draw_index()
 
-        self._fill_movers()
+        self._fill_movers(products)
         self._fill_bill()
         self._update_first_run()
         self._arrange()                          # the shop buttons change what fits
@@ -437,8 +438,8 @@ class Dashboard(QWidget):
             hidden if self._range == "real" and self.chart.has_data() else model)
         self.legend_note.setText(self._provenance())
 
-    def _fill_movers(self) -> None:
-        rows = analytics.movers(self.db, days=7, limit=10)
+    def _fill_movers(self, products) -> None:
+        rows = analytics.movers(self.db, limit=10, products=products)
         self.movers.setRowCount(len(rows))
         self.movers_empty.setVisible(not rows)
         for r, (stat, change) in enumerate(rows):
@@ -462,9 +463,9 @@ class Dashboard(QWidget):
             self.movers.setItem(r, 1, price)
             self.movers.setItem(r, 2, pct)
 
-        watched = analytics.product_stats(self.db, watched_only=True)
+        watched = self.db.products(watched_only=True)
         if watched:
-            names = ", ".join(w.name.split("(")[0].strip() for w in watched[:3])
+            names = ", ".join(w["name"].split("(")[0].strip() for w in watched[:3])
             self.watch_note.setText(f"On your watchlist: {names}"
                                     + (f" and {len(watched) - 3} more" if len(watched) > 3 else ""))
         else:
