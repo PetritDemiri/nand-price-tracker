@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v2.2.2
+
+Settings that do what they say, DDR5 "ECC" names sent to review, and tests
+before every release.
 
 - **Recheck and the app never run at once**: `python -m nandtrack.recheck`
   refuses while NANDTrack is open on the same data folder, and the app waits
