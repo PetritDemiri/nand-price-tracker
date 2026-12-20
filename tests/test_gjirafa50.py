@@ -366,6 +366,22 @@ class HttpSourceTests(unittest.TestCase):
         self.assertIn("broken: no price recorded", text)
         self.assertIn("https://gjirafa50.com/redesigned", text)
 
+    def test_offline_it_stops_at_the_first_page_and_skips_none(self) -> None:
+        from socket import gaierror
+        import requests
+        failed = requests.ConnectionError("Max retries exceeded")
+        failed.__context__ = gaierror(11001, "getaddrinfo failed")
+        source = sources.HttpSource()
+        with mock.patch("requests.get", side_effect=failed) as get, \
+                self.assertLogs("nandtrack", "WARNING"):
+            self.assertEqual(source.fetch(self.products), [])
+        self.assertEqual((source.offline, get.call_count, source.cursor), (True, 1, None))
+        # A shop that answers, however badly, is not us being offline.
+        with mock.patch("requests.get", side_effect=requests.ConnectionError("reset")), \
+                mock.patch.object(sources.time, "sleep"), self.assertLogs("nandtrack"):
+            source.fetch(self.products)
+        self.assertFalse(source.offline)
+
     def test_write_rule_picks_the_adapter_for_gjirafa50(self) -> None:
         sources.write_rule("new-sku", "https://gjirafa50.com/some-ssd")
         sources.write_rule("custom", "https://gjirafa50.com/other", selector="span.x")

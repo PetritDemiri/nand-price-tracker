@@ -25,6 +25,10 @@ from .sources import apply_page_reads, build_sources
 
 log = logging.getLogger("nandtrack.fetcher")
 
+# With no internet connection - the PC may have just started - try again this
+# soon instead of a whole interval later. Nothing reaches a shop meanwhile.
+OFFLINE_RETRY_SECONDS = 120
+
 
 @dataclass
 class Movement:
@@ -63,6 +67,7 @@ class FetchWorker(QObject):
         self._timer: Optional[QTimer] = None
         self._db: Optional[Database] = None
         self._busy = False
+        self._offline = self._reached = False      # this round: no connection; any page read
         self._force_crawl: List[str] = []          # shops still owed a Crawl now
         # Set from the UI thread on shutdown. A queued stop() slot cannot run
         # while poll() is busy on this thread, so the round checks this instead
@@ -85,6 +90,8 @@ class FetchWorker(QObject):
         self._timer.setInterval(self._interval * 1000)
         self._timer.timeout.connect(self.poll)
         self._timer.start()
+        log.info("started; the first check is in %d s, then one every %d min",
+                 round(self._first_round_ms / 1000), self._interval // 60)
         QTimer.singleShot(self._first_round_ms, self.poll)   # catch up shortly after launch
 
     @Slot()
@@ -136,8 +143,13 @@ class FetchWorker(QObject):
         notes = []
         for key, crawler, result in outcomes:
             shop = scrape.shop_name(key)
+            if result is not None:
+                self._offline |= result.offline
+                self._reached |= result.requests > (1 if result.unreachable else 0)
             if result is None:
                 notes.append(f"{shop}: the crawl failed - details in nandtrack.log")
+            elif result.abandoned:
+                notes.append(f"{shop}: an unfinished crawl was dropped")
             elif not result.finished:
                 notes.append(f"{shop} {discovery.progress(self._db, crawler)}")
             elif not result.complete:
@@ -184,6 +196,7 @@ class FetchWorker(QObject):
         if self._busy or self._db is None:
             return
         self._busy = True
+        self._offline = self._reached = False
         # The timer is stopped for the round and restarted when it ends, so the
         # next automatic round is a full interval after this one finished. A
         # tick falling due mid-round was otherwise delivered the moment the
@@ -226,7 +239,9 @@ class FetchWorker(QObject):
                 except Exception as exc:                       # noqa: BLE001
                     error = f"{source.name}: {exc}"
                     continue
+                self._offline |= getattr(source, "offline", False)
                 if batch:
+                    self._reached = True
                     quotes.extend(batch)
                     labels.append(source.describe())
                 if getattr(source, "error", None):
@@ -264,6 +279,9 @@ class FetchWorker(QObject):
             if self._cancel.is_set():
                 return
 
+            if self._offline and not self._reached:
+                error = "no internet connection, trying again every " \
+                        f"{OFFLINE_RETRY_SECONDS // 60} min"
             index_note = self._maybe_refresh_index()
             if index_note:
                 labels.append(index_note)
@@ -272,7 +290,10 @@ class FetchWorker(QObject):
         finally:
             self._busy = False
             if self._timer and not self._cancel.is_set():
-                self._timer.start()
+                wait = self._interval
+                if self._offline and not self._reached:
+                    wait = min(wait, OFFLINE_RETRY_SECONDS)
+                self._timer.start(wait * 1000)
         self.finished_cycle.emit(movements, " + ".join(dict.fromkeys(labels)), error)
 
 

@@ -22,7 +22,7 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtWidgets import QApplication
-    from nandtrack import market, marketdata, review
+    from nandtrack import discovery, market, marketdata, review
     from nandtrack.config import Settings
     from nandtrack.db import DELISTED, Database, iso
     from nandtrack.ui.category import CategoryView
@@ -444,6 +444,72 @@ class CatchUpTests(ViewTest):
         self.stale("weekly", timedelta(days=8))
         self.stale("daily", timedelta(hours=2))
         self.assertEqual(self.launch_round(), ["weekly"])
+
+    def test_a_crawl_the_pc_was_shut_down_on_is_replaced_at_launch(self) -> None:
+        self.stale("weekly", timedelta(days=3))
+        stamp = iso(datetime.now(timezone.utc) - timedelta(hours=14))
+        self.db.start_crawl("gjirafa50", "daily", stamp, '{"step": 0, "page": 5}')
+        run = []
+
+        def crawl(crawler, **_):
+            row = self.db.running_crawl("gjirafa50")
+            run.append(row["stamp"])
+            old = row["stamp"] == stamp
+            self.db.end_crawl(row["id"], "abandoned" if old else "done", not old, stamp, "{}")
+            return discovery.RunResult(row["id"], row["kind"], True, not old, 0, abandoned=old)
+        self.settings.discovery = True
+        worker = self.worker()
+        with mock.patch.object(discovery.Crawler, "run", crawl), \
+             mock.patch("nandtrack.fetcher.build_sources", lambda *a: []):
+            worker.poll()
+        self.assertEqual((len(run), run[0]), (2, stamp))         # both in the one round
+
+    def worker(self) -> "FetchWorker":
+        worker = FetchWorker(self.db.path, 3600, False, self.settings, first_round_ms=600_000)
+        worker.start()
+        self.addCleanup(worker.stop)
+        return worker
+
+    def test_every_launch_checks_the_live_prices(self) -> None:
+        # Whenever the last check was: there is no schedule to have missed.
+        self.db.set_meta("last_poll", iso(datetime.now(timezone.utc)))
+        checks = []
+        worker = FetchWorker(self.db.path, 3600, False, self.settings)
+        worker.start()
+        self.addCleanup(worker.stop)
+        with mock.patch("nandtrack.fetcher.build_sources", lambda *a: checks.append(1) or []):
+            deadline = time.monotonic() + 5
+            while not checks and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.05)
+        self.assertEqual(checks, [1])
+
+    def test_offline_it_tries_again_soon_and_then_keeps_to_the_interval(self) -> None:
+        class Source:
+            name, error, offline = "pages", None, True
+            def fetch(self, products): return []
+            def describe(self): return "product pages"
+        worker, source, errors = self.worker(), Source(), []
+        worker.finished_cycle.connect(lambda _m, _l, error: errors.append(error))
+        with mock.patch("nandtrack.fetcher.build_sources", lambda *a: [source]):
+            worker.poll()
+            self.assertLessEqual(worker._timer.remainingTime(), 120_000)
+            self.assertIn("no internet connection", errors[-1])
+            source.offline = False
+            worker.poll()
+        self.assertGreater(worker._timer.remainingTime(), 3_500_000)
+        self.assertEqual(errors[-1], "")
+
+    def test_one_shop_out_of_reach_does_not_hurry_the_others(self) -> None:
+        self.settings.discovery = True
+        outcomes = [("gjirafa50", None, discovery.RunResult(1, "daily", True, True, 60)),
+                    ("foleja", None, discovery.RunResult(2, "daily", True, False, 1,
+                                                         unreachable=True, offline=True))]
+        worker = self.worker()
+        with mock.patch("nandtrack.fetcher.build_sources", lambda *a: []), \
+             mock.patch.object(discovery, "run_shops", lambda *a, **k: outcomes):
+            worker.poll()
+        self.assertGreater(worker._timer.remainingTime(), 3_500_000)
 
     def test_at_logon_the_first_round_waits_for_the_network(self) -> None:
         worker = FetchWorker(self.db.path, 600, False, self.settings, first_round_ms=60_000)

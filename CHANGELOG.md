@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **A crawl cut off by shutting the PC down is replaced at the next start.** If
+  the PC was off for more than six hours the unfinished crawl was dropped, but
+  its replacement waited until 20 hours after it had begun (an hour, for a
+  weekly one).
+- **Starting without an internet connection**: the app tries again every two
+  minutes instead of after a whole interval, and being offline no longer uses up
+  the three tries each page gets. Three such starts used to end a crawl with
+  pages missing.
+- The log says when the app started.
+
 ## v2.2.3
 
 The dashboard fits small windows, and the status bar names the shops.

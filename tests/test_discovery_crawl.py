@@ -288,6 +288,61 @@ class DueTests(CrawlTest):
         self.assertIsNone(discovery.due(self.db, "gjirafa50", self.when + timedelta(days=9)))
 
 
+class InterruptedTests(CrawlTest):
+    """The PC is shut down mid-crawl, or starts before its network is up."""
+
+    def run_due(self, hours: float, **run):
+        self.when = T0 + timedelta(hours=hours)
+        return discovery.run_due(self.db, crawler=self.crawler(), now=self.when, **run)
+
+    def cut_off(self, kind: str, hours: float) -> None:
+        result = self.run_due(hours, budget_seconds=0.001)
+        self.assertEqual((result.kind, result.finished), (kind, False))
+
+    def test_back_within_six_hours_it_is_carried_on(self) -> None:
+        self.crawl(WEEKLY)
+        self.cut_off(DAILY, 24)
+        result = self.run_due(29)
+        self.assertEqual((result.kind, result.complete), (DAILY, True))
+        self.assertEqual(len(self.db.crawls("gjirafa50")), 2)
+
+    def test_after_a_longer_shutdown_a_new_one_runs_at_once(self) -> None:
+        self.crawl(WEEKLY)
+        self.cut_off(DAILY, 24)
+        result = self.run_due(38)                        # 14 h on: not 20 h since it began
+        self.assertEqual((result.kind, result.complete), (DAILY, True))
+        new, old = self.db.crawls("gjirafa50", limit=2)
+        self.assertEqual((old["state"], new["state"]), ("abandoned", "done"))
+        self.assertEqual(new["stamp"], self.when.isoformat())
+        self.assertIsNone(self.run_due(39))
+
+    def test_so_does_a_weekly_one(self) -> None:
+        self.cut_off(WEEKLY, 0)
+        result = self.run_due(10)
+        self.assertEqual((result.kind, result.complete), (WEEKLY, True))
+
+    def test_nothing_replaces_it_when_nothing_is_due(self) -> None:
+        self.crawl(WEEKLY)
+        self.run_due(8, force=True, budget_seconds=0.001)        # Crawl now, cut off
+        result = self.run_due(15)
+        self.assertTrue(result.abandoned)
+        self.assertEqual(len(self.db.crawls("gjirafa50")), 2)
+
+    def test_being_offline_uses_up_no_tries(self) -> None:
+        from socket import gaierror
+        self.crawl(WEEKLY)
+        online = self.shop.get
+
+        def offline(url):
+            raise OSError("Max retries exceeded") from gaierror(11001, "getaddrinfo failed")
+        self.shop.get = offline
+        for minute in range(0, 20, 2):
+            result = self.run_due(24 + minute / 60)
+            self.assertEqual((result.offline, result.finished), (True, False))
+        self.shop.get = online
+        self.assertTrue(self.run_due(24.5).complete)
+
+
 class DelistingTests(CrawlTest):
     def weekly(self, days: int = 7):
         result = self.crawl(WEEKLY)

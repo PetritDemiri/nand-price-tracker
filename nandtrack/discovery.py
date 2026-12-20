@@ -62,6 +62,7 @@ from . import classify, scrape
 from .catalog import CATEGORIES
 from .db import DELISTED, LISTED, Database, iso, parse_iso, utcnow
 from .db import IGNORED as IGNORED_VERDICT
+from .net import no_network
 
 log = logging.getLogger("nandtrack.discovery")
 
@@ -209,7 +210,9 @@ def due(db: Database, shop: str, now: Optional[datetime] = None,
         weekly = db.crawls(shop, kind=WEEKLY, state="done", limit=1)
         if not weekly or now - parse_iso(weekly[0]["stamp"]) >= WEEKLY_SPACING:
             return WEEKLY
-    last = [c for c in db.crawls(shop, limit=5) if c["state"] != "running"]
+    # Finished ones only: a crawl the PC was shut down on, abandoned since, read
+    # little or nothing and must not put off the one that replaces it.
+    last = db.crawls(shop, state="done", limit=1)
     if not last or now - parse_iso(last[0]["stamp"]) >= DAILY_SPACING:
         return DAILY
     return None
@@ -225,6 +228,8 @@ class RunResult:
     requests: int                # made by this run
     stopped: str = ""            # why this run ended before the crawl did
     unreachable: bool = False    # ... because a page could not be fetched
+    offline: bool = False        # ... because this computer has no connection
+    abandoned: bool = False      # over without being done: it got too old
     report: Dict = field(default_factory=dict)
 
 
@@ -311,7 +316,7 @@ class Crawler:
                         self.shop, crawl_id, kind, stamp, self.cfg.abandon_after)
             self.db.end_crawl(crawl_id, "abandoned", False, iso(self._now()),
                               json.dumps(report))
-            result.finished = True
+            result.finished = result.abandoned = True
             return result
 
         steps = self.steps(kind)
@@ -346,6 +351,11 @@ class Crawler:
             try:
                 html = get(url)
             except Exception as exc:                       # network, DNS, TLS, 404, ...
+                if no_network(exc):                        # not the page's fault: no try used
+                    log.info("%s: no internet connection; the crawl waits", self.shop)
+                    result.stopped = "there is no internet connection"
+                    result.unreachable = result.offline = True
+                    break
                 cursor["attempts"] += 1
                 log.warning("%s: could not fetch %s (attempt %d of %d) - %s", self.shop,
                             url, cursor["attempts"], self.cfg.page_attempts, exc)
@@ -642,13 +652,18 @@ def run_due(db: Database, *, budget_seconds: Optional[float] = None,
             on_page: Optional[Callable[[bool], None]] = None) -> Optional[RunResult]:
     """One step of the schedule: carry a running crawl on, or start the one that
     is due (with force, a daily one when nothing is due), then run it within the
-    budget. None when there was nothing to do."""
+    budget. A crawl too old to carry on is replaced at once, not a round later.
+    None when there was nothing to do."""
     crawler = crawler or Crawler(db)
-    if db.running_crawl(crawler.shop) is None:
-        kind = due(db, crawler.shop, now, crawler.cfg.passes) or (DAILY if force else None)
-        if kind is None:
-            return None
-        crawler.start(kind)
+    result = None
+    if db.running_crawl(crawler.shop) is not None:
+        result = crawler.run(budget_seconds=budget_seconds, cancel=cancel, on_page=on_page)
+        if result is None or not result.abandoned:
+            return result
+    kind = due(db, crawler.shop, now, crawler.cfg.passes) or (DAILY if force else None)
+    if kind is None:
+        return result
+    crawler.start(kind)
     return crawler.run(budget_seconds=budget_seconds, cancel=cancel, on_page=on_page)
 
 

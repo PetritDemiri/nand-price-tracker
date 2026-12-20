@@ -61,6 +61,7 @@ from datetime import datetime, timezone
 from typing import Collection, Dict, List, Optional, Tuple
 
 from . import scrape
+from .net import no_network
 from .paths import sources_path
 from .scrape import STOCK_FLAGS, to_float as _to_float
 
@@ -136,6 +137,7 @@ class HttpSource(PriceSource):
         self.cancel = None                       # threading.Event, or None
         # Round outcome.
         self.cursor: Optional[str] = None
+        self.offline = False                     # this computer had no connection
         self.visited = 0
         self.remaining = 0
         self.reload()
@@ -241,6 +243,7 @@ class HttpSource(PriceSource):
         self.page_reads = []
         quotes: List[PriceQuote] = []
         failures = 0
+        self.offline = False
         requested = False
         order = self._ordered(products)
         self.cursor = self.start_after
@@ -274,6 +277,9 @@ class HttpSource(PriceSource):
             quote, ok = self._fetch_one(p, rule, adapter_rules, url=rule["url"],
                                         headers=headers, timeout=timeout,
                                         stamp=stamp, requests=requests)
+            if self.offline:                     # none of the others can be read either
+                stop_reason = "there is no internet connection"
+                break
             if quote is not None:
                 quotes.append(quote)
             if not ok:
@@ -298,6 +304,7 @@ class HttpSource(PriceSource):
             response = requests.get(url, headers=headers, timeout=timeout)
             response.raise_for_status()
         except Exception as exc:                   # network, DNS, TLS, 403, ...
+            self.offline = no_network(exc)
             log.warning("%s: could not fetch %s - %s", sku, url, exc)
             return None, False
 

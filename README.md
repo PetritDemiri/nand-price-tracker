@@ -100,7 +100,15 @@ Shops are crawled one after another, and pages are 2–3 seconds apart — rough
 the background inside the normal polling rounds; if a round runs out of time,
 the app is closed or the network drops, the next round carries on from the page
 it stopped at. A crawl that can't finish within six hours of starting is
-abandoned rather than mix old and new prices under one date.
+abandoned rather than mix old and new prices under one date, and a new one
+starts in its place.
+
+Nothing has a fixed time of day. A crawl is due once enough time has passed
+since the last one, so whatever came due while the PC was off runs when the app
+next starts: a second or so after you open it, a minute after Windows starts it.
+Every start also checks the prices of starred products. If there is no internet
+connection yet, it tries again every two minutes. A day the PC never ran has no
+prices, though: they can't be read afterwards.
 
 Every price a crawl records carries the crawl's start time, so any two crawls
 can be compared product by product. At Gjirafa50, a product found by the
@@ -358,6 +366,7 @@ nandtrack/
   rules/classify.json   what product names mean, the same for every shop (data, overridable)
   sources.py            product-page polling and the plug-in point for other sources
   fetcher.py            QThread worker: polls on a timer, carries crawls forward
+  net.py                tells being offline from a shop not answering
   analytics.py          what each view shows: product stats, the chained index, the bill
   alerts.py             threshold rules
   market.py             the modelled category curve, drawn as context only
