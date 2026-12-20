@@ -34,6 +34,17 @@ def readable(reason: Optional[str]) -> str:
     return _KEYS.sub(lambda m: CATEGORIES[m.group(1)]["label"], reason)
 
 
+class PriceItem(QTableWidgetItem):
+    """Sorts by the price itself: as text, €1,008.50 comes before €95.50."""
+
+    def __init__(self, text: str, price: Optional[float]) -> None:
+        super().__init__(text)
+        self.price = price or 0.0
+
+    def __lt__(self, other) -> bool:
+        return self.price < other.price
+
+
 class ReviewView(QWidget):
     changed = Signal()                 # products moved into (or out of) the figures
     notice = Signal(str)
@@ -168,7 +179,7 @@ class ReviewView(QWidget):
             why = readable(row["review_reason"])
             reason = QTableWidgetItem(why)
             reason.setToolTip(why)
-            price = QTableWidgetItem(money(row["price"]) if row["price"] else "—")
+            price = PriceItem(money(row["price"]) if row["price"] else "—", row["price"])
             price.setFont(num_font(10))
             price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             for col, item in enumerate((name, shop, reason, price)):

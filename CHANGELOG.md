@@ -16,6 +16,9 @@
   kept in the database, by the database: the same transaction that writes a
   price or moves a product brings it up to date. The first start after updating
   prepares it, once.
+- **Capacity sorts by size**, in every category and the watchlist, and **Price in To
+  review by amount**. Both were compared as text: 128 GB came before 16 GB and
+  1 TB before 512 GB, and €1,008.50 before €95.50.
 - Several selected products stay selected, and drawn, when a crawl refreshes the
   category. Only the last one did.
 - With "No longer listed" on, only the names of those products are in italics,

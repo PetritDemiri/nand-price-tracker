@@ -730,10 +730,11 @@ class ProductModel(QAbstractTableModel):
 
     # -- order --------------------------------------------------------------
     def _sorted(self, rows: List[ProductStat]) -> List[ProductStat]:
-        """Prices and changes by number; the rest by what the cell says, compared
-        as Windows sorts names: whatever the case, "ë" beside "e"."""
+        """Sizes, prices and changes by number; the rest by what the cell says,
+        compared as Windows sorts names: whatever the case, "ë" beside "e"."""
         col, order = self._order
-        number = {4: "current", 5: "since_first", 6: "week", 7: "peak"}.get(col)
+        number = {3: "capacity_gb", 4: "current", 5: "since_first", 6: "week",
+                  7: "peak"}.get(col)
         if number:
             def key(s):
                 return getattr(s, number) or 0

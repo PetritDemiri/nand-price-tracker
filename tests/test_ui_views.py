@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -244,6 +245,21 @@ class ReviewViewTests(ViewTest):
         reasons = {self.view.table.item(r, 2).text() for r in range(2)}
         self.assertIn("looks like Graphics cards but names no GPU chip", reasons)
         self.assertEqual(self.view.summary.text(), "2 waiting · 0 set aside")
+
+    def test_prices_sort_by_amount(self) -> None:
+        for price in (1008.5, 0.0, 250.0):                           # 0: no price yet
+            self.product(f"Produkt {price}", "unclassified", price, reason="unclear")
+        up = ["—", "€40.00", "€99.00", "€250.00", "€1,008.50"]
+
+        def shown() -> list:
+            return [cell(self.view.table, r, 3) for r in range(self.view.table.rowCount())]
+        self.view.refresh()
+        self.view.table.sortByColumn(3, Qt.AscendingOrder)
+        self.assertEqual(shown(), up)
+        self.view.refresh()
+        self.assertEqual(shown(), up, "the order outlives a refresh")
+        self.view.table.sortByColumn(3, Qt.DescendingOrder)
+        self.assertEqual(shown(), up[::-1])
 
     def test_assign_moves_it_into_the_category(self) -> None:
         self.select(self.gpu)
@@ -1015,6 +1031,22 @@ class ProductTableTests(ViewTest):
         self.assertEqual(self.names(), ["Adapter", "Kartelë B", "Kartë C", "kartele a"])
         self.view.refresh()
         self.assertEqual(self.names()[0], "Adapter", "the order outlives a refresh")
+
+    def test_no_number_sorts_as_text(self) -> None:
+        sizes = [None, 8, 16, 128, 512, 1000, 2000]        # 1 TB is more than 512 GB
+        prices = [8.0, 9.5, 10.0, 95.5, 250.0, 1008.5, 20000.0]
+        changes = [-30.0, -4.0, 0.5, 3.0, 12.0, 20.0, 100.0]
+        stat = self.view.model.rows[0]
+        rows = [replace(stat, id=i, capacity_gb=sizes[i], current=prices[i], peak=prices[i],
+                        since_first=changes[i], week=changes[i]) for i in range(7)]
+        for col in range(3, 8):
+            for order, right in ((Qt.AscendingOrder, list(range(7))),
+                                 (Qt.DescendingOrder, list(range(6, -1, -1)))):
+                with self.subTest(column=self.view.model.headerData(col, Qt.Horizontal),
+                                  order=order):
+                    self.view.model.show([rows[i] for i in (3, 0, 6, 2, 5, 1, 4)])
+                    self.view.table.sortByColumn(col, order)
+                    self.assertEqual([s.id for s in self.view.model.rows], right)
 
     def test_the_selection_stays_on_its_products(self) -> None:
         picked = {self.ids[0], self.ids[2]}
