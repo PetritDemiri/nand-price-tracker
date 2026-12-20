@@ -832,6 +832,134 @@ class SmallWindowTests(WindowTest):
         self.assertEqual(window.dashboard.scroll.verticalScrollBar().maximum(), 0)
 
 
+class ToggleButtonTests(WindowTest):
+    """Buttons with a selected look, judged by the pixels they draw.
+
+    In Qt's "Windows" style, whose own minimum width is that of the style the app
+    has on Windows: in Fusion, the default without a screen, the label that was cut
+    off there had room to spare and nothing would show."""
+
+    SCALES = (1.0, 1.25, 1.5, 1.75, 2.0)                  # Windows display scaling
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.addCleanup(QApplication.setStyle, QApplication.style().name())
+        QApplication.setStyle("Windows")
+        self.two_shops()
+        self.main = self.window()
+        self.main.show_view("dashboard")
+        self.main.resize(1400, 860)
+        self.settle()
+        self.board = self.main.dashboard
+
+    def settle(self) -> None:
+        for _ in range(4):
+            self.app.processEvents()
+
+    def toggles(self) -> list:
+        from PySide6.QtWidgets import QPushButton
+        found = [b for b in self.main.findChildren(QPushButton)
+                 if b.isCheckable() and b.isVisible()]
+        self.assertEqual(len(found), 9 + 4 + 2)            # sidebar, ranges, shops
+        return found
+
+    @staticmethod
+    def drawn(button, scale: float):
+        """The button's pixels inside its border, and each one's distance from the
+        background there: the letters, whatever the colours."""
+        import numpy as np
+        from PySide6.QtCore import QPoint, QSize
+        from PySide6.QtGui import QImage, QRegion
+        from PySide6.QtWidgets import QWidget
+        image = QImage(QSize(round(button.width() * scale), round(button.height() * scale)),
+                       QImage.Format.Format_RGB32)
+        image.setDevicePixelRatio(scale)
+        image.fill(Qt.black)
+        button.render(image, QPoint(), QRegion(), QWidget.RenderFlag(0))
+        pixels = np.frombuffer(image.constBits(), np.uint8).reshape(
+            image.height(), image.bytesPerLine())[:, :image.width() * 4].reshape(
+            image.height(), image.width(), 4)[:, :, :3].astype(int)
+        edge = round(5 * scale)
+        inside = pixels[edge // 2:-(edge // 2), edge:-edge]
+        return inside, np.abs(inside - inside[0, 0]).sum(axis=2)
+
+    def letters(self, button, scale: float):
+        """What is drawn in the button, cropped to it."""
+        import numpy as np
+        inside, ink = self.drawn(button, scale)
+        seen = ink > 12                                    # not a border's faint edge
+        rows, cols = np.flatnonzero(seen.any(axis=1)), np.flatnonzero(seen.any(axis=0))
+        return inside[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1].copy()
+
+    def is_cut(self, button, scale: float) -> bool:
+        """Does the same button, with room all around, draw any of it differently?"""
+        import numpy as np
+        here = self.letters(button, scale)
+        at = button.geometry()
+        button.setGeometry(at.adjusted(0, 0, 80, 16))      # moves it by whole pixels
+        whole = self.letters(button, scale)
+        button.setGeometry(at)
+        return not np.array_equal(here, whole)
+
+    def both_states(self, button):
+        """The button off, then on, with nothing else told."""
+        group, was = button.group(), button.isChecked()
+        button.blockSignals(True)
+        if group:
+            group.setExclusive(False)
+        for on in (False, True):
+            button.setChecked(on)
+            yield on
+        button.setChecked(was)
+        if group:
+            group.setExclusive(True)
+        button.blockSignals(False)
+
+    def test_no_letter_is_cut_off_selected_or_not(self) -> None:
+        for button in self.toggles():
+            for on in self.both_states(button):
+                for scale in self.SCALES:
+                    with self.subTest(button=button.text(), selected=on, scale=scale):
+                        self.assertFalse(self.is_cut(button, scale))
+
+    def test_a_cut_letter_would_be_seen(self) -> None:
+        """The check itself, on a button narrower than its label by as much as the
+        one that was cut off: 83 pixels where it takes 86."""
+        button = self.board._range_buttons["real"]
+        button.resize(button.sizeHint().width() - 3, button.height())
+        for scale in self.SCALES:
+            self.assertTrue(self.is_cut(button, scale), scale)
+
+    def test_the_label_stays_put_when_selected(self) -> None:
+        """The same share of ink in every pixel, though the colours differ."""
+        board = self.board
+        for button in (*board._range_buttons.values(), *board._shop_buttons.values()):
+            for scale in self.SCALES:
+                (off, at), (on, now_at) = [
+                    (ink / ink.max(), button.geometry()) for _ in self.both_states(button)
+                    for ink in (self.drawn(button, scale)[1],)]
+                with self.subTest(button=button.text(), scale=scale):
+                    self.assertEqual(at, now_at)
+                    self.assertLess(abs(off - on).max(), 0.15)
+
+    def test_selecting_a_range_moves_nothing(self) -> None:
+        """The note below the chart is longer for some ranges; a third line brought up
+        the page's scroll bar, and the row moved over by half its width."""
+        from PySide6.QtCore import QPoint
+        board = self.board
+        for width in range(1500, 1961, 40):
+            self.main.resize(width, 700)
+            places = set()
+            for button in board._range_buttons.values():
+                button.click()
+                self.settle()
+                places.add((board.legend_note.height(), board.chart.height(),
+                            *(b.mapTo(self.main, QPoint(0, 0)).toTuple() + b.size().toTuple()
+                              for b in board._range_buttons.values())))
+            with self.subTest(width=width):
+                self.assertEqual(len(places), 1)
+
+
 class ThemeSwitchTests(WindowTest):
     """A switch changes what is on screen at once and the rest bit by bit. It took
     19 s in one go: every table's columns measured again, every view rebuilt."""

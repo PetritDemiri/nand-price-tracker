@@ -168,11 +168,11 @@ QPushButton#Primary {{
 }}
 QPushButton#Ghost {{ background: transparent; border-color: {c['line']}; }}
 QPushButton#Range {{ background: transparent; border-color: {c['line']}; padding: 4px 10px; }}
+/* No bold here: it is wider, so the label would move whenever it is selected. */
 QPushButton#Range:checked {{
     background: {c['select']};
     border-color: {c['focus']};
     color: {c['ink']};
-    font-weight: 600;
 }}
 
 QComboBox, QSpinBox, QLineEdit, QDoubleSpinBox {{

@@ -25,6 +25,10 @@
   at the bottom, in both directions, not among those at 0%.
 - The memory bill counts NVMe drives listed as 2.05 TB: they are 2,048 GB drives,
   which already counted as 2 TB. No bill so far changes.
+- The dashboard's "Real prices" button no longer cuts the edge off its first and
+  last letters. Selecting a range or a shop no longer moves the button's label, and
+  changing the range no longer moves the row: at some window sizes it brought up a
+  scroll bar.
 - Several selected products stay selected, and drawn, when a crawl refreshes the
   category. Only the last one did.
 - With "No longer listed" on, only the names of those products are in italics,

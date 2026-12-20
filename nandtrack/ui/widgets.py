@@ -6,8 +6,8 @@ from typing import Callable, Iterable, List, Optional, Sequence
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QSizePolicy,
-                               QTableView, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QPushButton,
+                               QSizePolicy, QTableView, QVBoxLayout, QWidget)
 
 from .. import scrape
 from .theme import NUM_FONT, change_colour, palette
@@ -54,6 +54,47 @@ def fit_columns(table: QTableView, columns: Sequence[int],
             index = model.index(-longest[1], col)
             width = max(width, table.sizeHintForIndex(index).width())
         header.resizeSection(col, width)
+
+
+class ToggleButton(QPushButton):
+    """A button that stays selected, `at_least` so wide and never less than its label
+    needs in the style it has.
+
+    Not setMinimumWidth: that replaces the button's own minimum even when it is
+    smaller, and Qt cuts a label off at the padding, so one a pixel short loses the
+    edge of its first and last letters. The stylesheet must not change the font of
+    a selected button: Qt measures the label in the unselected one's."""
+
+    def __init__(self, text: str, at_least: int = 0) -> None:
+        super().__init__(text)
+        self._at_least = at_least
+        self.setObjectName("Range")
+        self.setCheckable(True)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        hint = super().sizeHint()
+        return QSize(max(hint.width(), self._at_least), hint.height())
+
+
+class NoteLabel(QLabel):
+    """Wrapped text that takes turns: always as tall as the tallest of them needs,
+    so that showing another moves nothing around it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._texts: Sequence[str] = ()
+        self.setWordWrap(True)
+        self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+
+    def keep_room_for(self, texts: Sequence[str]) -> None:
+        self._texts = tuple(texts)
+        self.updateGeometry()
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        metrics, room = self.fontMetrics(), QRect(0, 0, width, 10_000)
+        return max([super().heightForWidth(width)]
+                   + [metrics.boundingRect(room, Qt.TextWordWrap, text).height()
+                      for text in self._texts])
 
 
 class FlowLayout(QLayout):

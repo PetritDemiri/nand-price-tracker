@@ -19,7 +19,8 @@ from .. import analytics, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from .charts import PriceChart, Series
 from .theme import change_colour, palette
-from .widgets import CategoryCard, StatBlock, at_shop, format_change, num_font
+from .widgets import (CategoryCard, NoteLabel, StatBlock, ToggleButton, at_shop, format_change,
+                      num_font)
 
 
 # The meta key that remembers "Not now".
@@ -32,6 +33,7 @@ SHOP_DASHES = ((1, 3), (7, 3, 1, 3), (1, 2, 1, 6), (10, 3, 1, 3, 1, 3))
 CHART_MIN_HEIGHT = 160
 MOVERS_MIN_WIDTH = 300
 MARGIN, GAP, SCROLL_BAR = 20, 14, 10
+RANGE_WIDTH = 83                        # the short ones too: easy to hit, in one rhythm
 
 
 def _names(names) -> str:
@@ -50,6 +52,7 @@ class Dashboard(QWidget):
         self.settings = settings
         self._cards: Dict[str, CategoryCard] = {}
         self._crawl_progress = ""
+        self._notes: tuple = ()          # under the chart: real prices only, with the curve
         self._cats: list = []
         self._indexed: list = []         # shops with an index of their own, by key
 
@@ -224,9 +227,7 @@ class Dashboard(QWidget):
         shop_row.addWidget(shop_label)
         self._shop_buttons: Dict[str, QPushButton] = {}
         for shop in scrape.shops():
-            btn = QPushButton(shop.name)
-            btn.setObjectName("Range")
-            btn.setCheckable(True)
+            btn = ToggleButton(shop.name)
             btn.setIconSize(QSize(26, 10))
             btn.setToolTip(f"{shop.name}'s own index in each category: a thin line in the "
                            "category's colour, 100 on its own first crawl")
@@ -247,11 +248,8 @@ class Dashboard(QWidget):
                 ("3m", "3M", "Three months, with the modelled curve as context"),
                 ("1y", "1Y", "A year, with the modelled curve as context"),
                 ("all", "All", "The whole modelled shortage, as context")):
-            btn = QPushButton(label)
-            btn.setObjectName("Range")
-            btn.setCheckable(True)
+            btn = ToggleButton(label, at_least=RANGE_WIDTH)
             btn.setToolTip(tip)
-            btn.setMinimumWidth(max(46, btn.sizeHint().width() + 8))   # bold when checked
             btn.clicked.connect(lambda _=False, k=key: self.set_range(k))
             group.addButton(btn)
             self._range_buttons[key] = btn
@@ -266,9 +264,8 @@ class Dashboard(QWidget):
         self.chart.set_value_label("index (100 = first crawl)")
         layout.addWidget(self.chart, 1)
 
-        self.legend_note = QLabel()
+        self.legend_note = NoteLabel()
         self.legend_note.setObjectName("CardFoot")
-        self.legend_note.setWordWrap(True)
         layout.addWidget(self.legend_note)
         return panel
 
@@ -406,8 +403,8 @@ class Dashboard(QWidget):
             self.chart.zoom_to_days(90 if key == "3m" else 365)
         else:
             self.chart.reset_view()
-        if hasattr(self, "_provenance"):
-            self.legend_note.setText(self._provenance())
+        if self._notes:
+            self._show_note()
 
     def _update_provenance(self, cats) -> None:
         """Say plainly where the lines on this chart came from."""
@@ -434,9 +431,14 @@ class Dashboard(QWidget):
         model = (f"Dashed lines are the modelled category curve from {source}, rebased to "
                  "the same day, to show the shortage\u2019s shape; they are context, not prices.")
         hidden = ("The modelled curve is hidden here: 3M, 1Y and All show it as context.")
-        self._provenance = lambda: f"{real} " + (
-            hidden if self._range == "real" and self.chart.has_data() else model)
-        self.legend_note.setText(self._provenance())
+        self._notes = (f"{real} {hidden}", f"{real} {model}")
+        self.legend_note.keep_room_for(self._notes)
+        self._show_note()
+
+    def _show_note(self) -> None:
+        hidden, model = self._notes
+        self.legend_note.setText(hidden if self._range == "real" and self.chart.has_data()
+                                 else model)
 
     def _fill_movers(self, products) -> None:
         rows = analytics.movers(self.db, limit=10, products=products)
