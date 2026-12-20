@@ -300,9 +300,10 @@ class SettingsView(QWidget):
             "The dashed curves behind the dashboard\u2019s chart. Off, they are the "
             "shipped model of the shortage. On, memory and SSDs show real monthly "
             f"prices from {marketdata.FEED_NAME} instead: the cheapest DDR5 and NVMe per "
-            "GB on Amazon each month, in dollars. SATA SSDs follow NVMe, as the file "
-            "leaves them out, and graphics cards, which it doesn\u2019t cover, keep the "
-            "model. Context only: none of it enters a price, a figure or an alert."
+            "GB on Amazon each month, in dollars. Two categories have a stand-in, "
+            "marked with diamonds on the chart: Laptop RAM shows DDR5, though much laptop "
+            "memory is DDR4, and SATA SSDs show NVMe, as the file has no SATA drives. "
+            "Graphics cards aren\u2019t in it and keep the model. Context only: none of it enters a price, a figure or an alert."
         )
         explain.setObjectName("CardFoot")
         explain.setWordWrap(True)

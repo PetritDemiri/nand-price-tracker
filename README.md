@@ -217,12 +217,14 @@ the cheapest new DDR5 memory and the cheapest consumer NVMe drive per GB on
 Amazon each month, in US dollars.
 
 - **One point a month.** Each price covers a whole month and is published once
-  it is over, so the chart rings each month and only joins the rings. Nothing is
-  filled in between or carried past the last one. The rings are 100 in the month
+  it is over, so the chart marks each month and only joins the marks. Nothing is
+  filled in between or carried past the last one. The marks are 100 in the month
   the real index starts, or in the last month before it.
-- **What follows what.** Desktop and laptop RAM follow DDR5. Both SSD categories
-  follow NVMe, as the file leaves SATA drives out. It has no graphics cards, so
-  they keep the modelled curve.
+- **What follows what.** Desktop RAM follows the DDR5 series and NVMe SSDs the NVMe
+  one: those are rings. Two categories have a **stand-in**, drawn as diamonds:
+  laptop RAM shows DDR5, though much laptop memory is DDR4, and SATA SSDs show
+  NVMe, as the file leaves SATA drives out. It has no graphics cards, so they keep
+  the modelled curve. The caption and the readout name the source of each line.
 - **It is a lowest price, so it jumps** when one cheap listing comes or goes.
 - **When the file can't be had or has changed,** the chart keeps the last good
   copy and Settings says what is wrong. A series is found by its name, and one

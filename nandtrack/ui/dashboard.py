@@ -15,8 +15,9 @@ from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QFrame, QGridLayout, QH
                                QHeaderView, QLabel, QPushButton, QScrollArea, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import analytics, scrape
+from .. import analytics, marketdata, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
+from ..market import LAST_REPORTED, MODEL_OF
 from .charts import PriceChart, Series
 from .theme import change_colour, palette
 from .widgets import (CategoryCard, NoteLabel, StatBlock, ToggleButton, at_shop, format_change,
@@ -347,7 +348,11 @@ class Dashboard(QWidget):
         for: each shop's own. Dashed, behind: the context - outside prices by the
         month, or the modelled curve - rebased to when the index starts."""
         series = [Series(stat.label, [(p.when, p.value) for p in stat.index], stat.colour,
-                         backdrop=stat.context, backdrop_monthly=stat.context_monthly)
+                         backdrop=stat.context, backdrop_monthly=stat.context_monthly,
+                         backdrop_source=(marketdata.holds(stat.key) if stat.context_monthly
+                                          else "modelled"),
+                         backdrop_stand_in=(stat.context_monthly
+                                            and stat.key in marketdata.STAND_INS))
                   for stat in self._cats]
         for i, (key, btn) in enumerate(self._shop_buttons.items()):
             if btn.isChecked() and len(self._indexed) > 1:
@@ -408,8 +413,6 @@ class Dashboard(QWidget):
 
     def _update_provenance(self, cats) -> None:
         """Say plainly where the lines on this chart came from."""
-        from .. import marketdata
-        from ..market import LAST_REPORTED
         started = [c.started for c in cats if c.started]
         if started:
             first = min(started).astimezone().strftime("%d %b %Y")
@@ -425,27 +428,45 @@ class Dashboard(QWidget):
             if (not self.settings.tracked_shops()
                     and self.db.get_meta(FIRST_RUN_DISMISSED) == "1"):
                 real += " Turn on shop discovery in Settings to start it."
-        monthly = [c for c in cats if c.context_monthly]
-        modelled = [c.label for c in cats if not c.context_monthly]
-        model = "modelled from published contract pricing"
-        if monthly:
-            last = max(c.context[-1][0] for c in monthly)
-            model = ("Rings are outside prices, one a month to "
-                     f"{last:%b %Y}, from {marketdata.FEED_NAME}: the cheapest DDR5 and NVMe "
-                     "per GB on Amazon, in dollars, 100 in the month the index starts or the "
-                     "last one before it. The dashes only join them."
-                     + (f" {_names(modelled)}: dashed, {model}." if modelled else "")
-                     + " All of it is context, not prices here.")
-        else:
-            model = (f"Dashed lines are the category curve {model} to {LAST_REPORTED.day} "
-                     f"{LAST_REPORTED:%B %Y} and extrapolated since, rebased to the same day, to "
-                     "show the shortage\u2019s shape; they are context, not prices.")
-            if self.settings.index_provider != "off":
-                model += " The market index has brought no prices yet: Settings says why."
+        model = self._context_note(cats)
         hidden = "The dashed curves are hidden here: 3M, 1Y and All show them as context."
         self._notes = (f"{real} {hidden}", f"{real} {model}")
         self.legend_note.keep_room_for(self._notes)
         self._show_note()
+
+    def _context_note(self, cats) -> str:
+        """Which series each category's dashed line comes from, and which of them
+        stand in for something the series doesn't hold."""
+        monthly = [c for c in cats if c.context_monthly]
+        modelled = [c for c in cats if not c.context_monthly]
+        # Drawn with another category's curve, for want of one of its own.
+        borrowed = " ".join(f"{c.label} has no model of its own and repeats "
+                            f"{CATEGORIES[MODEL_OF[c.key]]['label']}\u2019s."
+                            for c in modelled if c.key in MODEL_OF)
+        if not monthly:
+            note = ("Dashed lines are modelled for each category from published contract "
+                    f"pricing to {LAST_REPORTED.day} {LAST_REPORTED:%B %Y} and extrapolated "
+                    f"since, rebased to the same day. {borrowed} They show the shortage\u2019s "
+                    "shape; they are context, not prices.")
+            if self.settings.index_provider != "off":
+                note += " The market index has brought no prices yet: Settings says why."
+            return note
+        last = max(c.context[-1][0] for c in monthly)
+        own = [f"{c.label} from its {marketdata.holds(c.key)} series"
+               for c in monthly if c.key not in marketdata.STAND_INS]
+        stand_ins = [f"{c.label}: {marketdata.holds(c.key)} prices, {marketdata.STAND_INS[c.key]}"
+                     for c in monthly if c.key in marketdata.STAND_INS]
+        note = ("Monthly marks are the cheapest price per GB on Amazon, in dollars, to "
+                f"{last:%b %Y}, from {marketdata.FEED_NAME}.")
+        if own:
+            note += f" Rings: {_names(own)}."
+        if stand_ins:
+            note += f" Diamonds are stand-ins, not a match: {'; '.join(stand_ins)}."
+        if modelled:
+            note += (f" {_names(c.label for c in modelled)}: no prices from the file, so a dashed "
+                     f"line modelled from published contract pricing. {borrowed}").rstrip()
+        return note + (" The marks are 100 in the month the index starts or the last one before "
+                       "it, and the dashes only join them. All of it is context, not prices here.")
 
     def _show_note(self) -> None:
         hidden, model = self._notes

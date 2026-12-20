@@ -375,11 +375,56 @@ class MonthlyChartTests(QtTest):
         self.addCleanup(dash.deleteLater)
         dash.refresh()
         note = dash.legend_note.text()
-        for words in ("one a month to Nov 2026", "Stanford", "in dollars",
-                      "Graphics cards: dashed, modelled"):
+        for words in ("to Nov 2026, from Stanford", "in dollars",
+                      "Rings: Desktop RAM from its DDR5 series and NVMe SSDs from its NVMe series.",
+                      "stand-ins, not a match: Laptop RAM: DDR5 prices, though much laptop memory "
+                      "is DDR4; SATA SSDs: NVMe prices, as the file has no SATA drives.",
+                      "Graphics cards: no prices from the file, so a dashed line modelled"):
             self.assertIn(words, note)
         monthly = {label: s.monthly for label, s in dash.chart._series.items()}
         self.assertEqual(sum(monthly.values()), 4)
+
+        marks = {k[9:]: (c.opts["symbol"], c.opts["symbolSize"], c.zValue())
+                 for k, c in dash.chart._curves.items() if k.startswith("__model__")}
+        self.assertEqual({label: mark[0] for label, mark in marks.items()},
+                         {"Desktop RAM": "o", "Laptop RAM": "d", "Graphics cards": None,
+                          "SATA SSDs": "d", "NVMe SSDs": "o"})
+        # On the same points as the line it repeats: it must show around its rings.
+        for stand_in, match in (("Laptop RAM", "Desktop RAM"), ("SATA SSDs", "NVMe SSDs")):
+            self.assertGreater(marks[stand_in][1], 2 * marks[match][1])
+            self.assertLess(marks[stand_in][2], marks[match][2])
+
+        dash.resize(1200, 900)
+        dash.show()
+        dash.set_range("all")
+        self.app.processEvents()
+        said = self.readout(dash.chart, datetime(2026, 10, 15, tzinfo=timezone.utc))
+        for label, source in (("Desktop RAM", "(DDR5, Oct 2026)"),
+                              ("Laptop RAM", "(DDR5 standing in, Oct 2026)"),
+                              ("Graphics cards", "(modelled)"),
+                              ("SATA SSDs", "(NVMe standing in, Oct 2026)"),
+                              ("NVMe SSDs", "(NVMe, Oct 2026)")):
+            line = next(x for x in said.splitlines() if x.startswith(label))
+            self.assertTrue(line.endswith(source), line)
+
+    def test_without_the_file_the_caption_says_what_is_modelled(self) -> None:
+        self.settings.index_provider = "off"
+        dash = Dashboard(self.db, self.settings)
+        self.addCleanup(dash.deleteLater)
+        dash.refresh()
+        self.assertIn("Laptop RAM has no model of its own and repeats Desktop RAM\u2019s.",
+                      dash.legend_note.text())
+        self.assertNotIn("iamond", dash.legend_note.text())
+
+    def test_a_series_the_file_lost_is_not_credited_to_it(self) -> None:
+        self.refresh(return_value=answer(FILE.replace("DDR5 (Keepa)", "DDR5")))
+        dash = Dashboard(self.db, self.settings)
+        self.addCleanup(dash.deleteLater)
+        dash.refresh()
+        note = dash.legend_note.text()
+        self.assertIn("Rings: NVMe SSDs from its NVMe series.", note)
+        self.assertIn("Desktop RAM, Laptop RAM and Graphics cards: no prices from the file", note)
+        self.assertNotIn("DDR5", note)
 
 
 if __name__ == "__main__":

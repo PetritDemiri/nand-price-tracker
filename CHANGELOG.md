@@ -8,6 +8,9 @@
   nothing is filled in between or carried on past the last month. Graphics cards
   aren't in the file and keep the model. As before it is context only, and off
   until you choose it.
+- **The chart says where each dashed line comes from**, in its caption and when you
+  point at it. Laptop RAM and SATA SSDs are drawn as diamonds, not rings: they show
+  the DDR5 and NVMe prices as stand-ins, not prices of their own.
 - **FRED is gone**, with its key and series: its index stayed flat through the last
   shortage. Settings that used it are switched off.
 - **A source can't be left without an address.** Source could say CSV with none, and

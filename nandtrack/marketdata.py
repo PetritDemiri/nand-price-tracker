@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Dict, List, Tuple
 
-from .market import BASELINE_DATE
+from .market import BASELINE_DATE, model_category
 
 FEED = "stanford"                        # settings.index_provider, and the cache's key
 FEED_NAME = "Stanford's Digital Assets Model"
@@ -43,6 +43,13 @@ SERIES: Dict[str, Tuple[str, str]] = {
     "ram": ("DRAM", "DDR5 (Keepa)"),
     "nvme_ssd": ("NAND", "NAND cheapest (Keepa)"),
     "sata_ssd": ("NAND", "NAND cheapest (Keepa)"),
+}
+# What each series holds, in a word, and the categories it doesn't match but is
+# drawn for all the same, with why. The chart marks those and says so.
+HOLDS = {("DRAM", "DDR5 (Keepa)"): "DDR5", ("NAND", "NAND cheapest (Keepa)"): "NVMe"}
+STAND_INS: Dict[str, str] = {
+    "ram_sodimm": "though much laptop memory is DDR4",
+    "sata_ssd": "as the file has no SATA drives",
 }
 METRIC, UNIT = "usd_per_gb", "USD/GB"
 COLUMNS = ("date", "category", "series", "metric", "value", "unit")
@@ -64,6 +71,11 @@ class Fetched:
     points: Dict[str, Points] = field(default_factory=dict)
     problem: str = ""
     offline: bool = False
+
+
+def holds(category: str) -> str:
+    """What the series drawn for a category holds."""
+    return HOLDS[SERIES[model_category(category)]]
 
 
 # -- reading the file ---------------------------------------------------------

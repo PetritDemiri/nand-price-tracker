@@ -817,6 +817,15 @@ class SmallWindowTests(WindowTest):
     def test_a_fresh_install_at_the_minimum(self) -> None:
         self.check()
 
+    def test_the_caption_of_the_market_index_fits(self) -> None:
+        self.settings.index_provider = marketdata.FEED
+        self.addCleanup(market.set_monthly, {})
+        for category in marketdata.SERIES:
+            self.db.replace_index(category, marketdata.FEED,
+                                  [("2026-10-01", 14.0), ("2026-11-01", 15.0)])
+        marketdata.load_into_curve(self.db, self.settings)
+        self.check((1040, 640), (1360, 860))
+
     def test_two_shops_from_the_minimum_up(self) -> None:
         self.two_shops()
         self.check((1040, 640), (1160, 640), (1200, 700), (1280, 690), (1360, 860), (1700, 950))

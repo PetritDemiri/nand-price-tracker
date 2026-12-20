@@ -12,7 +12,9 @@ behind them, kept out of the legend, and read out with a "~" - and can be
 hidden altogether (set_backdrop_visible), as the dashboard does by default so
 the real lines are the subject. A backdrop of monthly prices has a ring on each
 month, which is all there is: the dashes only join them, and the readout names
-the month, and gives nothing further than half a month from one. Its dots are extra observations shown as
+the month, and gives nothing further than half a month from one. Where those
+prices are another product's, standing in, the months are diamonds instead, large
+enough to show around the rings of the line they repeat. Its dots are extra observations shown as
 points only. A series can also be thin: a detail beside the main lines - one
 shop's own index - drawn fine, in a pattern that is never the backdrop's dashes,
 and left out of the legend.
@@ -73,6 +75,8 @@ class Series:
     colour: Optional[str] = None
     backdrop: Sequence[Tuple[datetime, float]] = ()             # context, never data
     backdrop_monthly: bool = False                              # ... one price a month
+    backdrop_source: str = ""                                   # ... said in the readout
+    backdrop_stand_in: bool = False                             # ... for something else
     baseline: Optional[float] = None                            # percent mode's zero
     dots: Sequence[Tuple[datetime, float]] = ()                 # points-only extras
     thin: Optional[Sequence[float]] = None                      # a thin line's dash pattern
@@ -87,6 +91,8 @@ class _Prepared:
     bx: List[float] = field(default_factory=list)
     by: List[float] = field(default_factory=list)
     monthly: bool = False
+    source: str = ""
+    stand_in: bool = False
     dx: List[float] = field(default_factory=list)
     dy: List[float] = field(default_factory=list)
     baseline: Optional[float] = None
@@ -292,6 +298,8 @@ class PriceChart(QWidget):
                 bx=[epoch(p[0]) for p in s.backdrop],
                 by=[p[1] for p in s.backdrop],
                 monthly=s.backdrop_monthly,
+                source=s.backdrop_source,
+                stand_in=s.backdrop_stand_in,
                 dx=[epoch(p[0]) for p in s.dots],
                 dy=[p[1] for p in s.dots],
                 baseline=s.baseline,
@@ -334,11 +342,12 @@ class PriceChart(QWidget):
                 backdrop = self.plot.plot(
                     s.bx, self._scaled(s.by, ref),
                     pen=pg.mkPen(faded, width=1.0, style=Qt.DashLine),
-                    symbol="o" if s.monthly else None, symbolSize=6,
+                    symbol=("d" if s.stand_in else "o") if s.monthly else None,
+                    symbolSize=14 if s.stand_in else 6,
                     symbolPen=pg.mkPen(ring, width=1.2), symbolBrush=pg.mkBrush(panel),
                     autoDownsample=not s.monthly,
                 )
-                backdrop.setZValue(-5)
+                backdrop.setZValue(-6 if s.stand_in else -5)     # never over the real match
                 backdrop.setVisible(self._backdrop_visible)   # hidden: out of autorange too
                 self._curves[f"__model__{label}"] = backdrop
 
@@ -535,9 +544,15 @@ class PriceChart(QWidget):
             name = label if len(label) <= 34 else label[:33] + "\u2026"
             if near and s.stock[idx] is False:
                 shown += "  out of stock"
+            if not near:
+                about = [s.source + (" standing in" if s.stand_in else "")] if s.source else []
+                if s.monthly:
+                    month = datetime.fromtimestamp(at, tz=timezone.utc).strftime("%b %Y")
+                    about.append(month)
+                if about:
+                    shown += f"  ({', '.join(about)})"
             if s.monthly and not near:
-                month = datetime.fromtimestamp(at, tz=timezone.utc).strftime("%b %Y")
-                lines.append(f"{name}  {shown}  ({month})")
+                lines.append(f"{name}  {shown}")
                 continue
             lines.append(f"{name}  {shown}")
             # A real price is stamped to the minute; a model value is a day.
