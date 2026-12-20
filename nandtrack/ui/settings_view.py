@@ -158,6 +158,7 @@ class SettingsView(QWidget):
         self.threshold.setSuffix(" %")
         self.threshold.setValue(int(self.settings.notify_threshold_pct))
         self.threshold.valueChanged.connect(self._save)
+        self.threshold.setToolTip("What a new alert starts at; you can change it for each one")
         form.addRow("Default alert threshold", self.threshold)
         return box
 

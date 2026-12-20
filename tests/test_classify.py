@@ -182,9 +182,25 @@ NOT_PLACED = {
     "Memorie RAM serveri HPE 32GB, 2Rx8, PC5-6400B-R, Smart Kit": (IGNORED, "server memory"),
     "Memorie RAM Synology, 8GB DDR4 2666MHz ECC UDIMM": (IGNORED, "ECC memory"),
     "Memorie RAM Synology D4ES04-4G, 4GB DDR4 ECC SODIMM": (IGNORED, "ECC memory"),
-    # ... except gaming lines that print "ECC" for DDR5's on-die ECC: a reviewer decides.
+    "Memorie RAM Patriot DDR4 ECC, 32GB, 3200MHz, e zezë": (IGNORED, "ECC memory"),
+    "RAM Memorje Synology D4ER01-16G 16GB ECC për NAS": (IGNORED, "ECC memory"),
+    # ... except DDR5, whatever the maker: shops print "ECC" for the on-die ECC all
+    # DDR5 has, so a reviewer decides (2026-12-20).
     "Memorie RAM XPG LANCER BLADE RGB, 32GB DDR5, 2x16GB, ECC": (UNCLASSIFIED, "server or ECC"),
     "Modul i memories Patriot Viper Venom, 16GB DDR5, 6000 MHz ECC": (UNCLASSIFIED, "server or ECC"),
+    "RAM Memorje GOODRAM IRDM DDR5 8GB 6000MHz CL30 UDIMM 288-pin ECC, e zezë":
+        (UNCLASSIFIED, "server or ECC"),
+    "RAM Memorje Crucial CT16G56C46S5T, 16GB DDR5 5600MHz SO-DIMM ECC, e zezë":
+        (UNCLASSIFIED, "server or ECC"),
+    "Memorie RAM Dell 16GB DDR5, 5600 MT/s, UDIMM ECC, 1Rx8": (UNCLASSIFIED, "server or ECC"),
+    # No "DDR5", but 5600 MHz says it.
+    "RAM Memorje Micron, 16 GB, UDIMM ECC, 5600 MHz, CL46, 1.1 V, e gjelbër":
+        (UNCLASSIFIED, "server or ECC"),
+    # DDR5 that says it is for servers still goes, by word or by part number.
+    "Memorie operative Kingston 32GB, DDR5 ECC Reg, 5600MT/s, CL46, DIMM": (IGNORED, "server memory"),
+    "Memorie RAM serveri HPE 32GB DDR5 4800MHz, ECC Registered, Smart Memory":
+        (IGNORED, "server memory"),
+    "Memorie RAM Kingston KSM56E46BD8KM-32HA, DDR5, 32GB 5600MHz, ECC": (IGNORED, "server memory"),
     # DDR2/DDR3 boards with no chip: display cards of another era.
     "Kartelë grafike Matrox M9120, 512MB DDR2": (IGNORED, "old display card"),
     "Kartë grafike Biostar VA5825RQ82, DDR3, PCI Express, e zezë": (IGNORED, "old display card"),

@@ -26,7 +26,7 @@ class Settings:
     poll_minutes: int = 60               # 1..180
     currency: str = "EUR"
     notifications: bool = True
-    notify_threshold_pct: float = 2.0    # move since last notification
+    notify_threshold_pct: float = 2.0    # what a new alert starts at
     minimise_to_tray: bool = True
     # Start at Windows logon, minimised to the tray (see autostart.py). Off
     # until switched on in Settings.

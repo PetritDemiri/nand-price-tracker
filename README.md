@@ -125,7 +125,8 @@ alone**, never by the listing it came from, with rules kept as data in
   server memory and datacentre drives, which are priced on other contracts; NAS
   drives for home and small offices are kept;
 - anything else — a name that looks like RAM but names no DDR generation, an
-  SSD that doesn't say SATA or NVMe — is **never guessed at**.
+  SSD that doesn't say SATA or NVMe, DDR5 that says "ECC" (often just the on-die
+  ECC all DDR5 has) — is **never guessed at**.
   It is kept as *unclassified*, out of every figure, and listed under
   **To review** with the reason.
 
@@ -253,7 +254,7 @@ CSV exports, and is left out of "cheapest" everywhere. A pre-order counts as
 out of stock.
 
 Alerts: select one product, press *Alert me when this moves*, and set a
-percentage. It fires a Windows notification when the price moves that far from
+percentage; it starts at the default from Settings. It fires a Windows notification when the price moves that far from
 where it was when you set it, then re-arms from the new price — so a drifting
 price notifies you once per threshold crossed rather than once per poll. An
 alert on a delisted product is paused, shown as such in Settings, and picks up

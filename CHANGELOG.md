@@ -8,6 +8,14 @@
   between the count you read and the move.
 - **Removed "Keep checking while the window is minimised"**: it did nothing. The
   app kept checking with it on or off, and still does.
+- **DDR5 that says "ECC" goes to review** instead of being dropped, whatever the
+  maker. Shops print it for the on-die ECC all DDR5 has, so ordinary modules such
+  as GoodRam IRDM and ADATA Premier were vanishing unseen. Older ECC memory,
+  registered memory and known server part numbers stay out. This replaces a list
+  of gaming lines. DDR5 modules already set aside stay so until you bring them
+  back from the review list's Set aside view.
+- **The default alert threshold in Settings works**: a new alert starts at it. It
+  was saved but ignored, and every alert started at 5 %.
 - The GitHub build runs the tests first, so a release can't ship with one
   failing.
 

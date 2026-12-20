@@ -11,8 +11,9 @@
     "Since 2026-12-16 (the first real crawl's review list): server and ECC memory,",
     "SAS/SCSI/IDE drives and DDR2/DDR3-era cards are out of scope; parts are set",
     "aside by their own type noun ('Modul', 'Kit' and 'Set' only with the word after).",
-    "ECC skips the gaming lines that print 'ECC' for DDR5's on-die ECC (Lancer,",
-    "Viper Venom, XPOWER, ARES RGB, Crucial Pro): those stay for a reviewer.",
+    "ECC in a DDR5 name settles nothing (2026-12-20): shops print it for on-die ECC,",
+    "which every DDR5 module has, so those wait for a reviewer. Older memory has no",
+    "on-die ECC: there it means ECC memory. Speeds of 5600 MHz and up are DDR5.",
     "Separators vary: 'SO DIMM', 'R-DIMM', 'U DIMM' and CSODIMM/CUDIMM are all",
     "matched (2026-12-18); unicode hyphens are plain ones after normalise().",
     "A speed gives the generation when no DDR is named (1600 DDR3, 3200/3600 DDR4,",
@@ -41,7 +42,7 @@
       "out_of_scope": {"older (DDR3 or earlier) memory": "^(?!.*\\bddr\\s?[45]\\b).*\\b1600\\s?(mhz|mt/?s)\\b|\\bddr\\s?[123][a-z]?\\b|\\bddr,?\\s?(200|266|333|400)\\s?mhz\\b|\\bddr(200|266|333|400)\\b|\\b(184|200)[\\s-]?pin\\b",
                        "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash",
                        "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b|\\bksm\\d{2}[a-z]|\\bt5\\s+neo\\b|\\bzeta\\s+r5\\b|\\bf5-\\d{4}r\\d|\\bm(393|386|321|391|324|474|426)[a-z]{1,3}\\d|\\bmtc\\d+f\\d+s1r|\\bmta\\d+[a-z]{2,3}\\d+72|\\bhmaa?\\d{1,2}gr\\d|\\b[a-z]?\\d{5,6}-b21\\b",
-                       "ECC memory": "^(?!.*\\b(lancer|viper\\s+venom|xpower|ares\\s+rgb|crucial\\s+pro)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
+                       "ECC memory": "^(?!.*\\bddr\\s?5\\b)(?!(?!.*\\bddr\\s?\\d).*\\b(5[6-9]\\d\\d|[6-9]\\d{3})\\s?(mhz|mt/?s)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
                        "not memory (a RAID key or transceiver)": "\\b(vroc|sfp)\\b"}
     },
     "ram_sodimm": {
@@ -54,7 +55,7 @@
       "out_of_scope": {"older (DDR3 or earlier) memory": "^(?!.*\\bddr\\s?[45]\\b).*\\b1600\\s?(mhz|mt/?s)\\b|\\bddr\\s?[123][a-z]?\\b|\\bddr,?\\s?(200|266|333|400)\\s?mhz\\b|\\bddr(200|266|333|400)\\b|\\b(184|200)[\\s-]?pin\\b",
                        "a memory card": "\\bmicro\\s?sd|\\bsd(hc|xc)\\b|cfexpress|compact\\s?flash",
                        "server memory": "\\b(l?r-?dimm|registered|reg)\\b|\\bserver\\w*|\\bserveri\\w*|\\bservera\\b|\\bsmart\\s?(memory|kit)\\b|\\bthinksystem\\b|\\bpc[45]-\\d+\\w*-r\\b|\\bksm\\d{2}[a-z]|\\bt5\\s+neo\\b|\\bzeta\\s+r5\\b|\\bf5-\\d{4}r\\d|\\bm(393|386|321|391|324|474|426)[a-z]{1,3}\\d|\\bmtc\\d+f\\d+s1r|\\bmta\\d+[a-z]{2,3}\\d+72|\\bhmaa?\\d{1,2}gr\\d|\\b[a-z]?\\d{5,6}-b21\\b",
-                       "ECC memory": "^(?!.*\\b(lancer|viper\\s+venom|xpower|ares\\s+rgb|crucial\\s+pro)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
+                       "ECC memory": "^(?!.*\\bddr\\s?5\\b)(?!(?!.*\\bddr\\s?\\d).*\\b(5[6-9]\\d\\d|[6-9]\\d{3})\\s?(mhz|mt/?s)\\b).*(?<!non\\s)(?<!non-)(?<!on-die\\s)\\becc\\b",
                        "not memory (a RAID key or transceiver)": "\\b(vroc|sfp)\\b"}
     },
     "gpu": {

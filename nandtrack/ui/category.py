@@ -620,7 +620,7 @@ class CategoryView(QWidget):
             self, "Alert me when this moves",
             f"{stat.name}\nNotify when the price moves this far from "
             f"{self.settings.money(stat.current)}:",
-            5.0, 0.5, 90.0, 1,
+            self.settings.notify_threshold_pct, 0.5, 90.0, 1,
         )
         if not ok:
             return

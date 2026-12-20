@@ -14,6 +14,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
@@ -102,6 +103,21 @@ class FirstRunTests(ViewTest):
         crawl = self.db.start_crawl("gjirafa50", "weekly", iso(NOW), "{}")
         self.db.end_crawl(crawl, "done", True, iso(NOW), "{}")
         self.assertTrue(self.dashboard().first_run.isHidden())
+
+
+class AlertThresholdTests(ViewTest):
+    def test_a_new_alert_starts_at_the_threshold_from_settings(self) -> None:
+        pid = self.product("Memorie RAM Kingston FURY Beast, 16GB DDR5", "ram", 100.0)
+        view = CategoryView(self.db, self.settings, "ram")
+        view.refresh()
+        view.select_product(pid)
+        self.settings.notify_threshold_pct = 12.0     # changed while the view is open
+        with mock.patch("nandtrack.ui.category.QInputDialog.getDouble",
+                        side_effect=lambda *a: (a[3], True)) as dialog:     # accept as offered
+            view.alert_btn.click()
+        self.assertEqual(dialog.call_count, 1)
+        self.assertEqual([(a["product_id"], a["threshold"]) for a in self.db.alerts()],
+                         [(pid, 12.0)])
 
 
 class ReviewViewTests(ViewTest):
