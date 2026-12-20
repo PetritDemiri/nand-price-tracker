@@ -19,6 +19,10 @@
 - **Capacity sorts by size**, in every category and the watchlist, and **Price in To
   review by amount**. Both were compared as text: 128 GB came before 16 GB and
   1 TB before 512 GB, and €1,008.50 before €95.50.
+- **Drives show their real size**: a 1.92 TB drive said "1 TB". The capacity filter
+  has one entry per size; it listed "1 TB" four times.
+- Sorting by Since first seen or 7 days puts products whose change isn't known yet
+  at the bottom, in both directions, not among those at 0%.
 - Several selected products stay selected, and drawn, when a crawl refreshes the
   category. Only the last one did.
 - With "No longer listed" on, only the names of those products are in italics,

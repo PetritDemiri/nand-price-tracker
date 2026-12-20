@@ -1048,6 +1048,39 @@ class ProductTableTests(ViewTest):
                     self.view.table.sortByColumn(col, order)
                     self.assertEqual([s.id for s in self.view.model.rows], right)
 
+    def test_an_unknown_change_is_below_the_rest_either_way(self) -> None:
+        stat = self.view.model.rows[0]
+        changes = [None, -4.0, 0.0, None, 7.0]
+        rows = [replace(stat, id=i, since_first=c, week=c) for i, c in enumerate(changes)]
+        for col in (5, 6):
+            for order, right in ((Qt.AscendingOrder, [1, 2, 4, 0, 3]),
+                                 (Qt.DescendingOrder, [4, 2, 1, 0, 3])):
+                with self.subTest(column=self.view.model.headerData(col, Qt.Horizontal),
+                                  order=order):
+                    self.view.model.show(rows)
+                    self.view.table.sortByColumn(col, order)
+                    self.assertEqual([s.id for s in self.view.model.rows], right)
+
+    def test_drives_show_their_real_size_and_filter_by_it(self) -> None:
+        for gb in (2000, 1024, 960, 1920, 1000, 1020, 1600, 2050, 2048, 512, None):
+            self.product(f"SSD {gb}", "sata_ssd", 50.0, capacity_gb=gb)
+        view = CategoryView(self.db, self.settings, "sata_ssd")
+        view.refresh()
+        view.table.sortByColumn(3, Qt.AscendingOrder)
+
+        def shown(col: int) -> list:
+            return [cell(view.table, r, col) for r in range(view.model.rowCount())]
+        self.assertEqual(shown(3), ["\u2014", "512 GB", "960 GB", "1 TB", "1.02 TB", "1.02 TB",
+                                    "1.6 TB", "1.92 TB", "2 TB", "2.05 TB", "2.05 TB"])
+        entries = [view.capacity.itemText(i) for i in range(view.capacity.count())]
+        self.assertEqual(entries, ["Any capacity", "512 GB", "960 GB", "1 TB", "1.02 TB",
+                                   "1.6 TB", "1.92 TB", "2 TB", "2.05 TB"])
+        view.capacity.setCurrentIndex(entries.index("1.02 TB"))
+        self.assertEqual(shown(1), ["SSD 1020", "SSD 1024"])
+        view.refresh()
+        self.assertEqual(view.capacity.currentText(), "1.02 TB", "the choice outlives a refresh")
+        self.assertEqual(shown(1), ["SSD 1020", "SSD 1024"])
+
     def test_the_selection_stays_on_its_products(self) -> None:
         picked = {self.ids[0], self.ids[2]}
         self.view._select_ids(picked)

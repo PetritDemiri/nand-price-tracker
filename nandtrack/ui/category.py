@@ -51,6 +51,12 @@ def kind_of(stat: ProductStat, gpu_models: dict) -> str:
     return stat.form_factor
 
 
+def capacity_label(gb: int) -> str:
+    """"512 GB", "1.92 TB": decimal, as drives are sold. 1,020 and 1,024 GB are one
+    size in two shops' spelling, and both read 1.02 TB."""
+    return f"{gb} GB" if gb < 1000 else f"{round(gb / 1000, 2):g} TB"
+
+
 class CategoryView(QWidget):
     """Used for the four categories and, with category=None, for the watchlist."""
 
@@ -328,11 +334,10 @@ class CategoryView(QWidget):
                      else (getattr(s, key) for s in self._stats))
             values = sorted({v for v in found if v},
                             key=lambda v: (isinstance(v, str), v))
+            if key == "capacity_gb":             # by label: smallest first, each once
+                values = list(dict.fromkeys(map(capacity_label, values)))
             for value in values:
-                label = f"{value // 1000} TB" if key == "capacity_gb" and value >= 1000 else \
-                    (f"{value} GB" if key == "capacity_gb" else
-                     scrape.shop_name(value) if key == "shop" else str(value))
-                combo.addItem(label, value)
+                combo.addItem(scrape.shop_name(value) if key == "shop" else str(value), value)
             index = combo.findData(current)
             combo.setCurrentIndex(index if index >= 0 else 0)
             combo.blockSignals(False)
@@ -353,7 +358,8 @@ class CategoryView(QWidget):
             if (not text or text in s.name.lower() or text in s.interface.lower())
             and (shop is None or s.shop == shop)
             and (brand is None or s.brand == brand)
-            and (capacity is None or s.capacity_gb == capacity)
+            and (capacity is None or
+                 (s.capacity_gb and capacity_label(s.capacity_gb) == capacity))
             and (form is None or self._kinds.get(s.id) == form)
             and (not watch_only or s.watched)
         ]
@@ -646,10 +652,7 @@ class ProductModel(QAbstractTableModel):
         if col == 2:
             return scrape.shop_name(s.shop) or "\u2014"
         if col == 3:
-            if not s.capacity_gb:
-                return "\u2014"
-            return (f"{s.capacity_gb // 1000} TB" if s.capacity_gb >= 1000
-                    else f"{s.capacity_gb} GB")
+            return capacity_label(s.capacity_gb) if s.capacity_gb else "\u2014"
         if col == 4:
             # Out of stock: kept and shown, never hidden, just not buyable right now.
             mark = f"{OUT_OF_STOCK_MARK} " if s.in_stock is False else ""
@@ -731,7 +734,8 @@ class ProductModel(QAbstractTableModel):
     # -- order --------------------------------------------------------------
     def _sorted(self, rows: List[ProductStat]) -> List[ProductStat]:
         """Sizes, prices and changes by number; the rest by what the cell says,
-        compared as Windows sorts names: whatever the case, "ë" beside "e"."""
+        compared as Windows sorts names: whatever the case, "ë" beside "e".
+        A change not known yet is no 0%: it goes below the rest either way."""
         col, order = self._order
         number = {3: "capacity_gb", 4: "current", 5: "since_first", 6: "week",
                   7: "peak"}.get(col)
@@ -748,7 +752,10 @@ class ProductModel(QAbstractTableModel):
 
             def key(s):
                 return rank[self.text(s, col)]
-        return sorted(rows, key=key, reverse=order == Qt.DescendingOrder)
+        rows = sorted(rows, key=key, reverse=order == Qt.DescendingOrder)
+        if col in (5, 6):
+            rows.sort(key=lambda s: getattr(s, number) is None)
+        return rows
 
     def sort(self, column: int, order=Qt.AscendingOrder) -> None:
         self._order = (column, order)
