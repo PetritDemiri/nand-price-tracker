@@ -123,20 +123,20 @@ def _interp(anchors: Sequence[Tuple[date, float]], day: date) -> float:
     return anchors[-1][1]
 
 
-# One price a month from outside, where marketdata has one for the category. It
-# is drawn in place of the modelled curve, never mixed into it. Empty means the
+# One price a month from outside, by what the series holds (marketdata.SERIES). It
+# is drawn in place of a modelled curve, never mixed into it. Empty means the
 # anchors are all there is, which is the offline case.
 _MONTHLY: Dict[str, List[Tuple[date, float]]] = {}
 
 
 def set_monthly(series: Dict[str, List[Tuple[date, float]]]) -> None:
-    """category -> (first day of the month, price). Pass {} for the anchors."""
+    """What it holds -> (first day of the month, price). Pass {} for the anchors."""
     global _MONTHLY
     _MONTHLY = {k: sorted(v) for k, v in series.items() if v}
 
 
-def monthly(category: str) -> List[Tuple[date, float]]:
-    return _MONTHLY.get(model_category(category), [])
+def monthly(holds: str) -> List[Tuple[date, float]]:
+    return _MONTHLY.get(holds, [])
 
 
 def category_index(category: str, day: date) -> float:

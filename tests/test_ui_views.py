@@ -180,23 +180,23 @@ class SettingsTakeEffectTests(ViewTest):
 
     def test_market_index_off_drops_a_fetched_curve(self) -> None:
         self.addCleanup(market.set_monthly, {})
-        for category in marketdata.SERIES:
-            self.db.replace_index(category, marketdata.FEED,
+        for holds in marketdata.SERIES:
+            self.db.replace_index(holds, marketdata.FEED,
                                   [("2026-10-01", 14.0), ("2026-11-01", 15.0)])
         self.settings.index_provider = marketdata.FEED
         marketdata.load_into_curve(self.db, self.settings)
         view = SettingsView(self.db, self.settings)
-        fetched = market.monthly("ram")
+        fetched = market.monthly("DDR5")
         self.assertEqual(len(fetched), 2)
 
         view.index_provider.setCurrentIndex(view.index_provider.findData("off"))
-        self.assertEqual(market.monthly("ram"), [])
+        self.assertEqual(market.monthly("DDR5"), [])
         marketdata.load_into_curve(self.db, self.settings)          # the next start
-        self.assertEqual(market.monthly("ram"), [])
+        self.assertEqual(market.monthly("DDR5"), [])
 
         with mock.patch.object(marketdata, "fetch", side_effect=AssertionError):
             view.index_provider.setCurrentIndex(view.index_provider.findData(marketdata.FEED))
-        self.assertEqual(market.monthly("ram"), fetched)
+        self.assertEqual(market.monthly("DDR5"), fetched)
 
     def test_charts_open_in_applies_without_a_restart(self) -> None:
         view, page = CategoryView(self.db, self.settings, "ram"), SettingsView(self.db, self.settings)
@@ -820,8 +820,8 @@ class SmallWindowTests(WindowTest):
     def test_the_caption_of_the_market_index_fits(self) -> None:
         self.settings.index_provider = marketdata.FEED
         self.addCleanup(market.set_monthly, {})
-        for category in marketdata.SERIES:
-            self.db.replace_index(category, marketdata.FEED,
+        for holds in marketdata.SERIES:
+            self.db.replace_index(holds, marketdata.FEED,
                                   [("2026-10-01", 14.0), ("2026-11-01", 15.0)])
         marketdata.load_into_curve(self.db, self.settings)
         self.check((1040, 640), (1360, 860))

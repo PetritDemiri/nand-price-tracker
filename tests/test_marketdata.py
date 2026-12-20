@@ -48,10 +48,13 @@ ROWS = """\
 2026-10-01,DRAM,DDR5 (Keepa),usd_per_gb,14.061,USD/GB,keepa,190,Kit,Cheapest,32.0,450,DDR5
 2026-10-01,NAND,NAND cheapest (Keepa),usd_per_gb,0.093,USD/GB,keepa,119,SSD,Cheapest,1000,93,
 2026-11-01,DRAM,DDR5 (Keepa),usd_per_gb,15.202,USD/GB,keepa,101,Kit,Cheapest,32.0,486.47,DDR5
+2026-10-01,DRAM,DDR4 (Keepa),usd_per_gb,6.249,USD/GB,keepa,174,Kit,Cheapest,32.0,200,DDR4
+2026-11-01,DRAM,DDR4 (Keepa),usd_per_gb,6.451,USD/GB,keepa,77,Kit,Cheapest,32.0,206.44,DDR4
 2026-11-01,DRAM,DRAM cheapest (Keepa),usd_per_gb,4.175,USD/GB,keepa,198,DDR3 server,Cheapest,16.0,66.8,DDR3
 2026-11-01,NAND,NAND cheapest (Keepa),usd_per_gb,0.072,USD/GB,keepa,146,SSD,Cheapest,1000,72,"""
 FILE = HEADER + "\n" + ROWS + "\n"
 DDR5 = [("2025-09-01", 2.177), ("2026-10-01", 14.061), ("2026-11-01", 15.202)]
+DDR4 = [("2025-09-01", 2.116), ("2026-10-01", 6.249), ("2026-11-01", 6.451)]
 NAND = [("2025-09-01", 0.046), ("2026-10-01", 0.093), ("2026-11-01", 0.072)]
 
 
@@ -62,7 +65,7 @@ def answer(body: str = FILE, status: int = 200) -> mock.Mock:
 class ReadFileTests(unittest.TestCase):
     def test_it_picks_the_dollars_per_gb_series(self) -> None:
         points, problems = marketdata.read_file(FILE)
-        self.assertEqual(points, {"ram": DDR5, "nvme_ssd": NAND, "sata_ssd": NAND})
+        self.assertEqual(points, {"DDR5": DDR5, "DDR4": DDR4, "NVMe": NAND})
         self.assertEqual(problems, [])
 
     def test_columns_are_found_by_name(self) -> None:
@@ -76,7 +79,7 @@ class ReadFileTests(unittest.TestCase):
     def test_other_measures_of_a_series_are_not_prices(self) -> None:
         more = FILE + ("2026-11-01,DRAM,DDR5 (Keepa),percent_share,55,%,keepa,1,,,,,\n"
                        "2026-11-01,DRAM,DDR5 (Keepa),usd_per_gb,13,EUR/GB,keepa,1,,,,,\n")
-        self.assertEqual(marketdata.read_file(more)[0]["ram"], DDR5)
+        self.assertEqual(marketdata.read_file(more)[0]["DDR5"], DDR5)
 
     def test_a_file_of_another_shape_is_refused_by_name(self) -> None:
         for body, named in (("<!DOCTYPE html>\n<html>moved</html>", "date"), ("", "date"),
@@ -89,17 +92,17 @@ class ReadFileTests(unittest.TestCase):
 
     def test_one_lost_series_costs_only_itself(self) -> None:
         points, problems = marketdata.read_file(FILE.replace("DDR5 (Keepa)", "DDR5"))
-        self.assertEqual(sorted(points), ["nvme_ssd", "sata_ssd"])
+        self.assertEqual(sorted(points), ["DDR4", "NVMe"])
         self.assertEqual(problems, ["The file has no \u201cDDR5 (Keepa)\u201d series any more"])
 
     def test_a_series_in_another_unit_is_not_used(self) -> None:
         points, problems = marketdata.read_file(FILE.replace("USD/GB", "USD/Gb"))
-        self.assertEqual((points, len(problems)), ({}, 2))
+        self.assertEqual((points, len(problems)), ({}, 3))
 
     def test_two_prices_for_a_month_are_not_guessed_between(self) -> None:
         points, problems = marketdata.read_file(
             FILE + "2026-11-15,DRAM,DDR5 (Keepa),usd_per_gb,16,USD/GB,keepa,9,,,,,\n")
-        self.assertNotIn("ram", points)
+        self.assertNotIn("DDR5", points)
         self.assertIn("more than one price for Nov 2026", problems[0])
 
     def test_unreadable_rows_are_left_out(self) -> None:
@@ -108,7 +111,7 @@ class ReadFileTests(unittest.TestCase):
                                          ("2026-12-01", "nan"), ("2026-12-01", "0"),
                                          ("2026-12-01", "-3"), ("soon", "4")))
         self.assertEqual(marketdata.read_file(FILE + bad + "2026-12-01,DRAM,DDR5 (Keepa)")[0]
-                         ["ram"], DDR5)
+                         ["DDR5"], DDR5)
 
 
 class DatabaseTest(unittest.TestCase):
@@ -118,6 +121,18 @@ class DatabaseTest(unittest.TestCase):
         self.addCleanup(market.set_monthly, {})
         market.set_monthly({})
         self.settings = Settings(index_provider="stanford")
+
+    def listings(self, category: str, **kinds: int) -> None:
+        """So many listings of each kind: DDR5=3, DDR4=2, other=1."""
+        for kind, n in kinds.items():
+            for _ in range(n):
+                self._ids = getattr(self, "_ids", 0) + 1
+                self.db.add_discovered({
+                    "shop": "gjirafa50", "shop_id": str(self._ids), "sku": f"g:{self._ids}",
+                    "name": f"Memorie {self._ids}", "url": "", "category": category, "brand": "",
+                    "capacity_gb": 16, "form_factor": "",
+                    "interface": "CL36" if kind == "other" else f"{kind}-5600",
+                    "review_reason": None, "seen": "2026-12-16T00:00:00+00:00"})
 
     def refresh(self, **get) -> bool:
         with mock.patch("requests.get", **get) as self.get:
@@ -130,15 +145,14 @@ class RefreshTests(DatabaseTest):
     def test_it_is_fetched_once_for_all_categories(self) -> None:
         self.assertTrue(self.refresh(return_value=answer()))
         self.assertEqual([c.args for c in self.get.call_args_list], [(INDEX_URL,)])
-        self.assertEqual([m for m, _ in market.monthly("ram")],
+        self.assertEqual([m for m, _ in market.monthly("DDR5")],
                          [date(2025, 9, 1), date(2026, 10, 1), date(2026, 11, 1)])
-        self.assertEqual(market.monthly("ram_sodimm"), market.monthly("ram"))
         self.assertEqual(market.monthly("gpu"), [])
         self.assertIn("to Nov 2026", marketdata.status(self.db, self.settings))
 
     def test_whatever_goes_wrong_the_last_good_copy_stays_and_says_why(self) -> None:
         self.refresh(return_value=answer())
-        before = {c: market.monthly(c) for c in marketdata.SERIES}
+        before = {s: market.monthly(s) for s in marketdata.SERIES}
         for get, why in (({"side_effect": self.OFFLINE}, "no internet connection"),
                          ({"side_effect": requests.Timeout()}, "did not answer in time"),
                          ({"side_effect": requests.ConnectionError()}, "could not be reached"),
@@ -150,7 +164,7 @@ class RefreshTests(DatabaseTest):
             with self.subTest(why=why):
                 self.assertFalse(self.refresh(**get))
                 marketdata.load_into_curve(self.db, self.settings)       # the next start
-                self.assertEqual({c: market.monthly(c) for c in marketdata.SERIES}, before)
+                self.assertEqual({s: market.monthly(s) for s in marketdata.SERIES}, before)
                 text = marketdata.status(self.db, self.settings)
                 self.assertIn(why, text)
                 self.assertIn("keeps the last good copy, which runs to Nov 2026", text)
@@ -160,7 +174,7 @@ class RefreshTests(DatabaseTest):
     def test_with_no_copy_the_shipped_curve_stands_and_the_reason_shows(self) -> None:
         self.refresh(side_effect=requests.Timeout())
         stat = analytics.category_stats(self.db)[0]
-        self.assertFalse(stat.context_monthly)
+        self.assertEqual(stat.context_source, "")
         self.assertGreater(len(stat.context), 400)
         self.assertRegex(marketdata.status(self.db, self.settings),
                          "did not answer in time.*shows the shipped model")
@@ -170,20 +184,20 @@ class RefreshTests(DatabaseTest):
         later = FILE.replace("DDR5 (Keepa)", "DDR5") + \
             "2026-12-01,NAND,NAND cheapest (Keepa),usd_per_gb,0.08,USD/GB,keepa,9,,,,,\n"
         self.assertTrue(self.refresh(return_value=answer(later)))
-        self.assertEqual((len(market.monthly("ram")), len(market.monthly("nvme_ssd"))), (3, 4))
+        self.assertEqual((len(market.monthly("DDR5")), len(market.monthly("NVMe"))), (3, 4))
         self.assertIn("DDR5 (Keepa)", marketdata.status(self.db, self.settings))
 
     def test_a_month_taken_out_of_the_file_goes(self) -> None:
         self.refresh(return_value=answer())
         self.refresh(return_value=answer(FILE.replace("2026-10-01,DRAM", "2023-10-01,DRAM")))
-        self.assertEqual(len(market.monthly("ram")), 2)
+        self.assertEqual(len(market.monthly("DDR5")), 2)
 
 
 class MonthlyContextTests(DatabaseTest):
     def test_a_point_a_month_and_nothing_between_or_after(self) -> None:
         self.refresh(return_value=answer())
         start = datetime(2026, 12, 16, tzinfo=timezone.utc)
-        points = analytics.monthly_context("ram", start)
+        points = analytics.monthly_context("DDR5", start)
         self.assertEqual([when.strftime("%Y-%m") for when, _ in points],
                          ["2025-09", "2026-10", "2026-11"])
         self.assertAlmostEqual(points[-1][1], 100.0)       # the last month before the start
@@ -191,9 +205,9 @@ class MonthlyContextTests(DatabaseTest):
 
     def test_it_is_100_in_the_month_the_index_starts(self) -> None:
         self.refresh(return_value=answer())
-        points = analytics.monthly_context("ram", datetime(2026, 10, 3, tzinfo=timezone.utc))
+        points = analytics.monthly_context("DDR5", datetime(2026, 10, 3, tzinfo=timezone.utc))
         self.assertAlmostEqual(points[1][1], 100.0)
-        early = analytics.monthly_context("ram", datetime(2025, 1, 3, tzinfo=timezone.utc))
+        early = analytics.monthly_context("DDR5", datetime(2025, 1, 3, tzinfo=timezone.utc))
         self.assertAlmostEqual(early[0][1], 100.0)
 
 
@@ -271,7 +285,7 @@ class SettingsPageTests(QtTest):
         self.assertEqual(page.index_status.text(), "Fetching\u2026")
         self.wait(lambda: not page._fetching_index)
         self.assertIn("to Nov 2026", page.index_status.text())
-        self.assertEqual(len(market.monthly("ram")), 3)
+        self.assertEqual(len(market.monthly("DDR5")), 3)
         self.assertEqual(self.get.call_count, 1)
 
     def test_a_failure_says_why_at_once(self) -> None:
@@ -331,6 +345,15 @@ class BackgroundFetchTests(QtTest):
         self.assertEqual(self.rounds(worker, 3, return_value=answer("", 500)), 1)
         self.assertEqual(len(self.changed), 1)
 
+    def test_a_series_never_asked_for_is_fetched_without_waiting(self) -> None:
+        worker = self.worker()
+        self.rounds(worker, 1, return_value=answer())
+        self.db.replace_index("DDR4", marketdata.FEED, [])       # as after an update
+        self.assertEqual(self.rounds(worker, 3, return_value=answer()), 1)
+        self.db.replace_index("DDR4", marketdata.FEED, [])
+        lost = answer(FILE.replace("DDR4 (Keepa)", "DDR4"))      # asked for, and not there
+        self.assertEqual(self.rounds(worker, 3, return_value=lost), 1)
+
     def test_offline_is_tried_again_next_round(self) -> None:
         self.assertEqual(self.rounds(self.worker(), 3, side_effect=RefreshTests.OFFLINE), 3)
 
@@ -371,14 +394,18 @@ class MonthlyChartTests(QtTest):
 
     def test_the_dashboard_says_what_the_rings_are(self) -> None:
         self.refresh(return_value=answer())
+        self.listings("ram", DDR5=6, DDR4=3, other=1)
+        self.listings("ram_sodimm", DDR5=1, DDR4=3)
         dash = Dashboard(self.db, self.settings)
         self.addCleanup(dash.deleteLater)
         dash.refresh()
         note = dash.legend_note.text()
         for words in ("to Nov 2026, from Stanford", "in dollars",
-                      "Rings: Desktop RAM from its DDR5 series and NVMe SSDs from its NVMe series.",
-                      "stand-ins, not a match: Laptop RAM: DDR5 prices, though much laptop memory "
-                      "is DDR4; SATA SSDs: NVMe prices, as the file has no SATA drives.",
+                      "Rings: Desktop RAM, DDR5 prices; 60% of these listings are DDR5. "
+                      "Laptop RAM, DDR4 prices; 75% of these listings are DDR4. "
+                      "NVMe SSDs, NVMe prices. Diamonds",
+                      "a stand-in, not a match: SATA SSDs, NVMe prices, as the file has no SATA "
+                      "drives.",
                       "Graphics cards: no prices from the file, so a dashed line modelled"):
             self.assertIn(words, note)
         monthly = {label: s.monthly for label, s in dash.chart._series.items()}
@@ -387,12 +414,11 @@ class MonthlyChartTests(QtTest):
         marks = {k[9:]: (c.opts["symbol"], c.opts["symbolSize"], c.zValue())
                  for k, c in dash.chart._curves.items() if k.startswith("__model__")}
         self.assertEqual({label: mark[0] for label, mark in marks.items()},
-                         {"Desktop RAM": "o", "Laptop RAM": "d", "Graphics cards": None,
+                         {"Desktop RAM": "o", "Laptop RAM": "o", "Graphics cards": None,
                           "SATA SSDs": "d", "NVMe SSDs": "o"})
         # On the same points as the line it repeats: it must show around its rings.
-        for stand_in, match in (("Laptop RAM", "Desktop RAM"), ("SATA SSDs", "NVMe SSDs")):
-            self.assertGreater(marks[stand_in][1], 2 * marks[match][1])
-            self.assertLess(marks[stand_in][2], marks[match][2])
+        self.assertGreater(marks["SATA SSDs"][1], 2 * marks["NVMe SSDs"][1])
+        self.assertLess(marks["SATA SSDs"][2], marks["NVMe SSDs"][2])
 
         dash.resize(1200, 900)
         dash.show()
@@ -400,7 +426,7 @@ class MonthlyChartTests(QtTest):
         self.app.processEvents()
         said = self.readout(dash.chart, datetime(2026, 10, 15, tzinfo=timezone.utc))
         for label, source in (("Desktop RAM", "(DDR5, Oct 2026)"),
-                              ("Laptop RAM", "(DDR5 standing in, Oct 2026)"),
+                              ("Laptop RAM", "(DDR4, Oct 2026)"),
                               ("Graphics cards", "(modelled)"),
                               ("SATA SSDs", "(NVMe standing in, Oct 2026)"),
                               ("NVMe SSDs", "(NVMe, Oct 2026)")):
@@ -412,9 +438,45 @@ class MonthlyChartTests(QtTest):
         dash = Dashboard(self.db, self.settings)
         self.addCleanup(dash.deleteLater)
         dash.refresh()
-        self.assertIn("Laptop RAM has no model of its own and repeats Desktop RAM\u2019s.",
+        self.assertIn("The model has no Laptop RAM of its own and uses Desktop RAM\u2019s.",
                       dash.legend_note.text())
         self.assertNotIn("iamond", dash.legend_note.text())
+
+    def caption(self, **listings: dict) -> str:
+        for category, kinds in listings.items():
+            self.listings(category, **kinds)
+        self.refresh(return_value=answer())
+        dash = Dashboard(self.db, self.settings)
+        self.addCleanup(dash.deleteLater)
+        dash.refresh()
+        self.drawn = {c.key: c.context for c in dash._cats}
+        return dash.legend_note.text()
+
+    def test_memory_follows_what_most_of_its_listings_are(self) -> None:
+        note = self.caption(ram={"DDR5": 1, "DDR4": 4}, ram_sodimm={"DDR5": 4, "DDR4": 1})
+        self.assertIn("Desktop RAM, DDR4 prices; 80% of these listings are DDR4.", note)
+        self.assertIn("Laptop RAM, DDR5 prices; 80% of these listings are DDR5.", note)
+        self.assertAlmostEqual(self.drawn["ram"][0][1], 2.116 / 6.451 * 100)
+        self.assertAlmostEqual(self.drawn["ram_sodimm"][0][1], 2.177 / 15.202 * 100)
+
+    def test_a_near_even_split_is_said(self) -> None:
+        note = self.caption(ram={"DDR5": 10, "DDR4": 11, "other": 1},
+                            ram_sodimm={"DDR5": 9, "DDR4": 11})
+        self.assertIn("Desktop RAM, DDR4 prices, but the listings are split almost evenly: "
+                      "50% DDR4 and 45% DDR5.", note)
+        self.assertIn("Laptop RAM, DDR4 prices; 55% of these listings are DDR4.", note)
+        self.assertIn("Desktop RAM and Laptop RAM are drawn over each other.", note)
+
+    def test_with_no_listings_no_share_is_claimed(self) -> None:
+        note = self.caption()
+        self.assertIn("Desktop RAM, DDR5 prices. Laptop RAM, DDR5 prices.", note)
+        self.assertNotIn("%", note)
+
+    def test_losing_its_series_does_not_switch_a_category_to_the_other(self) -> None:
+        self.listings("ram_sodimm", DDR4=3)
+        self.refresh(return_value=answer(FILE.replace("DDR4 (Keepa)", "DDR4")))
+        stats = {c.key: c.context_source for c in analytics.category_stats(self.db)}
+        self.assertEqual((stats["ram"], stats["ram_sodimm"]), ("DDR5", ""))
 
     def test_a_series_the_file_lost_is_not_credited_to_it(self) -> None:
         self.refresh(return_value=answer(FILE.replace("DDR5 (Keepa)", "DDR5")))
@@ -422,7 +484,7 @@ class MonthlyChartTests(QtTest):
         self.addCleanup(dash.deleteLater)
         dash.refresh()
         note = dash.legend_note.text()
-        self.assertIn("Rings: NVMe SSDs from its NVMe series.", note)
+        self.assertIn("Rings: NVMe SSDs, NVMe prices.", note)
         self.assertIn("Desktop RAM, Laptop RAM and Graphics cards: no prices from the file", note)
         self.assertNotIn("DDR5", note)
 

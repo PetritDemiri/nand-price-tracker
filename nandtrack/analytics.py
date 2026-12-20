@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from . import classify, market
+from . import classify, market, marketdata
 from .catalog import CATEGORIES, CATEGORY_ORDER
 from .db import Database, parse_iso
 from .market import BASELINE_DATE
@@ -368,13 +368,20 @@ def index_change(points: Sequence[IndexPoint], days: int) -> Optional[float]:
     return pct(last.value, earlier[-1].value) if earlier else None
 
 
-def monthly_context(category: str, rebase_on: Optional[datetime] = None
+def generation_shares(stats: Sequence["ProductStat"]) -> Dict[str, float]:
+    """What share of the listings is each memory generation. Out of all of them: a
+    name that doesn't say leaves the shares short of 1."""
+    counts = {g: sum(s.interface.startswith(g) for s in stats) for g in ("DDR5", "DDR4")}
+    return {g: n / len(stats) for g, n in counts.items()} if stats else {}
+
+
+def monthly_context(holds: str, rebase_on: Optional[datetime] = None
                     ) -> List[Tuple[datetime, float]]:
-    """The category's outside prices, one point a month, as 100 in the month the
+    """A series of outside prices, one point a month, as 100 in the month the
     real index starts - or in the last month there is, when they don't reach it.
     Empty when there are none. A price is for its whole month, so it stands in
     the middle of it. Context for the chart; never a figure."""
-    months = market.monthly(category)
+    months = market.monthly(holds)
     if not months:
         return []
     start = (rebase_on or _now()).date()
@@ -415,7 +422,8 @@ class CategoryStat:
     week: Optional[float] = None     # real index over 7 days
     since_start: Optional[float] = None   # real index since it started
     context: List[Tuple[datetime, float]] = field(default_factory=list)   # never a figure
-    context_monthly: bool = False    # outside prices, one a month; else the modelled curve
+    context_source: str = ""         # what the outside prices drawn are of; "": modelled
+    shares: Dict[str, float] = field(default_factory=dict)    # memory: DDR5 and DDR4 listings
 
     @property
     def started(self) -> Optional[datetime]:
@@ -439,7 +447,9 @@ def category_stats(db: Database, products: Optional[Sequence[ProductStat]] = Non
         by_shop = indexes[key]
         index = combine_indexes(by_shop)
         started = index[0].when if index else None
-        monthly = monthly_context(key, started)
+        shares = generation_shares(stats)
+        source = marketdata.choose(key, shares)
+        monthly = monthly_context(source, started)
         out.append(CategoryStat(
             key=key, label=meta["label"], colour=meta["colour"], blurb=meta["blurb"],
             listed=len(stats),
@@ -453,7 +463,8 @@ def category_stats(db: Database, products: Optional[Sequence[ProductStat]] = Non
             week=index_change(index, 7),
             since_start=pct(index[-1].value, index[0].value) if len(index) > 1 else None,
             context=monthly or modelled_context(key, started),
-            context_monthly=bool(monthly),
+            context_source=source if monthly else "",
+            shares=shares,
         ))
     return out
 

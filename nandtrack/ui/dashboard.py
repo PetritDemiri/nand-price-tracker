@@ -42,6 +42,24 @@ def _names(names) -> str:
     return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else "".join(names)
 
 
+# Two generations closer than this, in shares of the listings, are an even split.
+NEARLY_EVEN = 0.10
+
+
+def _match(stat) -> str:
+    """The prices a category is drawn with, and how many of its listings they fit."""
+    source, prices = stat.context_source, f"{stat.context_source} prices"
+    if source not in stat.shares:
+        return prices
+    share = stat.shares[source]
+    other, rest = max(((g, s) for g, s in stat.shares.items() if g != source),
+                      key=lambda pair: pair[1])
+    if share - rest < NEARLY_EVEN:
+        return (f"{prices}, but the listings are split almost evenly: {share:.0%} {source} "
+                f"and {rest:.0%} {other}")
+    return f"{prices}; {share:.0%} of these listings are {source}"
+
+
 class Dashboard(QWidget):
     open_category = Signal(str)
     open_product = Signal(int)
@@ -348,11 +366,10 @@ class Dashboard(QWidget):
         for: each shop's own. Dashed, behind: the context - outside prices by the
         month, or the modelled curve - rebased to when the index starts."""
         series = [Series(stat.label, [(p.when, p.value) for p in stat.index], stat.colour,
-                         backdrop=stat.context, backdrop_monthly=stat.context_monthly,
-                         backdrop_source=(marketdata.holds(stat.key) if stat.context_monthly
-                                          else "modelled"),
-                         backdrop_stand_in=(stat.context_monthly
-                                            and stat.key in marketdata.STAND_INS))
+                         backdrop=stat.context, backdrop_monthly=bool(stat.context_source),
+                         backdrop_source=stat.context_source or "modelled",
+                         backdrop_stand_in=bool(stat.context_source)
+                         and stat.key in marketdata.STAND_INS)
                   for stat in self._cats]
         for i, (key, btn) in enumerate(self._shop_buttons.items()):
             if btn.isChecked() and len(self._indexed) > 1:
@@ -435,12 +452,12 @@ class Dashboard(QWidget):
         self._show_note()
 
     def _context_note(self, cats) -> str:
-        """Which series each category's dashed line comes from, and which of them
-        stand in for something the series doesn't hold."""
-        monthly = [c for c in cats if c.context_monthly]
-        modelled = [c for c in cats if not c.context_monthly]
+        """Which series each category's dashed line comes from, how many of its
+        listings that series is, and which one only stands in."""
+        monthly = [c for c in cats if c.context_source]
+        modelled = [c for c in cats if not c.context_source]
         # Drawn with another category's curve, for want of one of its own.
-        borrowed = " ".join(f"{c.label} has no model of its own and repeats "
+        borrowed = " ".join(f"The model has no {c.label} of its own and uses "
                             f"{CATEGORIES[MODEL_OF[c.key]]['label']}\u2019s."
                             for c in modelled if c.key in MODEL_OF)
         if not monthly:
@@ -452,16 +469,20 @@ class Dashboard(QWidget):
                 note += " The market index has brought no prices yet: Settings says why."
             return note
         last = max(c.context[-1][0] for c in monthly)
-        own = [f"{c.label} from its {marketdata.holds(c.key)} series"
-               for c in monthly if c.key not in marketdata.STAND_INS]
-        stand_ins = [f"{c.label}: {marketdata.holds(c.key)} prices, {marketdata.STAND_INS[c.key]}"
-                     for c in monthly if c.key in marketdata.STAND_INS]
+        own = [c for c in monthly if c.key not in marketdata.STAND_INS]
+        stand_ins = [c for c in monthly if c.key in marketdata.STAND_INS]
         note = ("Monthly marks are the cheapest price per GB on Amazon, in dollars, to "
                 f"{last:%b %Y}, from {marketdata.FEED_NAME}.")
         if own:
-            note += f" Rings: {_names(own)}."
+            note += " Rings: " + " ".join(f"{c.label}, {_match(c)}." for c in own)
+        for source in dict.fromkeys(c.context_source for c in own):
+            same = [c.label for c in own if c.context_source == source]
+            if len(same) > 1:
+                note += f" {_names(same)} are drawn over each other."
         if stand_ins:
-            note += f" Diamonds are stand-ins, not a match: {'; '.join(stand_ins)}."
+            note += " Diamonds are a stand-in, not a match: " + " ".join(
+                f"{c.label}, {c.context_source} prices, {marketdata.STAND_INS[c.key]}."
+                for c in stand_ins)
         if modelled:
             note += (f" {_names(c.label for c in modelled)}: no prices from the file, so a dashed "
                      f"line modelled from published contract pricing. {borrowed}").rstrip()

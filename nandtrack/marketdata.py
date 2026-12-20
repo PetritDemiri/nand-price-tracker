@@ -25,32 +25,33 @@ import csv
 import io
 import math
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Tuple
 
-from .market import BASELINE_DATE, model_category
+from .market import BASELINE_DATE
 
 FEED = "stanford"                        # settings.index_provider, and the cache's key
 FEED_NAME = "Stanford's Digital Assets Model"
 
-# (category in the file, series in the file) for each category here. DDR5 and
-# not "DRAM cheapest": that one follows whatever generation is being cleared
-# out, which in most months is DDR3, and DDR3 is out of scope here.
-# The NAND series is NVMe drives only. SATA drives are built on the same flash,
-# so they share it, as laptop memory shares desktop memory's (market.MODEL_OF).
-# No graphics card prices are in the file: that curve stays the shipped one.
+# The series read, by what each holds: (category, series) in the file. Not "DRAM
+# cheapest": it follows whatever generation is being cleared out, in most months
+# DDR3, which is out of scope here.
 SERIES: Dict[str, Tuple[str, str]] = {
-    "ram": ("DRAM", "DDR5 (Keepa)"),
-    "nvme_ssd": ("NAND", "NAND cheapest (Keepa)"),
-    "sata_ssd": ("NAND", "NAND cheapest (Keepa)"),
+    "DDR5": ("DRAM", "DDR5 (Keepa)"),
+    "DDR4": ("DRAM", "DDR4 (Keepa)"),
+    "NVMe": ("NAND", "NAND cheapest (Keepa)"),
 }
-# What each series holds, in a word, and the categories it doesn't match but is
-# drawn for all the same, with why. The chart marks those and says so.
-HOLDS = {("DRAM", "DDR5 (Keepa)"): "DDR5", ("NAND", "NAND cheapest (Keepa)"): "NVMe"}
-STAND_INS: Dict[str, str] = {
-    "ram_sodimm": "though much laptop memory is DDR4",
-    "sata_ssd": "as the file has no SATA drives",
+# Which of them a category can be drawn with. Of two, the one most of its listings
+# are (analytics.category_stats); the first while there are none. No graphics card
+# prices are in the file: that curve stays the shipped one.
+CHOICES: Dict[str, Tuple[str, ...]] = {
+    "ram": ("DDR5", "DDR4"),
+    "ram_sodimm": ("DDR5", "DDR4"),
+    "nvme_ssd": ("NVMe",),
+    "sata_ssd": ("NVMe",),
 }
+# Drawn with a series that holds none of it, and why. The chart marks and says so.
+STAND_INS: Dict[str, str] = {"sata_ssd": "as the file has no SATA drives"}
 METRIC, UNIT = "usd_per_gb", "USD/GB"
 COLUMNS = ("date", "category", "series", "metric", "value", "unit")
 
@@ -73,9 +74,10 @@ class Fetched:
     offline: bool = False
 
 
-def holds(category: str) -> str:
-    """What the series drawn for a category holds."""
-    return HOLDS[SERIES[model_category(category)]]
+def choose(category: str, shares: Dict[str, float]) -> str:
+    """The series for a category, given what share of its listings each one is;
+    empty when the file has none for it."""
+    return max(CHOICES.get(category, ("",)), key=lambda holds: shares.get(holds, 0.0))
 
 
 # -- reading the file ---------------------------------------------------------
@@ -100,7 +102,7 @@ def download(url: str, timeout: float = 20.0) -> str:
 
 
 def read_file(body: str) -> Tuple[Dict[str, Points], List[str]]:
-    """Each category's months, and what is wrong with those that have none."""
+    """Each series' months, by what it holds, and what is wrong with the others."""
     reader = csv.DictReader(io.StringIO(body))
     try:
         missing = [c for c in COLUMNS if c not in (reader.fieldnames or ())]
@@ -111,15 +113,14 @@ def read_file(body: str) -> Tuple[Dict[str, Points], List[str]]:
     except csv.Error as exc:
         raise FeedError("The file could not be read as a table") from exc
 
-    read: Dict[Tuple[str, str], Points] = {}
+    read: Dict[str, Points] = {}
     problems: List[str] = []
-    for wanted in dict.fromkeys(SERIES.values()):
+    for holds, (category, series) in SERIES.items():
         try:
-            read[wanted] = _series(rows, *wanted)
+            read[holds] = _series(rows, category, series)
         except FeedError as exc:
             problems.append(str(exc))
-    return ({category: read[wanted] for category, wanted in SERIES.items() if wanted in read},
-            problems)
+    return read, problems
 
 
 def _series(rows: List[dict], category: str, series: str) -> Points:
@@ -166,8 +167,8 @@ def fetch(url: str) -> Fetched:
 def store(db, fetched: Fetched) -> bool:
     """Keep what was read; a series that wasn't keeps its last good copy."""
     now = datetime.now(timezone.utc).isoformat()
-    for category, points in fetched.points.items():
-        db.replace_index(category, FEED, points)
+    for holds, points in fetched.points.items():
+        db.replace_index(holds, FEED, points)
     if fetched.points:
         db.set_meta("index_refreshed", now)
     # Being offline says nothing about the file: the next round tries again.
@@ -184,15 +185,33 @@ def refresh(db, settings) -> bool:
     return True
 
 
+def missing(db) -> List[str]:
+    """The series there is no copy of."""
+    return [holds for holds in SERIES if not db.index_series(holds, FEED)]
+
+
+def due(db, settings) -> bool:
+    """Whether the last try is old enough for another. One that failed waits as
+    long: the file changes once a month. A series no try has asked for yet - new
+    in this version - doesn't wait."""
+    if missing(db) and not db.get_meta("index_problem"):
+        return True
+    try:
+        tried = datetime.fromisoformat(db.get_meta("index_tried") or "")
+    except ValueError:
+        return True
+    return datetime.now(timezone.utc) - tried >= timedelta(
+        hours=max(1, int(settings.index_refresh_hours)))
+
+
 def load_into_curve(db, settings) -> None:
     """Hand the chart the months on file; with the market index off, the shipped
     curve stands and what was fetched stays on file."""
     from . import market
 
     market.set_monthly({} if settings.index_provider == "off" else {
-        category: [(date.fromisoformat(day), value)
-                   for day, value in db.index_series(category, FEED)]
-        for category in SERIES})
+        holds: [(date.fromisoformat(day), value) for day, value in db.index_series(holds, FEED)]
+        for holds in SERIES})
 
 
 def status(db, settings) -> str:
@@ -203,8 +222,8 @@ def status(db, settings) -> str:
         return (f"The dashed curve is the shipped model. Everything after {LAST_REPORTED.day} "
                 f"{LAST_REPORTED:%B %Y} in it is extrapolated.")
     problem = db.get_meta("index_problem") or ""
-    last = {category: points[-1][0] for category in SERIES
-            if (points := db.index_series(category, FEED))}
+    last = {holds: points[-1][0] for holds in SERIES
+            if (points := db.index_series(holds, FEED))}
     if not last:
         return (f"{problem}. Until that works, the chart shows the shipped model." if problem
                 else "No copy yet: it comes with the next check, or at once with Fetch it now.")
@@ -218,5 +237,4 @@ def status(db, settings) -> str:
         return (f"{problem}. The chart keeps the last good copy, which runs to {until}."
                 + (" Anything it has no copy of shows the shipped model."
                    if len(last) < len(SERIES) else ""))
-    return (f"Fetched {stamp}. One price a month, to {until}: memory follows "
-            f"\u201c{SERIES['ram'][1]}\u201d and SSDs \u201c{SERIES['nvme_ssd'][1]}\u201d.")
+    return f"Fetched {stamp}. One price a month, to {until}, for each of {', '.join(last)}."

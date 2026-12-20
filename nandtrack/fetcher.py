@@ -163,22 +163,13 @@ class FetchWorker(QObject):
     # -- work -------------------------------------------------------------
     @Slot()
     def _maybe_refresh_index(self) -> str:
-        """Fetch the market index when the last try is old enough. One that failed
-        waits as long: the file changes once a month."""
+        """Fetch the market index when it is due, and have the chart redrawn."""
         settings = self._settings
         if self._db is None or settings is None or settings.index_provider == "off":
             return ""
         from . import marketdata
 
-        tried = self._db.get_meta("index_tried")
-        if tried:
-            try:
-                age = datetime.now(timezone.utc) - datetime.fromisoformat(tried)
-                if age < timedelta(hours=max(1, int(settings.index_refresh_hours))):
-                    return ""
-            except ValueError:
-                pass
-        if not marketdata.refresh(self._db, settings):
+        if not marketdata.due(self._db, settings) or not marketdata.refresh(self._db, settings):
             return ""
         self.catalog_changed.emit()              # the chart may be on screen
         return marketdata.FEED_NAME

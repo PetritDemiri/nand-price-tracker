@@ -213,18 +213,20 @@ climb through 2026 — without putting a price on it. It is anchored to publishe
 The anchors run to 15 September 2026; what the curve does after that is
 extrapolated. Settings → Market index can put real monthly prices in its place,
 from [Stanford's Digital Assets Model](https://dam.stanford.edu/memory-prices.html):
-the cheapest new DDR5 memory and the cheapest consumer NVMe drive per GB on
-Amazon each month, in US dollars.
+the cheapest new DDR5 and DDR4 memory and the cheapest consumer NVMe drive per GB
+on Amazon each month, in US dollars.
 
 - **One point a month.** Each price covers a whole month and is published once
   it is over, so the chart marks each month and only joins the marks. Nothing is
   filled in between or carried past the last one. The marks are 100 in the month
   the real index starts, or in the last month before it.
-- **What follows what.** Desktop RAM follows the DDR5 series and NVMe SSDs the NVMe
-  one: those are rings. Two categories have a **stand-in**, drawn as diamonds:
-  laptop RAM shows DDR5, though much laptop memory is DDR4, and SATA SSDs show
-  NVMe, as the file leaves SATA drives out. It has no graphics cards, so they keep
-  the modelled curve. The caption and the readout name the source of each line.
+- **What follows what.** Each RAM category follows the DDR5 or the DDR4 series,
+  whichever most of its listings are, and the caption gives the share: "DDR5
+  prices; 61% of these listings are DDR5". Within ten points of each other it says
+  the split is almost even. It is counted again with every crawl, so the series can
+  change. NVMe SSDs follow the NVMe series. SATA SSDs show it too, as a
+  **stand-in** drawn with diamonds instead of rings, as the file leaves SATA drives
+  out. It has no graphics cards, so they keep the modelled curve.
 - **It is a lowest price, so it jumps** when one cheap listing comes or goes.
 - **When the file can't be had or has changed,** the chart keeps the last good
   copy and Settings says what is wrong. A series is found by its name, and one

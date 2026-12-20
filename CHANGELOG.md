@@ -2,15 +2,17 @@
 
 ## Unreleased
 
-- **The market index reads Stanford's monthly memory prices**: the cheapest DDR5
-  and NVMe per GB on Amazon, from the Digital Assets Model. The dashboard's 3M, 1Y
+- **The market index reads Stanford's monthly memory prices**: the cheapest DDR5,
+  DDR4 and NVMe per GB on Amazon, from the Digital Assets Model. The dashboard's 3M, 1Y
   and All views ring each month where memory and SSDs had the modelled curve;
   nothing is filled in between or carried on past the last month. Graphics cards
   aren't in the file and keep the model. As before it is context only, and off
   until you choose it.
 - **The chart says where each dashed line comes from**, in its caption and when you
-  point at it. Laptop RAM and SATA SSDs are drawn as diamonds, not rings: they show
-  the DDR5 and NVMe prices as stand-ins, not prices of their own.
+  point at it. Desktop and Laptop RAM each follow DDR5 or DDR4, whichever most of
+  their listings are, and the caption gives the share, or says the split is almost
+  even. SATA SSDs are drawn as diamonds, not rings: they show the NVMe prices as a
+  stand-in.
 - **FRED is gone**, with its key and series: its index stayed flat through the last
   shortage. Settings that used it are switched off.
 - **A source can't be left without an address.** Source could say CSV with none, and
