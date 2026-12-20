@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v2.2.4
+
+What came due while the PC was off is caught up, even after an interrupted crawl
+or a start without internet.
 
 - **A crawl cut off by shutting the PC down is replaced at the next start.** If
   the PC was off for more than six hours the unfinished crawl was dropped, but
