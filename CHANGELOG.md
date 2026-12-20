@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Switching between dark and light no longer freezes the window.** With some
+  3,800 products listed it took 19 seconds on a 2008 processor and now takes
+  under a tenth of one; views you aren't looking at follow in the background.
+  Every switch measured the columns of every table again, rebuilt every view from
+  the database, and restyled hundreds of chart menus the app never shows.
+- Categories open faster, for the same reason.
+
 ## v2.2.4
 
 What came due while the PC was off is caught up, even after an interrupted crawl

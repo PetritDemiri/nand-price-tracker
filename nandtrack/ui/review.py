@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout
 
 from .. import review, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
-from .widgets import num_font
+from .widgets import fit_columns, num_font
 
 WAITING, SET_ASIDE = "waiting", "set_aside"
 COLUMNS = ["Product", "Shop", "Why it is here", "Price"]
@@ -120,9 +120,9 @@ class ReviewView(QWidget):
         self.table.cellDoubleClicked.connect(lambda *_: self._open_page())
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.Fixed)          # see fit_columns
         header.setSectionResizeMode(2, QHeaderView.Interactive)
-        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.Fixed)
         self.table.setColumnWidth(2, 420)
         root.addWidget(self.table, 1)
 
@@ -174,6 +174,7 @@ class ReviewView(QWidget):
             for col, item in enumerate((name, shop, reason, price)):
                 self.table.setItem(i, col, item)
         self.table.setSortingEnabled(True)
+        fit_columns(self.table, (1, 3))
         self._sync_buttons()
 
     def _selected(self) -> List[int]:
@@ -217,6 +218,3 @@ class ReviewView(QWidget):
             if item and int(item.data(Qt.UserRole)) == ids[0] and item.data(Qt.UserRole + 1):
                 QDesktopServices.openUrl(QUrl(item.data(Qt.UserRole + 1)))
                 return
-
-    def apply_theme(self, theme: str) -> None:
-        self.refresh()

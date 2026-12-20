@@ -209,6 +209,8 @@ class PriceChart(QWidget):
         font.setPointSize(9)
         self.readout.setFont(font)
         self._relabel_axis()
+        if self._series:
+            self._rebuild()                     # hollow markers are filled with the panel colour
 
     def set_mode(self, mode: str) -> None:
         self._mode = mode

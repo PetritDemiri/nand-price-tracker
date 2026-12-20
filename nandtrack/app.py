@@ -18,7 +18,6 @@ from .db import Database
 from .paths import data_dir
 from .single import SingleInstance
 from .ui.main_window import MainWindow, app_icon
-from .ui.theme import stylesheet
 
 
 def own_taskbar_identity() -> bool:
@@ -75,7 +74,6 @@ def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
     setup_logging()
 
     settings = Settings.load()
-    app.setStyleSheet(stylesheet(settings.theme))
 
     try:
         db = Database()                       # also migrates older databases in place

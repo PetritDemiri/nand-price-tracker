@@ -481,4 +481,5 @@ class Dashboard(QWidget):
         for card in self._cards.values():
             card.set_theme(theme)
         self.chart.apply_theme(theme)
-        self.refresh()
+        if self.isVisible():                     # hidden, it refreshes when it is opened
+            self.refresh()

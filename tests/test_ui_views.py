@@ -21,7 +21,7 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QHeaderView
     from nandtrack import discovery, market, marketdata, review
     from nandtrack.config import Settings
     from nandtrack.db import DELISTED, Database, iso
@@ -29,6 +29,7 @@ try:
     from nandtrack.ui.dashboard import Dashboard
     from nandtrack.ui.review import ReviewView
     from nandtrack.ui.settings_view import SettingsView
+    from nandtrack.ui.theme import stylesheet
     from nandtrack.fetcher import FetchWorker
 except ImportError:                              # pragma: no cover
     QApplication = None
@@ -805,6 +806,95 @@ class SmallWindowTests(WindowTest):
         for _ in range(4):
             self.app.processEvents()
         self.assertEqual(window.dashboard.scroll.verticalScrollBar().maximum(), 0)
+
+
+class ThemeSwitchTests(WindowTest):
+    """A switch changes what is on screen at once and the rest bit by bit. It took
+    19 s in one go: every table's columns measured again, every view rebuilt."""
+
+    ROWS = 600
+
+    def setUp(self) -> None:
+        super().setUp()
+        for category, name in (("gpu", "Kartelë grafike RTX 5070 nr"), ("ram", "Memorie DDR5 nr")):
+            pids = [self.product(f"{name} {i}", category) for i in range(self.ROWS)]
+            self.db.insert_prices([(p, iso(NOW), 100.0 + i, "gjirafa50", True)
+                                   for i, p in enumerate(pids)])
+            self.db.insert_prices([(p, iso(NOW + timedelta(days=1)), 130.0 + i, "gjirafa50", True)
+                                   for i, p in enumerate(pids)])
+        self.main = self.window()
+        self.main.fetcher = mock.Mock()
+        for key in ("gpu", "ram", "settings"):
+            self.main.show_view(key)
+        self.settle()
+
+    def settle(self) -> None:
+        for _ in range(30):
+            self.app.processEvents()
+
+    def switch(self, theme: str) -> None:
+        box = self.main.settings_view.theme
+        box.setCurrentIndex(box.findData(theme))
+
+    def ink(self, key: str) -> str:
+        """The stylesheet a view is in, by its text colour's theme."""
+        sheet = self.main._views[key].styleSheet()
+        return next(t for t in ("dark", "light") if sheet == stylesheet(t))
+
+    def test_what_is_on_screen_first_the_rest_in_turns(self) -> None:
+        self.assertEqual({self.ink(k) for k in self.main._views}, {"dark"})
+        self.switch("light")
+        self.assertEqual((self.ink("settings"), self.ink("gpu")), ("light", "dark"))
+        self.assertEqual(self.main.nav.styleSheet(), stylesheet("light"))
+        self.main.show_view("gpu")                       # opened before its turn
+        self.assertEqual((self.ink("gpu"), self.ink("review")), ("light", "dark"))
+        self.settle()
+        self.assertEqual({self.ink(k) for k in self.main._views}, {"light"})
+        self.assertFalse(self.main._restyle.isActive())
+
+    def test_one_switch_reads_no_prices_and_starts_no_other(self) -> None:
+        from nandtrack import analytics
+        calls = []
+        self.main.settings_view.theme_changed.connect(calls.append)
+        with mock.patch.object(analytics, "product_stats", side_effect=AssertionError), \
+             mock.patch.object(analytics, "category_stats", side_effect=AssertionError):
+            self.switch("light")
+            self.settle()
+            self.main.apply_theme("dark")                # not through the box
+            self.settle()
+        self.assertEqual(calls, ["light"])
+        self.assertEqual(self.main.settings_view.theme.currentData(), "dark")
+
+    def test_the_window_keeps_answering(self) -> None:
+        longest, started = 0.0, time.perf_counter()
+        self.switch("light")
+        while True:
+            longest = max(longest, time.perf_counter() - started)
+            if not getattr(self.main, "_unstyled", None):
+                break
+            started = time.perf_counter()
+            self.app.processEvents()
+        self.assertLess(longest, 0.75)                   # 0.1 s or so; seconds before
+
+    def test_an_open_category_is_recoloured(self) -> None:
+        from nandtrack.ui.theme import palette
+        self.main.show_view("gpu")
+        table = self.main._views["gpu"].table
+        self.assertEqual(table.item(0, 5).foreground().color().name().upper(),
+                         palette("dark")["rise"])
+        self.main.apply_theme("light")
+        for row in (0, self.ROWS - 1):
+            self.assertEqual(table.item(row, 5).foreground().color().name().upper(),
+                             palette("light")["rise"])
+
+    def test_columns_still_fit_their_contents(self) -> None:
+        for key in ("gpu", "review"):
+            self.main.show_view(key)
+            table = self.main._views[key].table
+            header = table.horizontalHeader()
+            for col in (range(2, table.columnCount()) if key == "gpu" else (1, 3)):
+                self.assertNotEqual(header.sectionResizeMode(col), QHeaderView.ResizeToContents)
+                self.assertGreaterEqual(header.sectionSize(col), table.sizeHintForColumn(col))
 
 
 class StatusBarTests(WindowTest):

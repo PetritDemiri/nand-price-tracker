@@ -55,6 +55,22 @@ def app_icon(theme: str = "dark") -> QIcon:
     return QIcon(pixmap)
 
 
+class Backdrop(QWidget):
+    """The window's background. Painted, because a stylesheet on the window would
+    restyle every view in it at once."""
+
+    colour = QColor()
+
+    def set_colour(self, colour: str) -> None:
+        self.colour = QColor(colour)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.fillRect(event.rect(), self.colour)
+        painter.end()
+
+
 class MainWindow(QMainWindow):
     themed = Signal(str)
 
@@ -70,6 +86,10 @@ class MainWindow(QMainWindow):
         self._crawl_progress = ""
         self._crawling = ""              # the shop being crawled, by name
         self._delisting_note = ""        # shops where nothing is delisted any more
+        self._unstyled: List[str] = []   # views still in the theme before this one
+        self._restyle = QTimer(self)     # works them off, one per turn of the event loop
+        self._restyle.setInterval(0)
+        self._restyle.timeout.connect(self._style_next)
 
         self.setWindowIcon(app_icon())
         self.resize(1360, 860)
@@ -77,8 +97,8 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._build_tray()
-        self.apply_theme(settings.theme, refresh=False)
-        self.refresh_all()
+        self.apply_theme(settings.theme)
+        self.show_view(settings.last_view or "dashboard")
         self._update_review_count()
         self._check_delisting()
         self._start_fetching()
@@ -89,7 +109,7 @@ class MainWindow(QMainWindow):
 
     # -- construction -----------------------------------------------------
     def _build_ui(self) -> None:
-        central = QWidget()
+        self.backdrop = central = Backdrop()
         outer = QVBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -97,12 +117,14 @@ class MainWindow(QMainWindow):
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
-        body.addWidget(self._build_nav())
+        self.nav = self._build_nav()
+        body.addWidget(self.nav)
 
         self.stack = QStackedWidget()
         body.addWidget(self.stack, 1)
         outer.addLayout(body, 1)
-        outer.addWidget(self._build_status())
+        self.status_strip = self._build_status()
+        outer.addWidget(self.status_strip)
 
         self.dashboard = Dashboard(self.db, self.settings)
         self.dashboard.open_category.connect(self.show_view)
@@ -136,7 +158,6 @@ class MainWindow(QMainWindow):
         self._register("settings", self.settings_view)
 
         self.setCentralWidget(central)
-        self.show_view(self.settings.last_view or "dashboard")
 
     def _build_nav(self) -> QWidget:
         rail = QFrame()
@@ -266,6 +287,7 @@ class MainWindow(QMainWindow):
         widget = self._views.get(key)
         if widget is None:
             return
+        self._style_view(key)                # its turn may not have come yet
         self.stack.setCurrentWidget(widget)
         button = self._buttons.get(key)
         if button:
@@ -426,19 +448,42 @@ class MainWindow(QMainWindow):
         self._check_delisting()
 
     # -- theming ----------------------------------------------------------
-    def apply_theme(self, theme: str, refresh: bool = True) -> None:
+    def apply_theme(self, theme: str) -> None:
+        """Switch what is on screen at once, and the hidden views after it, one at
+        a time, so the window keeps answering.
+
+        Each part has its own stylesheet. One on the application restyles every
+        widget in the process in a single go, including some 300 that pyqtgraph
+        makes for context menus nobody opens."""
         self.settings.theme = theme
         self.settings.save()
-        app = QApplication.instance()
-        if app:
-            app.setStyleSheet(stylesheet(theme))
-        if refresh:
-            for view in self._views.values():
-                if hasattr(view, "apply_theme"):
-                    view.apply_theme(theme)
+        self._sheet = stylesheet(theme)
+        self.backdrop.set_colour(palette(theme)["bg"])
+        for part in (self.nav, self.status_strip, self.tray.contextMenu()):
+            part.setStyleSheet(self._sheet)
+        self._unstyled = list(self._views)
+        for key, view in self._views.items():
+            if view is self.stack.currentWidget():
+                self._style_view(key)
+        self._restyle.start()
         self._set_status(getattr(self, "_status_state", "ok"),
                          getattr(self, "_status_detail", ""))
         self.themed.emit(theme)
+
+    def _style_view(self, key: str) -> None:
+        if key not in self._unstyled:
+            return
+        self._unstyled.remove(key)
+        view = self._views[key]
+        view.setStyleSheet(self._sheet)
+        if hasattr(view, "apply_theme"):
+            view.apply_theme(self.settings.theme)
+
+    def _style_next(self) -> None:
+        if self._unstyled:
+            self._style_view(self._unstyled[0])
+        else:
+            self._restyle.stop()
 
     # -- window lifecycle -------------------------------------------------
     def restore(self) -> None:

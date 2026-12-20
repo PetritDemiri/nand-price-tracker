@@ -492,6 +492,8 @@ class SettingsView(QWidget):
         self.notice.emit(f"Starter template written to {path}")
 
     def _on_theme(self) -> None:
+        if self._loading:                        # told of a switch, not asking for one
+            return
         self._save()
         self.theme_changed.emit(self.theme.currentData())
 

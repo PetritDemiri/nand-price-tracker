@@ -22,7 +22,7 @@ from ..paths import exports_dir
 from .add_product import AddProductDialog
 from .charts import SERIES_COLOURS, PriceChart, Series
 from .theme import change_colour
-from .widgets import at_shop, format_change, num_font
+from .widgets import at_shop, fit_columns, format_change, num_font
 
 STAR_ON = "\u2605"
 STAR_OFF = "\u2606"
@@ -30,6 +30,7 @@ OUT_OF_STOCK_MARK = "\u2298"          # circled slash, matches the chart's hollo
 DIM_INK = "#8996A8"
 
 COLUMNS = ["", "Product", "Shop", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
+CHANGE_COLUMNS = (5, 6)               # coloured by direction, in the theme's colours
 NAME_MIN_WIDTH = 180
 
 # The third filter: whatever splits a category best, read from the product.
@@ -202,14 +203,12 @@ class CategoryView(QWidget):
         self.table.itemSelectionChanged.connect(self._on_selection)
         self.table.cellClicked.connect(self._on_cell_clicked)
 
+        # The numbers are sized when the table is filled (fit_columns), and the
+        # names get the room they leave (_fit_name_column).
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.Fixed)
-        self.table.setColumnWidth(0, 30)
-        # Names fill the room the numbers leave (see _fit_name_column).
-        header.setSectionResizeMode(1, QHeaderView.Fixed)
+        header.setSectionResizeMode(QHeaderView.Fixed)
         header.setStretchLastSection(False)
-        for col in range(2, len(COLUMNS)):
-            header.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        self.table.setColumnWidth(0, 30)
         self.table.viewport().installEventFilter(self)
         layout.addWidget(self.table, 1)
 
@@ -420,6 +419,7 @@ class CategoryView(QWidget):
 
         self.table.blockSignals(False)
         self.table.setSortingEnabled(True)
+        fit_columns(self.table, range(2, len(COLUMNS)))
         self._fit_name_column()
 
         if reselect:
@@ -436,10 +436,8 @@ class CategoryView(QWidget):
         widen. Below NAME_MIN_WIDTH the table scrolls sideways instead.
         """
         header = self.table.horizontalHeader()
-        # Content-sized columns resize lazily, so ask what they will be.
-        numbers = header.sectionSize(0) + sum(
-            max(self.table.sizeHintForColumn(c), header.sectionSizeHint(c))
-            for c in range(2, self.table.columnCount()))
+        numbers = sum(header.sectionSize(c)
+                      for c in range(self.table.columnCount()) if c != 1)
         spare = self.table.viewport().width() - numbers
         width = max(NAME_MIN_WIDTH, spare)
         if header.sectionSize(1) != width:
@@ -681,8 +679,19 @@ class CategoryView(QWidget):
 
     # -- theming ----------------------------------------------------------
     def apply_theme(self, theme: str) -> None:
+        """Recolour what is shown; nothing is read from the database again."""
         self.chart.apply_theme(theme)
-        self.refresh()
+        if not self.isVisible():                 # opening it fills the table again
+            return
+        model = self.table.model()
+        model.blockSignals(True)                 # one repaint, not one per cell
+        for row in range(self.table.rowCount()):
+            for col in CHANGE_COLUMNS:
+                item = self.table.item(row, col)
+                item.setForeground(QBrush(QColor(
+                    change_colour(theme, item.data(Qt.UserRole + 1)))))
+        model.blockSignals(False)
+        self.table.viewport().update()
 
 
 class _NumericItem(QTableWidgetItem):
