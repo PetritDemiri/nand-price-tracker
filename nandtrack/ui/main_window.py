@@ -19,6 +19,7 @@ from ..db import Database
 from ..fetcher import FetchController
 from .category import CategoryView
 from .dashboard import Dashboard
+from .focus import FocusRing, focus_by_tab
 from .review import ReviewView
 from .settings_view import SettingsView
 from .theme import palette, stylesheet
@@ -95,7 +96,9 @@ class MainWindow(QMainWindow):
         self.resize(1360, 860)
         self.setMinimumSize(1040, 640)
 
+        self._focus_ring = FocusRing(self)
         self._build_ui()
+        focus_by_tab(self)
         self._build_tray()
         self.apply_theme(settings.theme)
         self.show_view(settings.last_view or "dashboard")
@@ -452,6 +455,7 @@ class MainWindow(QMainWindow):
         self.backdrop.set_colour(palette(theme)["bg"])
         for part in (self.nav, self.status_strip, self.tray.contextMenu()):
             part.setStyleSheet(self._sheet)
+        self._focus_ring.set_colour(palette(theme)["focus"])
         self._unstyled = list(self._views)
         for key, view in self._views.items():
             if view is self.stack.currentWidget():

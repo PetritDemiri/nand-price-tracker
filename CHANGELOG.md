@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Clicking a button no longer leaves a dotted rectangle on it.** The sidebar, all
+  other buttons, tick boxes and drop-downs take focus from Tab, not from a click, and
+  clicking a table no longer outlines a cell.
+- **Tab shows where it is.** A blue ring marks the control it reaches, in both themes
+  and in Add a product. The dotted rectangle was black on dark around the tick boxes
+  and white on white around most of the light theme's buttons.
+- Tab gets past a table that has products in it; it used to go round its cells for
+  ever. It no longer stops where nothing can be done: the charts and the scrolling
+  page. In the sidebar it stops at the view that is open, and the arrow keys move on.
+
 ## v2.2.5
 
 The views open and change theme without freezing, and the tables sort by number.

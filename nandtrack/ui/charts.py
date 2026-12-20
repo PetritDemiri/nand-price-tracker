@@ -158,6 +158,7 @@ class PriceChart(QWidget):
         axis = pg.DateAxisItem(orientation="bottom")
         self.plot = _Plot(axisItems={"bottom": axis})
         self.plot.setMenuEnabled(False)
+        self.plot.setFocusPolicy(Qt.NoFocus)         # it has no use for keys
         self.plot.showGrid(x=True, y=True, alpha=0.18)
         self.plot.setMouseEnabled(x=True, y=True)
         self.plot.getPlotItem().setClipToView(True)

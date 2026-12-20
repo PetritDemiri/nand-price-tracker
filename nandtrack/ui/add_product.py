@@ -20,6 +20,8 @@ from .. import scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..db import Database
 from ..sources import write_rule
+from .focus import focus_by_tab
+
 
 def slugify(*parts: str) -> str:
     text = " ".join(p for p in parts if p)
@@ -123,6 +125,7 @@ class AddProductDialog(QDialog):
         buttons.rejected.connect(self.reject)
         self._ok = buttons.button(QDialogButtonBox.Ok)
         layout.addWidget(buttons)
+        focus_by_tab(self)
 
         self._update_preview()
 

@@ -138,6 +138,9 @@ QTableView {{
     font-size: 12.5px;
 }}
 QTableView::item {{ padding: 5px 8px; }}
+/* Focus is shown by the ring in focus.py, and the current cell in its colour. */
+QPushButton, QCheckBox, QGroupBox {{ outline: none; }}
+QTableView {{ outline: 1px solid {c['focus']}; }}
 QHeaderView::section {{
     background: {c['panel']};
     color: {c['ink_dim']};
@@ -183,7 +186,7 @@ QComboBox, QSpinBox, QLineEdit, QDoubleSpinBox {{
     min-height: 18px;
     selection-background-color: {c['focus']};
 }}
-QComboBox:focus, QSpinBox:focus, QLineEdit:focus, QDoubleSpinBox:focus {{
+QComboBox:editable:focus, QSpinBox:focus, QLineEdit:focus, QDoubleSpinBox:focus {{
     border-color: {c['focus']};
 }}
 QComboBox::drop-down {{ border: none; width: 18px; }}

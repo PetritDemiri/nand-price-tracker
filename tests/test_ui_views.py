@@ -960,6 +960,241 @@ class ToggleButtonTests(WindowTest):
                 self.assertEqual(len(places), 1)
 
 
+class KeyboardFocusTests(WindowTest):
+    """Tab shows where it is, everywhere; a click shows nothing."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        style = QApplication.style().name()
+        self.addCleanup(QApplication.setStyle, style)
+        QApplication.setStyle("Windows")                   # draws Qt's own dotted rectangle
+        self.two_shops()
+        for i in range(3):
+            self.product(f"Produkt {i}", "unclassified", 10.0 + i, reason="unclear")
+        gpu = self.db.products(category="gpu")[0]["id"]
+        self.db.set_watched(gpu, True)
+        self.db.add_alert(gpu, "both", 5.0, 100.0)
+        self.main = self.window()
+        self.main.fetcher = mock.Mock()
+        self.main.resize(1400, 1000)
+        self.activate(self.main)
+
+    def settle(self) -> None:
+        for _ in range(3):
+            self.app.processEvents()
+
+    def activate(self, window) -> None:
+        window.activateWindow()
+        self.settle()
+        self.assertTrue(window.isActiveWindow())
+
+    def press(self, key, window=None) -> None:
+        from PySide6.QtTest import QTest
+        QTest.keyClick(QApplication.focusWidget() or window or self.main, key)
+        self.settle()
+
+    def click(self, widget) -> None:
+        """Through the window, as the mouse does it."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+        at = widget.mapTo(widget.window(), QPoint(min(12, widget.width() // 2),
+                                                  widget.height() // 2))
+        QTest.mouseClick(widget.window().windowHandle(), Qt.LeftButton, Qt.NoModifier, at)
+        self.settle()
+
+    @staticmethod
+    def pixels(window, part=None):
+        import numpy as np
+        from PySide6.QtGui import QImage
+        image = window.grab(part or window.rect()).toImage().convertToFormat(QImage.Format.Format_RGB32)
+        return np.frombuffer(image.constBits(), np.uint8).reshape(
+            image.height(), image.width(), 4)[:, :, :3].astype(int).copy()
+
+    @staticmethod
+    def rings() -> list:
+        from nandtrack.ui.focus import _Ring
+        return [w for w in QApplication.allWidgets() if isinstance(w, _Ring) and w.isVisible()]
+
+    def walk(self, window, where: str) -> list:
+        """Tab once round, checking that each stop can be seen on screen."""
+        import numpy as np
+        from PySide6.QtCore import QPoint, QRect
+        stops = []
+        while True:
+            self.press(Qt.Key_Tab, window)
+            here = QApplication.focusWidget()
+            self.assertIsNotNone(here, where)
+            if stops and here is stops[0]:
+                return stops
+            name = f"{where}: {type(here).__name__} {getattr(here, 'text', str)()}"
+            self.assertNotIn(here, stops, f"Tab is stuck at {name}")
+            stops.append(here)
+            ring, = self.rings()
+            # All of it on screen, in a colour that stands out, around this control.
+            at = QRect(ring.mapTo(window, QPoint(0, 0)), ring.size())
+            self.assertTrue(window.rect().contains(at), name)
+            self.assertTrue(QRect(here.mapTo(window, QPoint(0, 0)), here.size())
+                            .contains(at.center()), name)
+            shown = self.pixels(window, at)
+            ring.hide()
+            changed = np.abs(shown - self.pixels(window, at)).sum(axis=2) > 150
+            ring.show()
+            self.assertGreater(changed.sum(), 1.5 * (ring.width() + ring.height()), name)
+
+    def controls(self, root) -> set:
+        from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QCheckBox, QComboBox,
+                                       QLineEdit, QPushButton)
+        found = set()
+        kinds = (QPushButton, QCheckBox, QComboBox, QLineEdit, QAbstractSpinBox,
+                 QAbstractItemView)
+        for w in (w for kind in kinds for w in root.findChildren(kind)):
+            inside = isinstance(w.parentWidget(), (QComboBox, QAbstractSpinBox, QAbstractItemView))
+            group = w.group() if isinstance(w, QPushButton) else None
+            reached_by_arrows = group and group.exclusive() and not w.isChecked()
+            if (w.isVisibleTo(root) and w.isEnabled() and not inside and not reached_by_arrows
+                    and w.window() is root.window() and not isinstance(w, QHeaderView)):
+                found.add(w)
+        return found
+
+    def test_tab_reaches_everything_and_shows_where_it_is(self) -> None:
+        for theme in ("dark", "light"):
+            self.main.apply_theme(theme)
+            for key, view in self.main._views.items():
+                with self.subTest(theme=theme, view=key):
+                    self.main.show_view(key)
+                    self.settle()
+                    stops = self.walk(self.main, key)
+                    self.assertEqual([b for b in self.main._buttons.values() if b in stops],
+                                     [self.main._buttons[key]])
+                    self.assertEqual(self.controls(view) - set(stops), set())
+                    self.assertEqual(set(stops) - self.controls(self.main), set())
+
+    def test_the_add_product_dialog_too(self) -> None:
+        from nandtrack.ui.add_product import AddProductDialog
+        dialog = AddProductDialog(self.db, self.settings, "gpu", self.main._views["gpu"])
+        dialog.show()
+        self.activate(dialog)
+        dialog.name.setText("Samsung 9100 PRO 2TB")        # enables Add product
+        stops = self.walk(dialog, "add a product")
+        self.assertEqual(self.controls(dialog) - set(stops), set())
+        self.assertIn(dialog.live_group, stops)
+        self.click(dialog.watch)
+        self.assertFalse(dialog.watch.hasFocus())
+        self.assertEqual(self.rings(), [])
+        self.press(Qt.Key_Tab, dialog)
+        self.assertEqual(len(self.rings()), 1)
+        dialog.deleteLater()                                # and the ring in it
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.activate(self.main)
+        self.press(Qt.Key_Tab)
+        self.assertEqual(len(self.rings()), 1)
+
+    def test_a_click_gives_no_focus_and_hides_the_ring(self) -> None:
+        from PySide6.QtWidgets import QComboBox
+        board, gpu = self.main.dashboard, self.main._views["gpu"]
+        for key, widgets in (
+                ("dashboard", [*board._range_buttons.values(), *board._shop_buttons.values()]),
+                ("gpu", [gpu.show_gone, gpu.watch_only, gpu.log_toggle, gpu.shop]),
+                ("settings", [self.main.settings_view.notify]),
+                ("dashboard", list(self.main._buttons.values()))):
+            self.main.show_view(key)
+            self.settle()
+            for widget in widgets:
+                self.press(Qt.Key_Tab)                      # keys were in use just before
+                self.assertEqual(len(self.rings()), 1)
+                self.click(widget)
+                with self.subTest(view=key, widget=type(widget).__name__,
+                                  text=getattr(widget, "text", str)()):
+                    self.assertFalse(widget.hasFocus())
+                    self.assertEqual(self.rings(), [])
+                if isinstance(widget, QComboBox):
+                    self.assertTrue(widget.view().isVisible())
+                    widget.hidePopup()
+                    self.settle()
+
+    def test_the_click_still_works(self) -> None:
+        self.click(self.main._buttons["gpu"])
+        self.assertIs(self.main.stack.currentWidget(), self.main._views["gpu"])
+        tick = self.main._views["gpu"].log_toggle
+        was = tick.isChecked()
+        self.click(tick)
+        self.assertNotEqual(tick.isChecked(), was)
+
+    def test_tab_stops_at_the_selected_item_and_arrows_go_on_from_it(self) -> None:
+        self.click(self.main._buttons["gpu"])
+        self.press(Qt.Key_Tab)
+        self.assertIs(QApplication.focusWidget(), self.main._buttons["gpu"])
+        self.press(Qt.Key_Down)
+        self.assertIs(self.main.stack.currentWidget(), self.main._views["sata_ssd"])
+        self.assertIs(QApplication.focusWidget(), self.main._buttons["sata_ssd"])
+        self.assertEqual(len(self.rings()), 1)
+
+    def test_the_ring_comes_back_before_a_key_acts_on_a_control(self) -> None:
+        self.main.show_view("gpu")
+        self.settle()
+        self.press(Qt.Key_Tab)
+        here = QApplication.focusWidget()
+        self.click(self.main._views["gpu"].log_toggle)
+        self.assertEqual((QApplication.focusWidget(), self.rings()), (here, []))
+        self.press(Qt.Key_Shift)
+        self.assertEqual(self.rings(), [])
+        self.press(Qt.Key_Left)
+        self.assertEqual(len(self.rings()), 1)
+
+    def test_a_table_takes_a_click_without_a_mark_and_then_the_arrows(self) -> None:
+        import numpy as np
+        self.main.show_view("gpu")
+        view = self.main._views["gpu"]
+        self.settle()
+        self.click(view.table.viewport())
+        self.assertTrue(view.table.hasFocus())
+        self.assertEqual(self.rings(), [])
+        focused = self.pixels(view.table)
+        row = view.table.currentIndex().row()
+        view.table.clearFocus()
+        self.settle()
+        self.assertTrue(np.array_equal(focused, self.pixels(view.table)))
+        view.table.setFocus(Qt.MouseFocusReason)
+        self.press(Qt.Key_Down)
+        self.assertEqual(view.table.currentIndex().row(), row + 1)
+
+    def test_by_key_the_current_cell_is_outlined(self) -> None:
+        import numpy as np
+        self.main.show_view("gpu")
+        table = self.main._views["gpu"].table
+        self.settle()
+        for _ in range(60):
+            if table.hasFocus():
+                break
+            self.press(Qt.Key_Tab)
+        self.assertTrue(table.hasFocus())
+        with_keys = self.pixels(table.viewport())
+        self.main.setAttribute(Qt.WA_KeyboardFocusChange, False)
+        table.viewport().update()
+        self.settle()
+        changed = np.abs(with_keys - self.pixels(table.viewport())).sum(axis=2) > 150
+        self.assertGreater(changed.sum(), 40)
+
+    def test_what_was_typed_in_settings_is_kept_when_a_button_is_clicked(self) -> None:
+        """It is saved when the box loses focus, which buttons no longer take from it."""
+        page = self.main.settings_view
+        self.main.show_view("settings")
+        page.index_provider.setCurrentIndex(page.index_provider.findData("csv"))
+        self.settle()
+        for target in (page.live, self.main._buttons["dashboard"]):
+            page.csv_url.setFocus(Qt.MouseFocusReason)
+            page.csv_url.setText(f"https://example.com/{id(target)}.csv")
+            self.assertTrue(page.csv_url.hasFocus())
+            area = page.csv_url.parentWidget()
+            while not hasattr(area, "ensureWidgetVisible"):
+                area = area.parentWidget()
+            area.ensureWidgetVisible(target) if page.isAncestorOf(target) else None
+            self.settle()
+            self.click(target)
+            with self.subTest(target=target.text()):
+                self.assertEqual(self.settings.index_csv_urls.get("all"), page.csv_url.text())
+
+
 class ThemeSwitchTests(WindowTest):
     """A switch changes what is on screen at once and the rest bit by bit. It took
     19 s in one go: every table's columns measured again, every view rebuilt."""
