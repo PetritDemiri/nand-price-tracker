@@ -17,7 +17,8 @@ prices are another product's, standing in, the months are diamonds instead, larg
 enough to show around the rings of the line they repeat. Its dots are extra observations shown as
 points only. A series can also be thin: a detail beside the main lines - one
 shop's own index - drawn fine, in a pattern that is never the backdrop's dashes,
-and left out of the legend.
+and left out of the legend. One that isn't shown keeps its room on the axes, so
+showing it (show_series) moves nothing.
 
 The legend floats in the plot, or sits above it (legend_above), where it can
 cover no line and a low chart can't cut it off.
@@ -80,6 +81,7 @@ class Series:
     baseline: Optional[float] = None                            # percent mode's zero
     dots: Sequence[Tuple[datetime, float]] = ()                 # points-only extras
     thin: Optional[Sequence[float]] = None                      # a thin line's dash pattern
+    shown: bool = True                                          # see show_series
 
 
 @dataclass
@@ -97,6 +99,7 @@ class _Prepared:
     dy: List[float] = field(default_factory=list)
     baseline: Optional[float] = None
     thin: Optional[Sequence[float]] = None
+    shown: bool = True
 
     def reference(self) -> Optional[float]:
         """What percent mode measures from: the baseline, else the first value."""
@@ -166,9 +169,13 @@ class PriceChart(QWidget):
         self._key = FlowLayout(spacing=14) if legend_above else None
         if self._key is not None:
             layout.addLayout(self._key)
+            self._fill_key()                         # its row is there from the start
 
         axis = pg.DateAxisItem(orientation="bottom")
         self.plot = _Plot(axisItems={"bottom": axis})
+        # Widens for a long label but never narrows again: it is measured while
+        # painting, so each change drew the plot once and then moved it sideways.
+        self.plot.getAxis("left").setStyle(autoReduceTextSpace=False)
         self.plot.setMenuEnabled(False)
         self.plot.setFocusPolicy(Qt.NoFocus)         # it has no use for keys
         self.plot.showGrid(x=True, y=True, alpha=0.18)
@@ -304,8 +311,19 @@ class PriceChart(QWidget):
                 dy=[p[1] for p in s.dots],
                 baseline=s.baseline,
                 thin=s.thin,
+                shown=s.shown,
             )
         self._rebuild()
+
+    def show_series(self, label: str, shown: bool) -> None:
+        """Show or hide one line and touch nothing else: not the other lines, the
+        legend or the range, which has had room for it all along."""
+        s = self._series.get(label)
+        if s is None or s.shown == shown:
+            return
+        s.shown = shown
+        self._hide_crosshair()                  # it reads out what was drawn before
+        self._curves[label].setOpacity(1.0 if shown else 0.0)
 
     def clear(self) -> None:
         self._series.clear()
@@ -363,6 +381,8 @@ class PriceChart(QWidget):
                     symbolPen=pg.mkPen(fine), symbolBrush=pg.mkBrush(fine),
                     autoDownsample=not few)
                 curve.setZValue(-1)
+                # Not setVisible: the automatic range leaves out what isn't visible.
+                curve.setOpacity(1.0 if s.shown else 0.0)
                 self._curves[label] = curve
                 continue
 
@@ -416,16 +436,25 @@ class PriceChart(QWidget):
         return [label for label, s in self._series.items() if not s.thin]
 
     def _fill_key(self) -> None:
+        """Bring the legend above the plot up to date, in place. A label that goes
+        and comes back is missing for a frame, and the plot grows into its row and
+        back. One label always stays, empty if need be, and keeps the row's height."""
         if self._key is None:
             return
-        while (item := self._key.takeAt(0)) is not None:
-            item.widget().hide()
-            item.widget().deleteLater()
-        for name in self.legend_names():
-            entry = QLabel(f'<span style="color:{self._series[name].colour}">\u25cf</span> '
-                           f"{html.escape(name)}")
-            entry.setObjectName("CardFoot")
-            self._key.addWidget(entry)
+        texts = [f'<span style="color:{self._series[name].colour}">\u25cf</span> '
+                 f"{html.escape(name)}" for name in self.legend_names()] or [""]
+        while self._key.count() > len(texts):
+            spare = self._key.takeAt(self._key.count() - 1).widget()
+            spare.hide()
+            spare.deleteLater()
+        for i, text in enumerate(texts):
+            if i == self._key.count():
+                entry = QLabel(text or "\u00a0")
+                entry.setObjectName("CardFoot")
+                self._key.addWidget(entry)
+                entry.show()                    # now, not when the layout gets to it
+            elif self._key.itemAt(i).widget().text() != (text or "\u00a0"):
+                self._key.itemAt(i).widget().setText(text or "\u00a0")
 
     def _show_legend(self, shown: bool) -> None:
         if self.legend is not None:
@@ -523,6 +552,8 @@ class PriceChart(QWidget):
         lines: List[str] = []
         stamp = month = ""
         for label, s in self._series.items():
+            if not s.shown:
+                continue
             ref = s.reference()
             idx = min(range(len(s.xs)), key=lambda i: abs(s.xs[i] - x)) if s.xs else None
             model = s.bx if self._backdrop_visible else []

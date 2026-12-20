@@ -628,15 +628,18 @@ class TwoShopViewTests(ViewTest):
         self.assertIn("across Kosovo", dash.index_title.text())
         self.assertIn("Gjirafa50 and Foleja, each weighing the same", dash.legend_note.text())
         self.assertAlmostEqual(dash.chart._series["Graphics cards"].ys[-1], 110.0)
-        self.assertNotIn("Graphics cards, Foleja", dash.chart._series)
+        drawn = dash.chart._series
+        self.assertFalse(drawn["Graphics cards, Foleja"].shown)
 
         dash._shop_buttons["foleja"].setChecked(True)
-        self.assertEqual(dash.chart._series["Graphics cards, Foleja"].ys, [100.0, 100.0])
-        self.assertNotIn("Graphics cards, Gjirafa50", dash.chart._series)
+        self.assertEqual(drawn["Graphics cards, Foleja"].ys, [100.0, 100.0])
+        self.assertTrue(drawn["Graphics cards, Foleja"].shown)
+        self.assertFalse(drawn["Graphics cards, Gjirafa50"].shown)
         self.assertEqual(dash.chart.legend_names(), ["Desktop RAM", "Laptop RAM", "Graphics cards",
                                                      "SATA SSDs", "NVMe SSDs"])
         dash._shop_buttons["gjirafa50"].setChecked(True)
-        self.assertAlmostEqual(dash.chart._series["Graphics cards, Gjirafa50"].ys[-1], 121.0)
+        self.assertTrue(drawn["Graphics cards, Gjirafa50"].shown)
+        self.assertAlmostEqual(drawn["Graphics cards, Gjirafa50"].ys[-1], 121.0)
 
     # -- settings ----------------------------------------------------------
     def test_each_shop_has_its_switch_and_last_crawl(self) -> None:
@@ -837,6 +840,168 @@ class SmallWindowTests(WindowTest):
         for _ in range(4):
             self.app.processEvents()
         self.assertEqual(window.dashboard.scroll.verticalScrollBar().maximum(), 0)
+
+
+class StillChartTests(WindowTest):
+    """Nothing in a chart moves, for even one frame, that didn't have to."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for shop, prices in (("gjirafa50", (700.0, 812.5)), ("foleja", (640.0, 603.0))):
+            self.settings.track(shop, True)      # drifting apart: each shop's line is outside
+            ids = [self.product(f"Kartelë grafike MSI GeForce RTX 5070 {shop} {i}", "gpu",
+                                shop=shop) for i in range(10)]
+            for day, price in enumerate(prices):
+                stamp = iso(NOW + timedelta(days=day))
+                crawl = self.db.start_crawl(shop, "daily", stamp, "{}")
+                self.db.insert_prices([(pid, stamp, price, shop, True) for pid in ids])
+                self.db.end_crawl(crawl, "done", True, stamp, "{}")
+        self.main = self.window()
+
+    def settle(self) -> None:
+        for _ in range(8):
+            self.app.processEvents()
+
+    @staticmethod
+    def geometry(chart) -> tuple:
+        """Where the plot is, in the chart and inside its axes."""
+        area = chart.plot.getPlotItem().vb.sceneBoundingRect()
+        return (chart.plot.geometry().getRect(),
+                tuple(round(v, 2) for v in area.getRect()))
+
+    def frames(self, chart, look, act) -> list:
+        """look() before, after, and at every resize, change of range and repaint."""
+        from PySide6.QtCore import QObject
+        seen = []
+
+        class Watch(QObject):
+            def eventFilter(self, _watched, event) -> bool:  # noqa: N802
+                if event.type() in (QEvent.Type.Resize, QEvent.Type.Paint):
+                    painted.append(event.type() == QEvent.Type.Paint)
+                    seen.append(look())
+                return False
+        painted, watch = [], Watch()
+        for target in (chart.plot, chart.plot.viewport()):
+            target.installEventFilter(watch)
+        ranged = chart.plot.getPlotItem().vb.sigRangeChanged
+        note = lambda *_: seen.append(look())  # noqa: E731
+        ranged.connect(note)
+        self.settle()
+        seen.clear()
+        painted.clear()
+        seen.append(look())
+        act()
+        self.settle()
+        seen.append(look())
+        ranged.disconnect(note)
+        for target in (chart.plot, chart.plot.viewport()):
+            target.removeEventFilter(watch)
+        self.assertTrue(any(painted))            # or there was nothing to see
+        return seen
+
+    def test_a_shops_index_moves_nothing(self) -> None:
+        self.main.show_view("dashboard")
+        board = self.main.dashboard
+        chart = board.chart
+
+        def look() -> tuple:
+            labels = [chart._key.itemAt(i).widget() for i in range(chart._key.count())]
+            return (self.geometry(chart), chart.plot.getPlotItem().vb.viewRange(),
+                    [(id(w), w.text(), w.isVisible(), w.geometry().getRect()) for w in labels])
+        for size in ((1360, 860), (1040, 640)):
+            self.main.resize(*size)
+            for key in board._range_buttons:
+                board.set_range(key)
+                for shop in ("gjirafa50", "foleja", "gjirafa50", "foleja"):
+                    with self.subTest(size=size, range=key, shop=shop):
+                        seen = self.frames(chart, look, board._shop_buttons[shop].click)
+                        self.assertEqual(len(seen[0][2]), 5)
+                        for frame in seen[1:]:
+                            self.assertEqual(frame, seen[0])
+
+    def test_the_line_itself_comes_and_goes(self) -> None:
+        self.main.show_view("dashboard")
+        board = self.main.dashboard
+        self.settle()
+        off = board.chart.plot.grab().toImage()
+        button = board._shop_buttons["foleja"]
+        button.click()
+        self.settle()
+        self.assertNotEqual(board.chart.plot.grab().toImage(), off)
+        line = board.chart._series["Graphics cards, Foleja"]
+        low, high = board.chart.plot.getPlotItem().vb.viewRange()[1]
+        self.assertTrue(low < min(line.ys) and max(line.ys) < high)
+        self.assertIn("Graphics cards, Foleja", self.readout(board.chart))
+        board.refresh()                          # a crawl ended: it stays
+        self.assertIn("Graphics cards, Foleja", self.readout(board.chart))
+        button.click()
+        self.settle()
+        self.assertEqual(board.chart.plot.grab().toImage(), off)
+        self.assertNotIn("Foleja", self.readout(board.chart))
+
+    def test_a_line_that_appears_is_inside_the_chart(self) -> None:
+        self.main.show_view("dashboard")
+        board = self.main.dashboard
+        for key in board._range_buttons:
+            for shop, name in (("gjirafa50", "Gjirafa50"), ("foleja", "Foleja")):
+                board.set_range(key)             # fitted while the line is hidden
+                self.settle()
+                board._shop_buttons[shop].click()
+                self.settle()
+                line = board.chart._series[f"Graphics cards, {name}"]
+                low, high = board.chart.plot.getPlotItem().vb.viewRange()[1]
+                with self.subTest(range=key, shop=shop):
+                    self.assertTrue(line.shown)
+                    self.assertLess(low, min(line.ys))
+                    self.assertGreater(high, max(line.ys))
+                board._shop_buttons[shop].click()
+
+    def readout(self, chart) -> str:
+        self.settle()
+        chart._on_move(chart.plot.getPlotItem().vb.sceneBoundingRect().center())
+        text = chart.readout.textItem.toPlainText()
+        chart._hide_crosshair()
+        return text
+
+    def test_a_zoom_is_kept(self) -> None:
+        self.main.show_view("dashboard")
+        board = self.main.dashboard
+        view = board.chart.plot.getPlotItem().vb
+        view.setYRange(99.0, 101.0, padding=0)
+        self.settle()
+        before = view.viewRange()
+        board._shop_buttons["foleja"].click()
+        self.settle()
+        self.assertEqual(view.viewRange(), before)
+
+    def test_new_figures_update_the_legend_in_place(self) -> None:
+        self.main.show_view("dashboard")
+        board = self.main.dashboard
+        chart = board.chart
+
+        def look() -> tuple:
+            labels = [chart._key.itemAt(i).widget() for i in range(chart._key.count())]
+            return self.geometry(chart), [(id(w), w.isVisible()) for w in labels]
+        seen = self.frames(chart, look, board.refresh)
+        self.assertEqual([frame for frame in seen if frame != seen[0]], [])
+
+    def test_the_legends_row_is_kept_while_it_is_empty(self) -> None:
+        self.main.show_view("dashboard")
+        chart = self.main.dashboard.chart
+        seen = self.frames(chart, lambda: chart.plot.geometry().getRect(), chart.clear)
+        self.assertEqual(set(seen), {seen[0]})
+
+    def test_picking_another_product_does_not_move_the_plot(self) -> None:
+        ids = [self.product(f"Memorie RAM Kingston FURY {price}", "ram", price)
+               for price in (9.0, 55.5, 100.0, 1290.0)]
+        self.main.show_view("ram")
+        view = self.main._views["ram"]
+        for picked in ([ids[1]], [ids[0]], [ids[2]], ids[:3], [ids[3]], [ids[0]]):
+            with self.subTest(picked=picked):
+                seen = self.frames(view.chart, lambda: (
+                    self.geometry(view.chart), bool(view.chart.legend.items),
+                    view.chart.legend.isVisible()), lambda: view._select_ids(picked))
+                self.assertEqual([frame for frame in seen if frame != seen[0]], [])
 
 
 class ToggleButtonTests(WindowTest):

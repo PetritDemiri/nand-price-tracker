@@ -250,7 +250,7 @@ class Dashboard(QWidget):
             btn.setIconSize(QSize(26, 10))
             btn.setToolTip(f"{shop.name}'s own index in each category: a thin line in the "
                            "category's colour, 100 on its own first crawl")
-            btn.toggled.connect(lambda _on: self._draw_index())
+            btn.toggled.connect(lambda on, k=shop.key: self._show_shop(k, on))
             btn.hide()
             self._shop_buttons[shop.key] = btn
             shop_row.addWidget(btn)
@@ -363,7 +363,8 @@ class Dashboard(QWidget):
 
     def _draw_index(self) -> None:
         """Solid: each category's real index, across the shops. Thin, when asked
-        for: each shop's own. Dashed, behind: the context - outside prices by the
+        for: each shop's own, always in the chart so that asking moves nothing.
+        Dashed, behind: the context - outside prices by the
         month, or the modelled curve - rebased to when the index starts."""
         series = [Series(stat.label, [(p.when, p.value) for p in stat.index], stat.colour,
                          backdrop=stat.context, backdrop_monthly=bool(stat.context_source),
@@ -372,13 +373,21 @@ class Dashboard(QWidget):
                          and stat.key in marketdata.STAND_INS)
                   for stat in self._cats]
         for i, (key, btn) in enumerate(self._shop_buttons.items()):
-            if btn.isChecked() and len(self._indexed) > 1:
-                series += [Series(f"{stat.label}, {scrape.shop_name(key)}",
+            if len(self._indexed) > 1:
+                series += [Series(self._shop_line(stat, key),
                                   [(p.when, p.value) for p in stat.by_shop[key]], stat.colour,
-                                  thin=SHOP_DASHES[i % len(SHOP_DASHES)])
+                                  thin=SHOP_DASHES[i % len(SHOP_DASHES)], shown=btn.isChecked())
                            for stat in self._cats if key in stat.by_shop]
         self.chart.set_series(series)
         self.set_range(self._range)
+
+    @staticmethod
+    def _shop_line(stat, shop: str) -> str:
+        return f"{stat.label}, {scrape.shop_name(shop)}"
+
+    def _show_shop(self, shop: str, on: bool) -> None:
+        for stat in self._cats:
+            self.chart.show_series(self._shop_line(stat, shop), on)
 
     def _line_icon(self, dashes) -> QIcon:
         pixmap = QPixmap(26, 10)

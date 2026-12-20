@@ -13,6 +13,11 @@
   their listings are, and the caption gives the share, or says the split is almost
   even. SATA SSDs are drawn as diamonds, not rings: they show the NVMe prices as a
   stand-in.
+- **The chart stays still when you add a shop's own index.** The legend went missing
+  for a moment, so the plot grew into its place and back, and the value axis was
+  refitted: two jumps a click. The axes now have room for both shops' lines from the
+  start, and a zoom you made is kept. In the categories the plot no longer shifts
+  sideways just after you pick another product.
 - **FRED is gone**, with its key and series: its index stayed flat through the last
   shortage. Settings that used it are switched off.
 - **A source can't be left without an address.** Source could say CSV with none, and
