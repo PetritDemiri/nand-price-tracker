@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.3.0
+
+The market index follows real monthly memory prices, and the charts hold still.
 
 - **The market index reads Stanford's monthly memory prices**: the cheapest DDR5,
   DDR4 and NVMe per GB on Amazon, from the Digital Assets Model. The dashboard's 3M, 1Y
