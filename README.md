@@ -210,14 +210,23 @@ climb through 2026 — without putting a price on it. It is anchored to publishe
 | Q3 2026 | DRAM +13–18%; NAND +10–15% — the first real deceleration | TrendForce via Igor's Lab |
 | GPUs | Insulated until fixed memory contracts expired, then three 2026 hikes: January +10–15%, a May round aimed at the flagship, July/August +20–30% | Economic Daily News, Tom's Hardware |
 
-The anchors run to 15 September 2026. Settings → Market index can carry the
-curve past that from fetched data: **FRED** (the US Federal Reserve's data
-service, free with a free API key, serving an official producer price index;
-monthly and lagged a couple of weeks) or a **CSV** address returning
-`date,value` rows. A broad index doesn't move 4.4× when a DDR5 kit does, so it
-isn't substituted for the curve: the app measures how far each category moved
-per point the index moved, over the window where both are known, and carries
-the curve forward on that ratio. Nothing before the handover date changes.
+The anchors run to 15 September 2026; what the curve does after that is
+extrapolated. Settings → Market index can put real monthly prices in its place,
+from [Stanford's Digital Assets Model](https://dam.stanford.edu/memory-prices.html):
+the cheapest new DDR5 memory and the cheapest consumer NVMe drive per GB on
+Amazon each month, in US dollars.
+
+- **One point a month.** Each price covers a whole month and is published once
+  it is over, so the chart rings each month and only joins the rings. Nothing is
+  filled in between or carried past the last one. The rings are 100 in the month
+  the real index starts, or in the last month before it.
+- **What follows what.** Desktop and laptop RAM follow DDR5. Both SSD categories
+  follow NVMe, as the file leaves SATA drives out. It has no graphics cards, so
+  they keep the modelled curve.
+- **It is a lowest price, so it jumps** when one cheap listing comes or goes.
+- **When the file can't be had or has changed,** the chart keeps the last good
+  copy and Settings says what is wrong. A series is found by its name, and one
+  that is lost doesn't take the other with it.
 
 None of this ever enters a price, a card figure, a mover or an alert.
 
@@ -370,7 +379,7 @@ nandtrack/
   analytics.py          what each view shows: product stats, the chained index, the bill
   alerts.py             threshold rules
   market.py             the modelled category curve, drawn as context only
-  marketdata.py         FRED / CSV index feeds that carry the curve past its anchors
+  marketdata.py         monthly memory prices from Stanford, drawn in the curve's place
   logsetup.py           nandtrack.log in %APPDATA%, rotated at 1 MB
   ui/
     theme.py            palette and Qt stylesheet for both themes

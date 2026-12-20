@@ -338,6 +338,7 @@ class MainWindow(QMainWindow):
     def _on_catalog_changed(self) -> None:
         self.refresh_all()
         self.settings_view.refresh_crawl_status()
+        self.settings_view.refresh_index_status()
         self._update_review_count()
         self._check_delisting()
 
@@ -369,6 +370,7 @@ class MainWindow(QMainWindow):
         self.dashboard.set_crawl_progress("")
         self._source_label = source_label
         self._set_status("error" if error else "ok", error)
+        self.settings_view.refresh_index_status()    # a failed fetch shows there
         if movements:
             self.refresh_all()
             biggest = max(movements, key=lambda m: abs(m.change_pct))

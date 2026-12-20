@@ -3,21 +3,21 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime
 from typing import Dict, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, QFrame,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame,
                                QGroupBox, QHBoxLayout, QLabel, QMessageBox,
                                QLineEdit, QPushButton, QScrollArea, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QHeaderView)
 
 from .. import discovery, marketdata, scrape
-from ..config import CURRENCIES, FIRST_SHOP
-from ..marketdata import DEFAULT_FRED_SERIES
+from ..config import CURRENCIES, FIRST_SHOP, INDEX_URL, is_web_address
 from ..paths import data_dir, sources_path
 from ..sources import HttpSource
 
@@ -39,12 +39,14 @@ class SettingsView(QWidget):
     theme_changed = Signal(str)
     notice = Signal(str)
     crawl_requested = Signal()
+    _index_fetched = Signal(str, object)         # the address, a marketdata.Fetched
 
     def __init__(self, db, settings, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.db = db
         self.settings = settings
         self._loading = False
+        self._index_fetched.connect(self._on_index_fetched)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 12)
@@ -295,11 +297,12 @@ class SettingsView(QWidget):
         layout.setSpacing(9)
 
         explain = QLabel(
-            "The shipped curve runs on published contract pricing up to September "
-            "2026; past that it was a straight-line guess. Point it at a live index "
-            "and the app measures how far this category moved for each point the "
-            "index moved, then carries the curve forward on that relationship. "
-            "History before the handover date never changes."
+            "The dashed curves behind the dashboard\u2019s chart. Off, they are the "
+            "shipped model of the shortage. On, memory and SSDs show real monthly "
+            f"prices from {marketdata.FEED_NAME} instead: the cheapest DDR5 and NVMe per "
+            "GB on Amazon each month, in dollars. SATA SSDs follow NVMe, as the file "
+            "leaves them out, and graphics cards, which it doesn\u2019t cover, keep the "
+            "model. Context only: none of it enters a price, a figure or an alert."
         )
         explain.setObjectName("CardFoot")
         explain.setWordWrap(True)
@@ -310,41 +313,31 @@ class SettingsView(QWidget):
 
         self.index_provider = QComboBox()
         self.index_provider.addItem("Off \u2014 use the shipped curve", "off")
-        self.index_provider.addItem("FRED producer price index", "fred")
-        self.index_provider.addItem("A CSV address I supply", "csv")
+        self.index_provider.addItem("Stanford memory prices, monthly", marketdata.FEED)
         index = self.index_provider.findData(self.settings.index_provider)
         self.index_provider.setCurrentIndex(max(index, 0))
         self.index_provider.currentIndexChanged.connect(self._on_provider)
         form.addRow("Source", self.index_provider)
 
-        self.fred_key = QLineEdit(self.settings.fred_api_key)
-        self.fred_key.setPlaceholderText("free from fred.stlouisfed.org")
-        self.fred_key.setEchoMode(QLineEdit.PasswordEchoOnEdit)
-        self.fred_key.editingFinished.connect(self._save)
-        form.addRow("FRED key", self.fred_key)
-
-        self.fred_series = QLineEdit(
-            self.settings.fred_series.get("all", DEFAULT_FRED_SERIES["ram"]))
-        self.fred_series.setPlaceholderText(DEFAULT_FRED_SERIES["ram"])
-        self.fred_series.editingFinished.connect(self._save)
-        form.addRow("FRED series id", self.fred_series)
-
-        self.csv_url = QLineEdit(self.settings.index_csv_urls.get("all", ""))
-        self.csv_url.setPlaceholderText("https://example.com/memory-index.csv")
-        self.csv_url.editingFinished.connect(self._save)
-        form.addRow("CSV address", self.csv_url)
+        # There to follow the file if it moves. It can't be left empty or hold
+        # something that isn't an address: _on_index_url puts a working one back.
+        self.index_url = QLineEdit(self.settings.index_url)
+        self.index_url.setPlaceholderText(INDEX_URL)
+        self.index_url.setCursorPosition(0)
+        self.index_url.editingFinished.connect(self._on_index_url)
+        form.addRow("File address", self.index_url)
 
         self.index_hours = QSpinBox()
         self.index_hours.setRange(1, 168)
         self.index_hours.setSuffix(" hours")
         self.index_hours.setValue(self.settings.index_refresh_hours)
         self.index_hours.valueChanged.connect(self._save)
-        form.addRow("Refresh every", self.index_hours)
+        form.addRow("Look for a new month every", self.index_hours)
         layout.addLayout(form)
 
         row = QHBoxLayout()
         self.index_test = QPushButton("Fetch it now")
-        self.index_test.clicked.connect(self._test_index)
+        self.index_test.clicked.connect(self._fetch_index)
         row.addWidget(self.index_test)
         row.addStretch(1)
         layout.addLayout(row)
@@ -354,54 +347,71 @@ class SettingsView(QWidget):
         self.index_status.setWordWrap(True)
         layout.addWidget(self.index_status)
 
-        self._on_provider()
-        self._refresh_index_status()
+        self._index_address = self.settings.index_url     # what the copy on file came from
+        self._fetching_index = False
+        self.refresh_index_status()
         return box
 
     def _on_provider(self) -> None:
-        provider = self.index_provider.currentData()
-        for widget in (self.fred_key, self.fred_series):
-            widget.setEnabled(provider == "fred")
-        self.csv_url.setEnabled(provider == "csv")
-        self.index_test.setEnabled(provider != "off")
         self._save()
-        marketdata.load_into_curve(self.db, self.settings)     # Off drops a fetched curve at once
-        self._refresh_index_status()
+        marketdata.load_into_curve(self.db, self.settings)     # shows or drops it at once
+        self.refresh_index_status()
+        if self.settings.index_provider != "off" and not all(
+                self.db.index_series(c, marketdata.FEED) for c in marketdata.SERIES):
+            self._fetch_index()
 
-    def _refresh_index_status(self) -> None:
-        when = self.db.get_meta("index_refreshed")
-        feed = self.db.get_meta("index_feed")
-        if self.index_provider.currentData() == "off":
+    def _on_index_url(self) -> None:
+        """Done typing: keep a web address, and put the last good one back
+        otherwise. Emptied, it goes back to Stanford's."""
+        typed = self.index_url.text().strip()
+        refused = bool(typed) and not is_web_address(typed)
+        if not typed:
+            self.settings.index_url = INDEX_URL
+        self._save()
+        self.index_url.setText(self.settings.index_url)
+        self.index_url.setCursorPosition(0)
+        if self.settings.index_url != self._index_address:
+            self._fetch_index()
+        elif refused:
             self.index_status.setText(
-                "Running on the shipped curve. Everything after 15 September 2026 "
-                "is extrapolated.")
-        elif when and feed:
+                f"\u201c{typed}\u201d is not a web address, so the last one was put back. "
+                + marketdata.status(self.db, self.settings))
+
+    def refresh_index_status(self) -> None:
+        on = self.settings.index_provider != "off"
+        self.index_url.setEnabled(on)
+        self.index_hours.setEnabled(on)
+        self.index_test.setEnabled(on and not self._fetching_index)
+        self.index_status.setText("Fetching\u2026" if on and self._fetching_index
+                                  else marketdata.status(self.db, self.settings))
+
+    def _fetch_index(self) -> None:
+        """Off this thread: a site that doesn't answer would hold the window."""
+        self._save()
+        if self._fetching_index or self.settings.index_provider == "off":
+            return
+        url = self._index_address = self.settings.index_url
+        self._fetching_index = True
+        self.refresh_index_status()
+
+        def work() -> None:
+            fetched = marketdata.fetch(url)
             try:
-                stamp = datetime.fromisoformat(when).astimezone().strftime("%d %b %H:%M")
-            except ValueError:
-                stamp = when
-            self.index_status.setText(f"Last fetched {stamp} from {feed}.")
-        else:
-            self.index_status.setText("Not fetched yet.")
+                self._index_fetched.emit(url, fetched)
+            except RuntimeError:                 # the window closed meanwhile
+                pass
+        threading.Thread(target=work, name="market-index", daemon=True).start()
 
-    def _test_index(self) -> None:
-        self._save()
-        self.index_test.setEnabled(False)
-        self.index_status.setText("Fetching\u2026")
-        QApplication.processEvents()
-        try:
-            written, problem = marketdata.refresh(self.db, self.settings)
-        except Exception as exc:                            # noqa: BLE001
-            written, problem = 0, str(exc)
-        if written:
-            report = marketdata.load_into_curve(self.db, self.settings)
-            detail = "; ".join(f"{k}: {v}" for k, v in report.items())
-            self.index_status.setText(
-                f"Fetched {written} point(s). {detail or 'not enough overlap to fit yet'}")
+    def _on_index_fetched(self, url: str, fetched) -> None:
+        self._fetching_index = False
+        if url != self.settings.index_url:       # changed while it was on its way
+            self._fetch_index()
+            self.refresh_index_status()
+            return
+        if marketdata.store(self.db, fetched):
+            marketdata.load_into_curve(self.db, self.settings)
             self.notice.emit("Market index updated")
-        else:
-            self.index_status.setText(problem or "Nothing came back.")
-        self.index_test.setEnabled(True)
+        self.refresh_index_status()
 
     def _alerts_group(self) -> QGroupBox:
         box = QGroupBox("Active alerts")
@@ -514,13 +524,9 @@ class SettingsView(QWidget):
             s.track(shop, tick.isChecked())
         if hasattr(self, "index_provider"):
             s.index_provider = self.index_provider.currentData()
-            s.fred_api_key = self.fred_key.text().strip()
-            series = self.fred_series.text().strip()
-            s.fred_series = {"all": series} if series else {}
-            if series:
-                s.fred_series.update({c: series for c in DEFAULT_FRED_SERIES})
-            url = self.csv_url.text().strip()
-            s.index_csv_urls = {"all": url} if url else {}
+            url = self.index_url.text().strip()
+            if is_web_address(url):              # it may be half typed
+                s.index_url = url
             s.index_refresh_hours = self.index_hours.value()
         s.save()
         self._refresh_source_status()

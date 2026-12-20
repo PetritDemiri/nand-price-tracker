@@ -179,26 +179,24 @@ class SettingsTakeEffectTests(ViewTest):
         return path
 
     def test_market_index_off_drops_a_fetched_curve(self) -> None:
-        self.addCleanup(market.set_extension, {})
-        market.set_extension({})
-        day = date(2026, 12, 15)
-        shipped = market.category_index("ram", day)
-        self.db.store_index("ram", "csv", [
-            ((market.BASELINE_DATE + timedelta(days=30 * i)).isoformat(), 100.0 + 12 * i)
-            for i in range(18)])
-        self.db.set_meta("index_feed", "csv")
-        self.settings.index_provider = "csv"
+        self.addCleanup(market.set_monthly, {})
+        for category in marketdata.SERIES:
+            self.db.replace_index(category, marketdata.FEED,
+                                  [("2026-10-01", 14.0), ("2026-11-01", 15.0)])
+        self.settings.index_provider = marketdata.FEED
+        marketdata.load_into_curve(self.db, self.settings)
         view = SettingsView(self.db, self.settings)
-        fetched = market.category_index("ram", day)
-        self.assertNotAlmostEqual(fetched, shipped, 2)
+        fetched = market.monthly("ram")
+        self.assertEqual(len(fetched), 2)
 
         view.index_provider.setCurrentIndex(view.index_provider.findData("off"))
-        self.assertEqual(market.category_index("ram", day), shipped)
+        self.assertEqual(market.monthly("ram"), [])
         marketdata.load_into_curve(self.db, self.settings)          # the next start
-        self.assertEqual(market.category_index("ram", day), shipped)
+        self.assertEqual(market.monthly("ram"), [])
 
-        view.index_provider.setCurrentIndex(view.index_provider.findData("csv"))
-        self.assertEqual(market.category_index("ram", day), fetched)
+        with mock.patch.object(marketdata, "fetch", side_effect=AssertionError):
+            view.index_provider.setCurrentIndex(view.index_provider.findData(marketdata.FEED))
+        self.assertEqual(market.monthly("ram"), fetched)
 
     def test_charts_open_in_applies_without_a_restart(self) -> None:
         view, page = CategoryView(self.db, self.settings, "ram"), SettingsView(self.db, self.settings)
@@ -1179,20 +1177,26 @@ class KeyboardFocusTests(WindowTest):
         """It is saved when the box loses focus, which buttons no longer take from it."""
         page = self.main.settings_view
         self.main.show_view("settings")
-        page.index_provider.setCurrentIndex(page.index_provider.findData("csv"))
+        patch = mock.patch.object(marketdata, "fetch",
+                                  return_value=marketdata.Fetched(problem="not in a test"))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(market.set_monthly, {})
+        page.index_provider.setCurrentIndex(page.index_provider.findData(marketdata.FEED))
         self.settle()
         for target in (page.live, self.main._buttons["dashboard"]):
-            page.csv_url.setFocus(Qt.MouseFocusReason)
-            page.csv_url.setText(f"https://example.com/{id(target)}.csv")
-            self.assertTrue(page.csv_url.hasFocus())
-            area = page.csv_url.parentWidget()
+            page.index_url.setFocus(Qt.MouseFocusReason)
+            page.index_url.setText(f"https://example.com/{id(target)}.csv")
+            self.assertTrue(page.index_url.hasFocus())
+            area = page.index_url.parentWidget()
             while not hasattr(area, "ensureWidgetVisible"):
                 area = area.parentWidget()
             area.ensureWidgetVisible(target) if page.isAncestorOf(target) else None
             self.settle()
             self.click(target)
             with self.subTest(target=target.text()):
-                self.assertEqual(self.settings.index_csv_urls.get("all"), page.csv_url.text())
+                self.assertEqual(self.settings.index_url,
+                                 f"https://example.com/{id(target)}.csv")
 
 
 class ThemeSwitchTests(WindowTest):

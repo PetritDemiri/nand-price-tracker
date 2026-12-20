@@ -875,37 +875,21 @@ class Database:
         return parse_iso(row["m"]) if row and row["m"] else None
 
     # -- external index feed ----------------------------------------------
-    def store_index(self, category: str, feed: str,
-                    points: Iterable[Tuple[str, float]]) -> int:
+    def replace_index(self, category: str, feed: str,
+                      points: Iterable[Tuple[str, float]]) -> None:
+        """Put a newly read series in place of the last one, whole: a month the
+        feed has withdrawn goes too. All or nothing."""
         rows = [(category, day, float(value), feed) for day, value in points]
-        if not rows:
-            return 0
-        with self._write_lock:
-            cur = self.conn.executemany(
-                "INSERT INTO index_points(category, day, value, feed) VALUES(?,?,?,?) "
-                "ON CONFLICT(category, day, feed) DO UPDATE SET value=excluded.value",
-                rows,
-            )
-            self.conn.commit()
-        return cur.rowcount or len(rows)
+        with self._write_lock, self.conn:
+            self.conn.execute("DELETE FROM index_points WHERE category=? AND feed=?",
+                              (category, feed))
+            self.conn.executemany(
+                "INSERT INTO index_points(category, day, value, feed) VALUES(?,?,?,?)", rows)
 
-    def index_series(self, category: str, feed: Optional[str] = None) -> List[Tuple[str, float]]:
-        sql = "SELECT day, value FROM index_points WHERE category=?"
-        args: list = [category]
-        if feed:
-            sql += " AND feed=?"
-            args.append(feed)
-        sql += " ORDER BY day"
-        return [(r["day"], float(r["value"])) for r in self.conn.execute(sql, args)]
-
-    def index_feeds(self) -> List[str]:
-        return [r["feed"] for r in
-                self.conn.execute("SELECT DISTINCT feed FROM index_points ORDER BY feed")]
-
-    def clear_index(self, feed: str) -> None:
-        with self._write_lock:
-            self.conn.execute("DELETE FROM index_points WHERE feed=?", (feed,))
-            self.conn.commit()
+    def index_series(self, category: str, feed: str) -> List[Tuple[str, float]]:
+        return [(r["day"], float(r["value"])) for r in self.conn.execute(
+            "SELECT day, value FROM index_points WHERE category=? AND feed=? ORDER BY day",
+            (category, feed))]
 
     # -- what complete crawls recorded --------------------------------------
     def complete_crawls(self) -> List[Tuple[str, str]]:

@@ -32,6 +32,9 @@ from datetime import date, datetime, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
 BASELINE_DATE = date(2025, 9, 1)
+# The last anchor that reflects something somebody published. What comes after it
+# in ANCHORS only keeps the curve running.
+LAST_REPORTED = date(2026, 9, 15)
 
 # (date, index) with the baseline day at 1.00. Linear interpolation in log space
 # between anchors keeps month-to-month growth smooth instead of stair-stepped.
@@ -120,41 +123,25 @@ def _interp(anchors: Sequence[Tuple[date, float]], day: date) -> float:
     return anchors[-1][1]
 
 
-# Filled in by marketdata.load_into_curve() when a live index is configured.
-# Empty means the shipped anchors are all there is, which is the offline case.
-_EXTENSION: Dict[str, List[Tuple[date, float]]] = {}
-# Bumped whenever the extension changes, so caches keyed on it can't go stale.
-_GENERATION = 0
+# One price a month from outside, where marketdata has one for the category. It
+# is drawn in place of the modelled curve, never mixed into it. Empty means the
+# anchors are all there is, which is the offline case.
+_MONTHLY: Dict[str, List[Tuple[date, float]]] = {}
 
 
-def set_extension(extension: Dict[str, List[Tuple[date, float]]]) -> None:
-    """Hand the curve a data-driven tail. Pass {} to go back to the anchors."""
-    global _EXTENSION, _GENERATION
-    _EXTENSION = {k: sorted(v) for k, v in (extension or {}).items() if v}
-    _GENERATION += 1
+def set_monthly(series: Dict[str, List[Tuple[date, float]]]) -> None:
+    """category -> (first day of the month, price). Pass {} for the anchors."""
+    global _MONTHLY
+    _MONTHLY = {k: sorted(v) for k, v in series.items() if v}
 
 
-def extension_range(category: str) -> Optional[Tuple[date, date]]:
-    points = _EXTENSION.get(model_category(category))
-    return (points[0][0], points[-1][0]) if points else None
+def monthly(category: str) -> List[Tuple[date, float]]:
+    return _MONTHLY.get(model_category(category), [])
 
 
-def has_extension() -> bool:
-    return bool(_EXTENSION)
-
-
-def category_index(category: str, day: date, dynamic: bool = True) -> float:
-    """Category-wide multiplier against the 1 Sep 2025 baseline.
-
-    With dynamic=False you always get the shipped anchors, which is what the
-    elasticity fit needs so it is not measuring itself.
-    """
-    category = model_category(category)
-    if dynamic:
-        points = _EXTENSION.get(category)
-        if points and day >= points[0][0]:
-            return _interp(points, day)
-    return _interp(ANCHORS.get(category, ANCHORS["nvme_ssd"]), day)
+def category_index(category: str, day: date) -> float:
+    """The modelled category-wide multiplier against the 1 Sep 2025 baseline."""
+    return _interp(ANCHORS.get(model_category(category), ANCHORS["nvme_ssd"]), day)
 
 
 def today() -> date:

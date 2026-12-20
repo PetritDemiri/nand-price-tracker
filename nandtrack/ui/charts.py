@@ -10,7 +10,9 @@ real index - drawn solid with a marker on each one. Its backdrop is context -
 the modelled category curve on the dashboard - drawn thin, dashed and faded
 behind them, kept out of the legend, and read out with a "~" - and can be
 hidden altogether (set_backdrop_visible), as the dashboard does by default so
-the real lines are the subject. Its dots are extra observations shown as
+the real lines are the subject. A backdrop of monthly prices has a ring on each
+month, which is all there is: the dashes only join them, and the readout names
+the month, and gives nothing further than half a month from one. Its dots are extra observations shown as
 points only. A series can also be thin: a detail beside the main lines - one
 shop's own index - drawn fine, in a pattern that is never the backdrop's dashes,
 and left out of the legend.
@@ -52,6 +54,8 @@ def epoch(dt: datetime) -> float:
 # Within this distance of the cursor a real price is read out; further away
 # the readout falls back to the backdrop and marks it as an estimate.
 READOUT_REACH_SECONDS = 3 * 86400
+# A monthly backdrop answers within its month: half of one, either side.
+MONTH_REACH_SECONDS = 16 * 86400
 # Draw a marker on every real price while there are few enough to see.
 MARKER_LIMIT = 250
 # Most lines in the readout: five categories, each with two shops' own lines.
@@ -68,6 +72,7 @@ class Series:
     points: Sequence[tuple] = ()                                # (when, value[, in_stock])
     colour: Optional[str] = None
     backdrop: Sequence[Tuple[datetime, float]] = ()             # context, never data
+    backdrop_monthly: bool = False                              # ... one price a month
     baseline: Optional[float] = None                            # percent mode's zero
     dots: Sequence[Tuple[datetime, float]] = ()                 # points-only extras
     thin: Optional[Sequence[float]] = None                      # a thin line's dash pattern
@@ -81,6 +86,7 @@ class _Prepared:
     stock: List[Optional[bool]]
     bx: List[float] = field(default_factory=list)
     by: List[float] = field(default_factory=list)
+    monthly: bool = False
     dx: List[float] = field(default_factory=list)
     dy: List[float] = field(default_factory=list)
     baseline: Optional[float] = None
@@ -285,6 +291,7 @@ class PriceChart(QWidget):
                 stock=[p[2] if len(p) > 2 else None for p in s.points],
                 bx=[epoch(p[0]) for p in s.backdrop],
                 by=[p[1] for p in s.backdrop],
+                monthly=s.backdrop_monthly,
                 dx=[epoch(p[0]) for p in s.dots],
                 dy=[p[1] for p in s.dots],
                 baseline=s.baseline,
@@ -322,10 +329,14 @@ class PriceChart(QWidget):
                 # dashed so it never reads as data, and underneath everything.
                 faded = QColor(s.colour)
                 faded.setAlpha(70)
+                ring = QColor(s.colour)
+                ring.setAlpha(170)
                 backdrop = self.plot.plot(
                     s.bx, self._scaled(s.by, ref),
                     pen=pg.mkPen(faded, width=1.0, style=Qt.DashLine),
-                    autoDownsample=True,
+                    symbol="o" if s.monthly else None, symbolSize=6,
+                    symbolPen=pg.mkPen(ring, width=1.2), symbolBrush=pg.mkBrush(panel),
+                    autoDownsample=not s.monthly,
                 )
                 backdrop.setZValue(-5)
                 backdrop.setVisible(self._backdrop_visible)   # hidden: out of autorange too
@@ -501,7 +512,7 @@ class PriceChart(QWidget):
         self.vline.show()
 
         lines: List[str] = []
-        stamp = ""
+        stamp = month = ""
         for label, s in self._series.items():
             ref = s.reference()
             idx = min(range(len(s.xs)), key=lambda i: abs(s.xs[i] - x)) if s.xs else None
@@ -512,6 +523,8 @@ class PriceChart(QWidget):
                 at, value, prefix = s.xs[idx], s.ys[idx], ""
             elif model:
                 b = min(range(len(s.bx)), key=lambda i: abs(s.bx[i] - x))
+                if s.monthly and abs(s.bx[b] - x) > MONTH_REACH_SECONDS:
+                    continue                                     # no price for that month
                 at, value, prefix = s.bx[b], s.by[b], "~"        # the model, marked
             else:
                 continue
@@ -522,6 +535,10 @@ class PriceChart(QWidget):
             name = label if len(label) <= 34 else label[:33] + "\u2026"
             if near and s.stock[idx] is False:
                 shown += "  out of stock"
+            if s.monthly and not near:
+                month = datetime.fromtimestamp(at, tz=timezone.utc).strftime("%b %Y")
+                lines.append(f"{name}  {shown}  ({month})")
+                continue
             lines.append(f"{name}  {shown}")
             # A real price is stamped to the minute; a model value is a day.
             fmt = "%d %b %Y, %H:%M" if near else "%d %b %Y"
@@ -530,6 +547,7 @@ class PriceChart(QWidget):
             self.readout.hide()
             self._show_legend(True)
             return
+        stamp = stamp or month
         text = stamp + "\n" + "\n".join(lines[:READOUT_LINES])
         if len(lines) > READOUT_LINES:
             text += f"\n+{len(lines) - READOUT_LINES} more"

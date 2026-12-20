@@ -368,6 +368,20 @@ def index_change(points: Sequence[IndexPoint], days: int) -> Optional[float]:
     return pct(last.value, earlier[-1].value) if earlier else None
 
 
+def monthly_context(category: str, rebase_on: Optional[datetime] = None
+                    ) -> List[Tuple[datetime, float]]:
+    """The category's outside prices, one point a month, as 100 in the month the
+    real index starts - or in the last month there is, when they don't reach it.
+    Empty when there are none. A price is for its whole month, so it stands in
+    the middle of it. Context for the chart; never a figure."""
+    months = market.monthly(category)
+    if not months:
+        return []
+    start = (rebase_on or _now()).date()
+    base = [value for month, value in months if month <= start] or [months[0][1]]
+    return [(_noon(month.replace(day=15)), value / base[-1] * 100.0) for month, value in months]
+
+
 def modelled_context(category: str, rebase_on: Optional[datetime] = None
                      ) -> List[Tuple[datetime, float]]:
     """The modelled category curve from September 2025 to today, as 100 on
@@ -400,7 +414,8 @@ class CategoryStat:
     by_shop: Dict[str, List[IndexPoint]] = field(default_factory=dict)   # each shop's own
     week: Optional[float] = None     # real index over 7 days
     since_start: Optional[float] = None   # real index since it started
-    modelled: List[Tuple[datetime, float]] = field(default_factory=list)
+    context: List[Tuple[datetime, float]] = field(default_factory=list)   # never a figure
+    context_monthly: bool = False    # outside prices, one a month; else the modelled curve
 
     @property
     def started(self) -> Optional[datetime]:
@@ -423,6 +438,8 @@ def category_stats(db: Database, products: Optional[Sequence[ProductStat]] = Non
         cheapest = cheapest_available(priced)
         by_shop = indexes[key]
         index = combine_indexes(by_shop)
+        started = index[0].when if index else None
+        monthly = monthly_context(key, started)
         out.append(CategoryStat(
             key=key, label=meta["label"], colour=meta["colour"], blurb=meta["blurb"],
             listed=len(stats),
@@ -435,7 +452,8 @@ def category_stats(db: Database, products: Optional[Sequence[ProductStat]] = Non
             by_shop=by_shop,
             week=index_change(index, 7),
             since_start=pct(index[-1].value, index[0].value) if len(index) > 1 else None,
-            modelled=modelled_context(key, index[0].when if index else None),
+            context=monthly or modelled_context(key, started),
+            context_monthly=bool(monthly),
         ))
     return out
 

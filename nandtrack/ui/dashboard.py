@@ -178,12 +178,12 @@ class Dashboard(QWidget):
             f"NANDTrack follows every memory module, graphics card and SSD in {shops}'s "
             "listings, with a real price for each on every crawl. Its price history starts "
             "with your first crawl: until then there is no price in the app, only the dashed "
-            "curve below, which is a model. The first crawl reads every "
+            "curve below, which is context. The first crawl reads every "
             f"listing page: {self._first_crawls()}. After that, a daily crawl of "
             "the in-stock pages takes about 60 page loads and 3 minutes, and a weekly one "
             "rereads everything to learn what is out of stock or gone. Nothing is fetched "
-            "until you start; you can stop it in Settings. The dashed lines below are the "
-            "modelled curve from published contract pricing: context, not prices.")
+            "until you start; you can stop it in Settings. The dashed lines below are "
+            "context, not prices here.")
         self.start_button.show()
         self.not_now.show()
 
@@ -238,16 +238,16 @@ class Dashboard(QWidget):
         shop_row.addStretch(1)
         self.shop_row.hide()
         # "Real prices" - the crawls only, no modelled curve - is the default;
-        # the longer ranges bring the modelled curve back as context.
+        # the longer ranges bring the dashed curves back as context.
         self._range = "real"
         self._range_buttons: Dict[str, QPushButton] = {}
         group = QButtonGroup(panel)
         group.setExclusive(True)
         for key, label, tip in (
                 ("real", "Real prices", "Only the period the crawls cover"),
-                ("3m", "3M", "Three months, with the modelled curve as context"),
-                ("1y", "1Y", "A year, with the modelled curve as context"),
-                ("all", "All", "The whole modelled shortage, as context")):
+                ("3m", "3M", "Three months, with the dashed curves as context"),
+                ("1y", "1Y", "A year, with the dashed curves as context"),
+                ("all", "All", "The whole shortage since September 2025, as context")):
             btn = ToggleButton(label, at_least=RANGE_WIDTH)
             btn.setToolTip(tip)
             btn.clicked.connect(lambda _=False, k=key: self.set_range(k))
@@ -344,10 +344,10 @@ class Dashboard(QWidget):
 
     def _draw_index(self) -> None:
         """Solid: each category's real index, across the shops. Thin, when asked
-        for: each shop's own. Dashed, behind: the modelled curve, rebased to the
-        same day, for the shortage's shape."""
+        for: each shop's own. Dashed, behind: the context - outside prices by the
+        month, or the modelled curve - rebased to when the index starts."""
         series = [Series(stat.label, [(p.when, p.value) for p in stat.index], stat.colour,
-                         backdrop=stat.modelled)
+                         backdrop=stat.context, backdrop_monthly=stat.context_monthly)
                   for stat in self._cats]
         for i, (key, btn) in enumerate(self._shop_buttons.items()):
             if btn.isChecked() and len(self._indexed) > 1:
@@ -390,9 +390,9 @@ class Dashboard(QWidget):
                         f"{at_shop(money(line.price), line.shop)}" for line in bill.lines))
 
     def set_range(self, key: str) -> None:
-        """Real prices (default): the crawled period, modelled curve hidden.
-        3M / 1Y / All: that span, with the modelled curve behind as context.
-        With no real index yet, the modelled curve is all there is to show."""
+        """Real prices (default): the crawled period, context hidden.
+        3M / 1Y / All: that span, with the context behind.
+        With no real index yet, the context is all there is to show."""
         self._range = key
         self._range_buttons[key].setChecked(True)
         real_only = key == "real" and self.chart.has_data()
@@ -408,8 +408,8 @@ class Dashboard(QWidget):
 
     def _update_provenance(self, cats) -> None:
         """Say plainly where the lines on this chart came from."""
-        from .. import market
-        from ..marketdata import LAST_REPORTED
+        from .. import marketdata
+        from ..market import LAST_REPORTED
         started = [c.started for c in cats if c.started]
         if started:
             first = min(started).astimezone().strftime("%d %b %Y")
@@ -425,12 +425,24 @@ class Dashboard(QWidget):
             if (not self.settings.tracked_shops()
                     and self.db.get_meta(FIRST_RUN_DISMISSED) == "1"):
                 real += " Turn on shop discovery in Settings to start it."
-        feed = self.db.get_meta("index_feed") if market.has_extension() else None
-        source = (f"published contract pricing to {LAST_REPORTED.strftime('%d %B %Y')} "
-                  f"and {feed} since" if feed else "published contract pricing")
-        model = (f"Dashed lines are the modelled category curve from {source}, rebased to "
-                 "the same day, to show the shortage\u2019s shape; they are context, not prices.")
-        hidden = ("The modelled curve is hidden here: 3M, 1Y and All show it as context.")
+        monthly = [c for c in cats if c.context_monthly]
+        modelled = [c.label for c in cats if not c.context_monthly]
+        model = "modelled from published contract pricing"
+        if monthly:
+            last = max(c.context[-1][0] for c in monthly)
+            model = ("Rings are outside prices, one a month to "
+                     f"{last:%b %Y}, from {marketdata.FEED_NAME}: the cheapest DDR5 and NVMe "
+                     "per GB on Amazon, in dollars, 100 in the month the index starts or the "
+                     "last one before it. The dashes only join them."
+                     + (f" {_names(modelled)}: dashed, {model}." if modelled else "")
+                     + " All of it is context, not prices here.")
+        else:
+            model = (f"Dashed lines are the category curve {model} to {LAST_REPORTED.day} "
+                     f"{LAST_REPORTED:%B %Y} and extrapolated since, rebased to the same day, to "
+                     "show the shortage\u2019s shape; they are context, not prices.")
+            if self.settings.index_provider != "off":
+                model += " The market index has brought no prices yet: Settings says why."
+        hidden = "The dashed curves are hidden here: 3M, 1Y and All show them as context."
         self._notes = (f"{real} {hidden}", f"{real} {model}")
         self.legend_note.keep_room_for(self._notes)
         self._show_note()

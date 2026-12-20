@@ -163,33 +163,25 @@ class FetchWorker(QObject):
     # -- work -------------------------------------------------------------
     @Slot()
     def _maybe_refresh_index(self) -> str:
-        """Pull the market index when it has gone stale, and reshape the tail."""
+        """Fetch the market index when the last try is old enough. One that failed
+        waits as long: the file changes once a month."""
         settings = self._settings
-        if self._db is None or settings is None:
-            return ""
-        if getattr(settings, "index_provider", "off") == "off":
+        if self._db is None or settings is None or settings.index_provider == "off":
             return ""
         from . import marketdata
-        from .market import ANCHORS  # noqa: F401  (import guard for frozen builds)
 
-        last = self._db.get_meta("index_refreshed")
-        if last:
+        tried = self._db.get_meta("index_tried")
+        if tried:
             try:
-                age = datetime.now(timezone.utc) - datetime.fromisoformat(last)
-                if age < timedelta(hours=max(1, int(getattr(settings, "index_refresh_hours", 12)))):
+                age = datetime.now(timezone.utc) - datetime.fromisoformat(tried)
+                if age < timedelta(hours=max(1, int(settings.index_refresh_hours))):
                     return ""
             except ValueError:
                 pass
-
-        written, problem = marketdata.refresh(self._db, settings)
-        if not written:
+        if not marketdata.refresh(self._db, settings):
             return ""
-        # Installing the extension is all it takes: the curve is computed when
-        # it is drawn, so there is no stored history to redraw.
-        report = marketdata.load_into_curve(self._db, settings)
-        if not report:
-            return ""
-        return self._db.get_meta("index_feed") or "index"
+        self.catalog_changed.emit()              # the chart may be on screen
+        return marketdata.FEED_NAME
 
     @Slot()
     def poll(self) -> None:

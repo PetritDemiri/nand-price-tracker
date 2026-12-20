@@ -82,8 +82,7 @@ def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
                              f"The price database could not be opened.\n\n{exc}")
         return 1
 
-    # A cached market index reshapes the curve, so it has to be in place before
-    # anything is drawn against it.
+    # The market index on file has to be in place before anything is drawn.
     try:
         from .marketdata import load_into_curve
         load_into_curve(db, settings)

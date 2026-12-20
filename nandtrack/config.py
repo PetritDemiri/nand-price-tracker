@@ -5,11 +5,26 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List
+from urllib.parse import urlsplit
 
 from . import scrape
 from .paths import config_path
 
 FIRST_SHOP = "gjirafa50"                # the shop `Settings.discovery` switches
+
+# Where the market index comes from (marketdata.py), and what that file is.
+INDEX_PROVIDERS = ("off", "stanford")
+INDEX_URL = "https://dam.stanford.edu/assets/memory-prices/memory-prices.csv"
+
+
+def is_web_address(text: object) -> bool:
+    try:
+        parts = urlsplit(text if isinstance(text, str) else "")
+        return parts.scheme in ("http", "https") and bool(parts.hostname) \
+            and not any(c.isspace() for c in text)
+    except ValueError:
+        return False
+
 
 CURRENCIES = {
     "EUR": "\u20ac",
@@ -41,11 +56,16 @@ class Settings:
     default_chart_mode: str = "price"    # price | percent
     log_scale: bool = False
     last_view: str = "dashboard"
-    index_provider: str = "off"          # off | fred | csv
-    fred_api_key: str = ""
-    fred_series: Dict[str, str] = field(default_factory=dict)
-    index_csv_urls: Dict[str, str] = field(default_factory=dict)
+    index_provider: str = "off"          # one of INDEX_PROVIDERS
+    index_url: str = INDEX_URL           # always a web address: see __post_init__
     index_refresh_hours: int = 12
+
+    def __post_init__(self) -> None:
+        """A source that is on always has an address to go to."""
+        if self.index_provider not in INDEX_PROVIDERS:
+            self.index_provider = "off"
+        if not is_web_address(self.index_url):
+            self.index_url = INDEX_URL
 
     # -- persistence ------------------------------------------------------
     @classmethod
@@ -57,6 +77,11 @@ class Settings:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return cls()
+        # Up to v2.2.5 a source could be "csv", with an address of your own or
+        # with none. "fred" is gone, and ends up off.
+        if raw.get("index_provider") == "csv":
+            raw["index_provider"] = "stanford"
+            raw.setdefault("index_url", (raw.get("index_csv_urls") or {}).get("all"))
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in raw.items() if k in known})
 

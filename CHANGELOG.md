@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **The market index reads Stanford's monthly memory prices**: the cheapest DDR5
+  and NVMe per GB on Amazon, from the Digital Assets Model. The dashboard's 3M, 1Y
+  and All views ring each month where memory and SSDs had the modelled curve;
+  nothing is filled in between or carried on past the last month. Graphics cards
+  aren't in the file and keep the model. As before it is context only, and off
+  until you choose it.
+- **FRED is gone**, with its key and series: its index stayed flat through the last
+  shortage. Settings that used it are switched off.
+- **A source can't be left without an address.** Source could say CSV with none, and
+  Settings just said "Not fetched yet". The address is filled in, an empty or wrong
+  one is put back, and choosing the source fetches it at once. A CSV source without
+  an address becomes Stanford's. An address of your own is kept, but the file there
+  now has to have Stanford's columns.
+- When the file can't be reached or has changed, the chart keeps the last good copy
+  and Settings says what went wrong.
 - **Clicking a button no longer leaves a dotted rectangle on it.** The sidebar, all
   other buttons, tick boxes and drop-downs take focus from Tab, not from a click, and
   clicking a table no longer outlines a cell.
