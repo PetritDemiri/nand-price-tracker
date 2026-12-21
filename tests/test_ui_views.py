@@ -1871,25 +1871,31 @@ class DelistingNoteTests(ViewTest):
 
 
 class AutostartTests(ViewTest):
-    """Start with Windows: a value under HKCU's Run key. Tested on a scratch key."""
-
-    KEY = r"Software\NANDTrack-tests\Run"
+    """Start with Windows: a value under HKCU's Run key, and Task Manager's flag
+    for it. Tested on the run's own keys (tests/__init__), never on yours."""
 
     def setUp(self) -> None:
         super().setUp()
         from nandtrack import autostart
         if not autostart.supported():
             self.skipTest("Windows only")
-        self.autostart = autostart
-        self.addCleanup(self._remove_scratch_key)
-
-    def _remove_scratch_key(self) -> None:
         import winreg
-        for key in (self.KEY, self.KEY.rsplit("\\", 1)[0]):   # Run, then its parent
-            try:
-                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
-            except OSError:
-                pass                                  # never created
+        self.winreg, self.autostart = winreg, autostart
+        from tests import APPROVED_KEY, RUN_KEY, remove_test_keys
+        self.KEY, self.APPROVED = RUN_KEY, APPROVED_KEY
+        self.assertIn("NANDTrack-tests", autostart.RUN_KEY)      # never the real one
+        self.assertIn("NANDTrack-tests", autostart.APPROVED_KEY)
+        self.addCleanup(remove_test_keys)
+
+    def put(self, key: str, value) -> None:
+        with self.winreg.CreateKey(self.winreg.HKEY_CURRENT_USER, key) as k:
+            kind = self.winreg.REG_BINARY if isinstance(value, bytes) else self.winreg.REG_SZ
+            self.winreg.SetValueEx(k, "NANDTrack", 0, kind, value)
+
+    def on_the_real_folder(self):
+        """As a copy on %APPDATA%\\NANDTrack would be. Only the answer changes:
+        without NANDTRACK_HOME the data folder itself would be the real one."""
+        return mock.patch.object(self.autostart, "scratch_folder", lambda: False)
 
     def test_off_by_default(self) -> None:
         self.assertFalse(Settings().start_with_windows)
@@ -1904,19 +1910,123 @@ class AutostartTests(ViewTest):
         self.assertIsNone(self.autostart.registered(self.KEY))
         self.assertTrue(self.autostart.sync(False, self.KEY))   # already off: fine
 
+    def test_a_missing_entry_is_put_back_at_launch_and_the_log_says_so(self) -> None:
+        with self.on_the_real_folder(), self.assertLogs("nandtrack.autostart", "WARNING") as said:
+            self.assertEqual(self.autostart.at_launch(True), "restored")
+        self.assertEqual(self.autostart.registered(), self.autostart.command())
+        self.assertIn("missing", said.output[0])
+
+    def test_one_there_is_kept_with_a_fresh_path(self) -> None:
+        self.put(self.KEY, '"C:\\old\\NANDTrack.exe" --minimised')
+        with self.on_the_real_folder():
+            self.assertEqual(self.autostart.at_launch(True), "kept")
+        self.assertEqual(self.autostart.registered(), self.autostart.command())
+
+    def test_switched_off_in_task_manager_it_is_not_put_back(self) -> None:
+        self.put(self.APPROVED, bytes([3]) + bytes(11))
+        with self.on_the_real_folder():
+            self.assertTrue(self.autostart.switched_off_in_task_manager())
+            self.assertEqual(self.autostart.at_launch(True), "switched off in Task Manager")
+        self.assertIsNone(self.autostart.registered())
+        self.put(self.APPROVED, bytes([2]) + bytes(11))           # switched on again there
+        with self.on_the_real_folder():
+            self.assertFalse(self.autostart.switched_off_in_task_manager())
+            self.assertEqual(self.autostart.at_launch(True), "restored")
+
+    def test_off_in_settings_removes_it_at_launch(self) -> None:
+        self.put(self.KEY, "x")
+        with self.on_the_real_folder():
+            self.assertEqual(self.autostart.at_launch(False), "off")
+        self.assertIsNone(self.autostart.registered())
+
+    def test_a_copy_on_another_data_folder_leaves_it_alone(self) -> None:
+        self.put(self.KEY, "yours")                     # tests run with NANDTRACK_HOME set
+        self.assertFalse(self.autostart.applies())
+        self.assertEqual(self.autostart.at_launch(False), "left alone")
+        self.assertEqual(self.autostart.registered(), "yours")
+        self.winreg.DeleteKey(self.winreg.HKEY_CURRENT_USER, self.KEY)
+        self.assertEqual(self.autostart.at_launch(True), "left alone")
+        self.assertIsNone(self.autostart.registered())
+
     def test_the_settings_checkbox_saves_and_registers(self) -> None:
-        from unittest import mock
         from nandtrack.ui.settings_view import SettingsView
         calls = []
-        with mock.patch.object(self.autostart, "sync", lambda on: calls.append(on) or True), \
+        with self.on_the_real_folder(), \
+             mock.patch.object(self.autostart, "sync", lambda on: calls.append(on) or True), \
              mock.patch.object(Settings, "save", lambda s: None):
             view = SettingsView(self.db, self.settings)
+            self.assertTrue(view.autostart.isEnabled())
             self.assertFalse(view.autostart.isChecked())
             view.autostart.setChecked(True)
             view.autostart.setChecked(False)
         self.assertEqual(calls, [True, False])
         self.assertFalse(self.settings.start_with_windows)
 
+    def test_the_checkbox_says_when_task_manager_has_it_off(self) -> None:
+        from nandtrack.ui.settings_view import SettingsView
+        self.put(self.APPROVED, bytes([3]) + bytes(11))
+        said = []
+        with self.on_the_real_folder(), mock.patch.object(Settings, "save", lambda s: None):
+            view = SettingsView(self.db, self.settings)
+            view.notice.connect(said.append)
+            view.autostart.setChecked(True)
+        self.assertEqual(len(said), 1)
+        self.assertIn("Task Manager", said[0])
+        self.assertIsNotNone(self.autostart.registered())
+
+    def test_on_another_data_folder_the_checkbox_changes_nothing(self) -> None:
+        from nandtrack.ui.settings_view import SettingsView
+        with mock.patch.object(Settings, "save", lambda s: None):
+            view = SettingsView(self.db, self.settings)
+            self.assertFalse(view.autostart.isEnabled())
+            self.assertIn("NANDTRACK_HOME", view.autostart.toolTip())
+            view.autostart.setChecked(True)              # as if it could be clicked
+        self.assertIsNone(self.autostart.registered())
+
+
+class StartFailureTests(ViewTest):
+    """A start that fails says so: in the log, and on screen if it stops."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        hooks = sys.excepthook, __import__("threading").excepthook
+        self.addCleanup(lambda: (setattr(sys, "excepthook", hooks[0]),
+                                 setattr(__import__("threading"), "excepthook", hooks[1])))
+
+    def test_an_error_that_stops_the_start_is_logged_and_shown(self) -> None:
+        from nandtrack import app as start
+        one = mock.Mock(**{"start.return_value": "run"})
+        with mock.patch.object(start, "SingleInstance", return_value=one), \
+             mock.patch.object(start, "_run", side_effect=RuntimeError("boom")), \
+             mock.patch.object(start.QMessageBox, "critical") as box, \
+             mock.patch.object(sys, "argv", ["run.py", "--minimised"]), \
+             self.assertLogs("nandtrack.app", "INFO") as said:
+            self.assertEqual(start.main(), 1)
+        self.assertIn("starting", said.output[0])
+        self.assertIn("--minimised", said.output[0])
+        self.assertTrue(any("could not start" in line and "boom" in line for line in said.output))
+        self.assertIn("could not start", box.call_args[0][2])
+        one.release.assert_called_once()
+
+    def test_a_copy_that_leaves_it_to_another_says_so(self) -> None:
+        from nandtrack import app as start
+        one = mock.Mock(**{"start.return_value": "exit"})
+        with mock.patch.object(start, "SingleInstance", return_value=one), \
+             mock.patch.object(sys, "argv", ["run.py", "--minimised"]), \
+             self.assertLogs("nandtrack.app", "INFO") as said:
+            self.assertEqual(start.main(), 0)
+        self.assertIn("another copy has this data folder", said.output[-1])
+
+    def test_an_error_nothing_catches_goes_to_the_log(self) -> None:
+        from nandtrack import app as start
+        start.log_uncaught_errors()
+        try:
+            raise ValueError("lost before")
+        except ValueError:
+            error = sys.exc_info()
+        with self.assertLogs("nandtrack.app", "CRITICAL") as said:
+            sys.excepthook(*error)
+        self.assertIn("lost before", "\n".join(said.output))
 
 if __name__ == "__main__":
     unittest.main()

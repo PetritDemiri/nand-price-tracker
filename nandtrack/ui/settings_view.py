@@ -99,15 +99,23 @@ class SettingsView(QWidget):
         self.autostart.setChecked(self.settings.start_with_windows)
         self.autostart.toggled.connect(self._on_autostart)
         self.autostart.setVisible(autostart.supported())
+        if autostart.scratch_folder():             # only the real data folder decides
+            self.autostart.setEnabled(False)
+            self.autostart.setToolTip(
+                "This copy runs on another data folder (NANDTRACK_HOME), so it leaves "
+                "Windows start-up as it is. Change it in the copy on your own data.")
         form.addRow("", self.autostart)
         return box
 
     def _on_autostart(self, on: bool) -> None:
         from .. import autostart
-        if self._loading:
+        if self._loading or not autostart.applies():
             return
         if not autostart.sync(on):
             self.notice.emit("Windows start-up could not be changed - details in nandtrack.log")
+        elif on and autostart.switched_off_in_task_manager():
+            self.notice.emit("Task Manager has NANDTrack switched off under Startup, so "
+                             "Windows won't start it until you switch it on there")
         self._save()
 
     def _appearance_group(self) -> QGroupBox:

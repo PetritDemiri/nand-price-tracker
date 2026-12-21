@@ -82,6 +82,45 @@ class SingleInstanceTests(FolderTest):
         second = self.start_app("--minimised")
         self.assertTrue(self.wait_until(lambda: second.poll() is not None))
         self.assertEqual((second.returncode, shown), (0, []))
+        said = (self.folder / "nandtrack.log").read_text(encoding="utf-8")
+        self.assertIn("starting", said)                  # it leaves a trace
+        self.assertIn("another copy has this data folder", said)
+
+    def test_a_copy_on_another_data_folder_leaves_windows_start_up_alone(self) -> None:
+        """Its settings say "off" because it has none: it used to delete the Run
+        value, and every test run took your autostart away."""
+        from nandtrack import autostart
+        from tests import RUN_KEY, remove_test_keys
+        if not autostart.supported():
+            self.skipTest("Windows only")
+        import winreg
+        self.addCleanup(remove_test_keys)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            winreg.SetValueEx(k, "NANDTrack", 0, winreg.REG_SZ, "yours")
+        app = self.start_app()
+        log = self.folder / "nandtrack.log"
+        self.assertTrue(self.wait_until(lambda: log.exists() and "fetcher: started"
+                                        in log.read_text(encoding="utf-8")))
+        app.kill()
+        app.wait(10)
+        self.assertEqual(autostart.registered(RUN_KEY), "yours")
+        self.assertIn("left as it is", log.read_text(encoding="utf-8"))
+
+    def test_a_start_that_cannot_load_the_app_says_so(self) -> None:
+        """No log, no Qt: run.py writes the error itself and puts up a box."""
+        code = ("import sys, ctypes, runpy; sys.modules['nandtrack.app'] = None; "
+                "ctypes.windll.user32.MessageBoxW = lambda *a: print('BOX', a[1]); "
+                "runpy.run_path('run.py', run_name='__main__')")
+        if sys.platform != "win32":
+            self.skipTest("Windows only")
+        env = {**os.environ, "NANDTRACK_HOME": str(self.folder)}
+        done = subprocess.run([sys.executable, "-c", code, "--minimised"], cwd=ROOT, env=env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("BOX NANDTrack could not start", done.stdout)
+        said = (self.folder / "nandtrack.log").read_text(encoding="utf-8")
+        self.assertIn("CRITICAL run: NANDTrack could not be loaded (--minimised)", said)
+        self.assertIn("ModuleNotFoundError: import of nandtrack.app halted", said)
 
     def test_two_folders_do_not_meet(self) -> None:
         self.hold()

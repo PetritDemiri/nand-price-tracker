@@ -2,12 +2,19 @@
 
 Nothing has to be built first, and nothing is shipped: products come from what
 the shop lists, and the modelled category curve is computed when drawn.
+
+The log is opened first, so every start leaves a line, including one that ends
+early. Started by Windows the app has no console, and an error with nowhere to
+go would end it without a trace; errors go to the log, and one that stops the
+start says so on screen.
 """
 
 from __future__ import annotations
 
+import logging
+import os
 import sys
-import traceback
+import threading
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -18,6 +25,8 @@ from .db import Database
 from .paths import data_dir
 from .single import SingleInstance
 from .ui.main_window import MainWindow, app_icon
+
+log = logging.getLogger("nandtrack.app")
 
 
 def own_taskbar_identity() -> bool:
@@ -35,7 +44,24 @@ def own_taskbar_identity() -> bool:
         return False
 
 
+def log_uncaught_errors() -> None:
+    """An error nothing catches goes to the log. Without a console it was lost,
+    and in a slot Qt carried on as if nothing had happened."""
+    def to_log(kind, value, tb):
+        if issubclass(kind, KeyboardInterrupt):
+            sys.__excepthook__(kind, value, tb)
+            return
+        log.critical("uncaught error", exc_info=(kind, value, tb))
+    sys.excepthook = to_log
+    threading.excepthook = lambda a: to_log(a.exc_type, a.exc_value, a.exc_traceback)
+
+
 def main() -> int:
+    from .logsetup import setup_logging
+    setup_logging()
+    log_uncaught_errors()
+    log.info("NANDTrack %s starting (pid %d, %s): %s", VERSION, os.getpid(),
+             " ".join(sys.argv[1:]) or "no arguments", data_dir())
     own_taskbar_identity()                    # has to come before the first window
     QApplication.setApplicationName(APP_NAME)
     QApplication.setApplicationVersion(VERSION)
@@ -44,7 +70,7 @@ def main() -> int:
         QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
-    app = QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(sys.argv)
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)      # the tray keeps it alive
 
@@ -52,10 +78,15 @@ def main() -> int:
     # --minimised: started by Windows at logon - open in the tray, not on screen.
     at_logon = autostart.MINIMISED_FLAG in sys.argv[1:]
 
-    # Before the log, the settings and the database: they belong to one copy.
+    # Before the settings and the database: they belong to one copy.
     # Windows starting a second copy is no reason to bring the window up.
     single = SingleInstance(data_dir())
     verdict = single.start(raise_first=not at_logon)
+    if verdict == "exit":
+        log.info("another copy has this data folder; %s", "this one leaves it to it"
+                 if at_logon else "it was asked to show its window, and this one closes")
+    elif verdict == "stuck":
+        log.warning("another copy has this data folder but does not answer")
     if verdict != "run":
         if verdict == "stuck":
             QMessageBox.warning(None, APP_NAME, (
@@ -65,19 +96,24 @@ def main() -> int:
         return 0 if verdict == "exit" else 1
     try:
         return _run(app, single, at_logon)
+    except Exception as exc:                  # noqa: BLE001
+        log.critical("NANDTrack could not start", exc_info=True)
+        QMessageBox.critical(None, APP_NAME, (
+            f"{APP_NAME} could not start, so it is not collecting prices.\n\n{exc}\n\n"
+            "The details are in nandtrack.log, in the data folder:\n" f"{data_dir()}"))
+        return 1
     finally:
         single.release()
+        log.info("NANDTrack closed")
 
 
 def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
-    from .logsetup import setup_logging
-    setup_logging()
-
     settings = Settings.load()
 
     try:
         db = Database()                       # also migrates older databases in place
     except Exception as exc:                  # noqa: BLE001
+        log.critical("the price database could not be opened", exc_info=True)
         QMessageBox.critical(None, APP_NAME,
                              f"The price database could not be opened.\n\n{exc}")
         return 1
@@ -87,14 +123,14 @@ def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
         from .marketdata import load_into_curve
         load_into_curve(db, settings)
     except Exception:                         # noqa: BLE001
-        traceback.print_exc()
+        log.exception("the market index on file could not be loaded")
 
     from . import autostart
     if autostart.supported():
-        try:                                  # keep the Run value's path current
-            autostart.sync(settings.start_with_windows)
+        try:                                  # keep the Run value current, or put it back
+            autostart.at_launch(settings.start_with_windows)
         except Exception:                     # noqa: BLE001
-            traceback.print_exc()
+            log.exception("Windows start-up could not be checked")
 
     window = MainWindow(db, settings, at_logon=at_logon)
     single.on_show(window.restore)

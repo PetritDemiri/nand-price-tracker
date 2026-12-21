@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Start with Windows stays on.** Running NANDTrack on another data folder
+  (NANDTRACK_HOME), as the tests do, removed it: that copy has no settings, so it
+  took "off" for your choice. It now leaves Windows start-up alone, and Settings
+  greys the option out there. The tests have registry keys of their own.
+- **An entry found missing is put back** when NANDTrack starts, and the log says
+  it was missing. If Task Manager's Startup tab has NANDTrack switched off, that
+  is left as you set it, and ticking the option in Settings says so.
+- **Every start leaves a line in the log**, including one that ends early: a copy
+  started at sign-in that finds NANDTrack already running, and one that fails.
+  Started by Windows there is no console, so an error used to end it without a
+  trace. Errors now go to the log, and one that stops the start is also shown on
+  screen.
+
 ## v2.3.0
 
 The market index follows real monthly memory prices, and the charts hold still.
