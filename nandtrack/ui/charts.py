@@ -35,7 +35,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 import pyqtgraph as pg
 from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt, Signal
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
 
 from ..market import BASELINE_DATE
 from .theme import palette
@@ -179,10 +179,24 @@ class _ValueAxis(_ClearLabels, pg.AxisItem):
 
 class _Plot(pg.PlotWidget):
     """Asks for its minimum height only, and grows into what is left. The stock hint
-    is 480 px, which would make a page that could fit the window scroll."""
+    is 480 px, which would make a page that could fit the window scroll.
+
+    A double-click on the plot asks for everything to be fitted back into view.
+    Taken here, from Qt: pyqtgraph's own click events turn the second press of a
+    double-click into a single click."""
+
+    fit_requested = Signal()
 
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(super().sizeHint().width(), self.minimumHeight())
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton and self.getPlotItem().sceneBoundingRect() \
+                .contains(self.mapToScene(event.position().toPoint())):
+            event.accept()
+            self.fit_requested.emit()
+            return
+        super().mouseDoubleClickEvent(event)
 
 
 class PriceChart(QWidget):
@@ -216,7 +230,12 @@ class PriceChart(QWidget):
         # Widens for a long label but never narrows again: it is measured while
         # painting, so each change drew the plot once and then moved it sideways.
         self.plot.getAxis("left").setStyle(autoReduceTextSpace=False)
+        # pyqtgraph's own menu stays off (built for every chart, opened by nobody);
+        # a right-click offers View All instead. Its "A" button, which overlapped
+        # the axis, gives way to a double-click anywhere on the plot.
         self.plot.setMenuEnabled(False)
+        self.plot.getPlotItem().hideButtons()
+        self._menu: Optional[QMenu] = None
         self.plot.setFocusPolicy(Qt.NoFocus)         # it has no use for keys
         self.plot.showGrid(x=True, y=True, alpha=0.18)
         self.plot.setMouseEnabled(x=True, y=True)
@@ -248,6 +267,8 @@ class PriceChart(QWidget):
         self.plot.addItem(self.surge_line, ignoreBounds=True)
 
         self.plot.scene().sigMouseMoved.connect(self._on_move)
+        self.plot.scene().sigMouseClicked.connect(self._on_click)
+        self.plot.fit_requested.connect(self.reset_view)
         self.apply_theme(theme)
 
     # -- configuration ----------------------------------------------------
@@ -568,6 +589,22 @@ class PriceChart(QWidget):
                          tzinfo=timezone.utc).timestamp()
         self.plot.setXRange(start, datetime.now(timezone.utc).timestamp(), padding=0.02)
         self.plot.enableAutoRange(axis="y")
+
+    # -- clicks -----------------------------------------------------------
+    def _on_click(self, event) -> None:
+        """Right-click offers View All, and says double-click does the same."""
+        if not self.plot.getPlotItem().sceneBoundingRect().contains(event.scenePos()):
+            return
+        if event.button() == Qt.RightButton and not event.double():
+            event.accept()
+            self.menu().popup(event.screenPos().toPoint())
+
+    def menu(self) -> QMenu:
+        """Made when first asked for, so a theme switch has none to restyle."""
+        if self._menu is None:
+            self._menu = QMenu(self)
+            self._menu.addAction("View All\tDouble-click", self.reset_view)
+        return self._menu
 
     # -- crosshair --------------------------------------------------------
     def _hide_crosshair(self) -> None:

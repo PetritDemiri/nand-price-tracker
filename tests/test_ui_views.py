@@ -757,6 +757,94 @@ class WindowTest(ViewTest):
 
 
 
+class ChartGestureTests(WindowTest):
+    """Double-click fits everything back into view, on every chart; right-click
+    says so. pyqtgraph's "A" button is gone. At the smallest window."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.two_shops()
+        self.main = self.window()
+        low = self.main.minimumSize()
+        self.main.resize(low.width(), low.height())
+
+    def charts(self):
+        for key in ("dashboard", "gpu"):
+            self.main.show_view(key)
+            view = self.main._views[key]
+            if key == "gpu":
+                view._select_ids([r.id for r in view.model.rows[:2]])
+            for _ in range(4):
+                self.app.processEvents()
+            yield key, view.chart
+
+    def middle(self, chart):
+        """The centre of the plot area, in the chart widget's own coordinates."""
+        vb = chart.plot.getPlotItem().vb
+        return chart.plot.mapFromScene(vb.sceneBoundingRect().center())
+
+    def ranges(self, chart):
+        return [tuple(round(v, 3) for v in r) for r in chart.plot.getPlotItem().vb.viewRange()]
+
+    def zoomed(self, chart):
+        """Fit, note where that is, then zoom far in."""
+        chart.reset_view()
+        self.app.processEvents()
+        fitted = self.ranges(chart)
+        (x0, x1), (y0, y1) = chart.plot.getPlotItem().vb.viewRange()
+        chart.plot.setXRange(x0 + (x1 - x0) * 0.45, x0 + (x1 - x0) * 0.5, padding=0)
+        chart.plot.setYRange(y0 + (y1 - y0) * 0.45, y0 + (y1 - y0) * 0.5, padding=0)
+        self.app.processEvents()
+        self.assertNotEqual(self.ranges(chart), fitted)
+        return fitted
+
+    def test_the_auto_range_button_never_shows(self) -> None:
+        for key, chart in self.charts():
+            item = chart.plot.getPlotItem()
+            item.mouseHovering = True              # it used to show on hover
+            item.updateButtons()
+            self.assertFalse(item.autoBtn.isVisible(), key)
+
+    def test_a_double_click_anywhere_on_the_plot_fits_everything(self) -> None:
+        from PySide6.QtTest import QTest
+        for key, chart in self.charts():
+            fitted = self.zoomed(chart)
+            where = self.middle(chart)
+            QTest.mouseClick(chart.plot.viewport(), Qt.LeftButton, pos=where)   # one: nothing
+            self.app.processEvents()
+            self.assertNotEqual(self.ranges(chart), fitted, key)
+            QTest.mouseDClick(chart.plot.viewport(), Qt.LeftButton, pos=where)
+            self.app.processEvents()
+            self.assertEqual(self.ranges(chart), fitted, key)
+
+    def test_right_click_offers_view_all_and_names_the_gesture(self) -> None:
+        from PySide6.QtTest import QTest
+        for key, chart in self.charts():
+            fitted = self.zoomed(chart)
+            QTest.mouseClick(chart.plot.viewport(), Qt.RightButton, pos=self.middle(chart))
+            self.app.processEvents()
+            menu = chart.menu()
+            self.assertTrue(menu.isVisible(), key)
+            actions = [a.text() for a in menu.actions()]
+            self.assertEqual(actions, ["View All\tDouble-click"], key)
+            menu.actions()[0].trigger()
+            menu.hide()
+            self.app.processEvents()
+            self.assertEqual(self.ranges(chart), fitted, key)
+
+    def test_the_status_strip_has_room_around_check_now(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+        for theme in ("dark", "light"):
+            self.main.apply_theme(theme)
+            self.app.processEvents()
+            strip = self.main.status_strip
+            button = next(b for b in strip.findChildren(QPushButton) if b.text() == "Check now")
+            box = button.geometry()
+            above, below = box.top(), strip.height() - box.bottom() - 1
+            self.assertGreaterEqual(min(above, below), 4, (theme, above, below))
+            self.assertLessEqual(strip.height() - box.height(), 14, theme)   # not a band
+
+
 class SmallWindowTests(WindowTest):
     """Nothing is cut off or drawn over something else, down to the minimum size."""
 

@@ -235,7 +235,7 @@ class MainWindow(QMainWindow):
     def _build_status(self) -> QWidget:
         strip = QFrame()
         strip.setObjectName("StatusStrip")
-        strip.setFixedHeight(34)
+        strip.setFixedHeight(42)                     # Check now sits in it, with room
         layout = QHBoxLayout(strip)
         layout.setContentsMargins(16, 0, 14, 0)
         layout.setSpacing(8)

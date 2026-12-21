@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Double-click a chart to fit everything back into view**, on the dashboard
+  and in every category. The small "A" button that did this sat over the axis
+  and is gone. Right-click offers the same as View All, and names the
+  double-click beside it.
+- **The status bar has room around Check now**: 8 px taller, so the button sits
+  in it rather than filling it.
+
 ## v2.3.1
 
 Start with Windows stays on, every start and every crawl pause leaves a line in the log.
