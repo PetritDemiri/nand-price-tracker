@@ -133,6 +133,7 @@ class MainWindow(QMainWindow):
         self.dashboard.open_category.connect(self.show_view)
         self.dashboard.open_product.connect(self._open_product)
         self.dashboard.start_tracking.connect(self._start_tracking)
+        self.dashboard.saved.connect(self.flash)
         self._register("dashboard", self.dashboard)
 
         for key in CATEGORY_ORDER:

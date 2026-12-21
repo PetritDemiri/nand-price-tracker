@@ -9,6 +9,10 @@
   Real prices view, padded the price axis by a share of the price: an index
   moving between 99.9 and 100.4 was shown from 95 to 105. The axis now fits the
   lines as closely as the "A" button did, 99.9 to 100.4.
+- **The dashboard's chart has Save chart and Export data**, as the categories
+  do. Save chart keeps the legend above the plot. Export data writes the real
+  index only - each category across the shops, and each shop's own - never the
+  dashed modelled or outside-price lines.
 - **The status bar has room around Check now**: 8 px taller, so the button sits
   in it rather than filling it.
 

@@ -845,6 +845,96 @@ class ChartGestureTests(WindowTest):
             self.assertLessEqual(strip.height() - box.height(), 14, theme)   # not a band
 
 
+class DashboardExportTests(WindowTest):
+    """Save chart and Export data on the dashboard, as in the categories. The
+    export is the real index alone: never the dashed context (CLAUDE.md)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.folder = Path(tempfile.mkdtemp(dir=_HOME))
+
+    def save(self, button_text: str, name: str):
+        from PySide6.QtWidgets import QPushButton
+        board = self.main.dashboard
+        button = next(b for b in board.findChildren(QPushButton) if b.text() == button_text)
+        said = []
+        board.saved.connect(said.append)
+        path = self.folder / name
+        with mock.patch("nandtrack.ui.dashboard.QFileDialog.getSaveFileName",
+                        return_value=(str(path), "")):
+            button.click()
+        return path, said, button
+
+    def test_export_data_is_the_real_index_and_nothing_else(self) -> None:
+        import csv
+        self.two_shops()
+        self.main = self.window()
+        self.main.show_view("dashboard")
+        board = self.main.dashboard
+        for key in board._range_buttons:              # whatever is drawn at the time
+            board.set_range(key)
+            path, said, _ = self.save("Export data", f"index-{key}.csv")
+            with open(path, encoding="utf-8", newline="") as handle:
+                rows = list(csv.reader(handle))
+            self.assertEqual(rows[0], ["category", "index", "timestamp_utc",
+                                       "value_100_at_first_crawl"])
+            expected = []
+            for stat in board._cats:
+                for index, points in [("all shops", stat.index)] + [
+                        (name, stat.by_shop[shop]) for shop, name in
+                        (("gjirafa50", "Gjirafa50"), ("foleja", "Foleja")) if shop in stat.by_shop]:
+                    expected += [[stat.label, index, p.when.astimezone(timezone.utc).isoformat(),
+                                  str(round(p.value, 4))] for p in points]
+            self.assertEqual(rows[1:], expected, key)
+            self.assertEqual({(r[0], r[1]) for r in rows[1:]},
+                             {("Graphics cards", "all shops"), ("Graphics cards", "Gjirafa50"),
+                              ("Graphics cards", "Foleja")})
+            context = {p[0].astimezone(timezone.utc).isoformat()
+                       for stat in board._cats for p in stat.context}
+            self.assertTrue(context, "the test needs context lines to be drawn")
+            self.assertFalse(context & {r[2] for r in rows[1:]} - {
+                p.when.astimezone(timezone.utc).isoformat()
+                for stat in board._cats for p in stat.index}, "a context point was exported")
+            self.assertIn("Saved the price index", said[0])
+
+    def test_with_no_index_yet_there_is_nothing_to_export(self) -> None:
+        self.main = self.window()
+        self.main.show_view("dashboard")
+        path, said, button = self.save("Export data", "none.csv")
+        self.assertFalse(button.isEnabled())
+        self.assertFalse(path.exists())
+
+    def test_save_chart_keeps_the_legend_above_the_plot(self) -> None:
+        from PySide6.QtGui import QColor, QImage
+        from nandtrack.ui.theme import palette
+        self.two_shops()
+        self.main = self.window()
+        low = self.main.minimumSize()
+        self.main.resize(low.width(), low.height())
+        self.main.show_view("dashboard")
+        for _ in range(4):
+            self.app.processEvents()
+        chart = self.main.dashboard.chart
+        for theme in ("dark", "light"):
+            self.main.apply_theme(theme)
+            self.app.processEvents()
+            path, said, _ = self.save("Save chart", f"chart-{theme}.png")
+            image = QImage(str(path))
+            ratio = chart.devicePixelRatioF()
+            self.assertEqual((image.width(), image.height()),
+                             (round(chart.width() * ratio), round(chart.height() * ratio)))
+            self.assertGreater(image.height(), chart.plot.height() * ratio, "the legend row")
+            panel = QColor(palette(theme)["panel"])
+            corner = image.pixelColor(1, 1)
+            self.assertEqual((corner.red(), corner.green(), corner.blue(), corner.alpha()),
+                             (panel.red(), panel.green(), panel.blue(), 255), theme)
+            legend = [image.pixelColor(x, y) for y in range(round(chart.plot.y() * ratio))
+                      for x in range(0, image.width(), 3)]
+            self.assertTrue(any(c != corner for c in legend), "the legend is drawn")
+            self.assertIn("Chart saved to", said[0])
+            self.assertIn("Chart saved to", self.main.flash_text.text())   # in the status bar
+
+
 class SmallWindowTests(WindowTest):
     """Nothing is cut off or drawn over something else, down to the minimum size."""
 

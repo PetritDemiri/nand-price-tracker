@@ -34,7 +34,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pyqtgraph as pg
 from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt, Signal
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QPixmap
 from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
 
 from ..market import BASELINE_DATE
@@ -681,7 +681,16 @@ class PriceChart(QWidget):
 
     # -- export -----------------------------------------------------------
     def save_png(self, path: str) -> bool:
+        """The chart as drawn. With its legend above the plot, that is the whole
+        widget, on the panel's colour; otherwise the plot, which holds its legend."""
         try:
-            return bool(self.plot.grab().save(path, "PNG"))
+            if self._key is None:
+                return bool(self.plot.grab().save(path, "PNG"))
+            ratio = self.devicePixelRatioF()
+            image = QPixmap(self.size() * ratio)
+            image.setDevicePixelRatio(ratio)
+            image.fill(QColor(palette(self._theme)["panel"]))
+            self.render(image, renderFlags=QWidget.RenderFlag.DrawChildren)
+            return bool(image.save(path, "PNG"))
         except Exception:                       # noqa: BLE001
             return False

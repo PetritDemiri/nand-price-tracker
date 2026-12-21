@@ -7,15 +7,18 @@ for everything, the page scrolls. Nothing is squeezed below what it needs.
 
 from __future__ import annotations
 
-from typing import Dict
+import csv
+from datetime import timezone
+from typing import Dict, List
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QFrame, QGridLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QPushButton, QScrollArea, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
+                               QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import analytics, marketdata, scrape
+from ..paths import exports_dir
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..market import LAST_REPORTED, MODEL_OF
 from .charts import PriceChart, Series
@@ -64,6 +67,7 @@ class Dashboard(QWidget):
     open_category = Signal(str)
     open_product = Signal(int)
     start_tracking = Signal()
+    saved = Signal(str)                    # what was written where, for the status bar
 
     def __init__(self, db, settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -283,6 +287,25 @@ class Dashboard(QWidget):
         self.chart.set_value_label("index (100 = first crawl)")
         layout.addWidget(self.chart, 1)
 
+        # As in the categories. Export data is the real index alone: CLAUDE.md
+        # keeps the modelled curve, and the outside prices drawn beside it, out
+        # of every export.
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.addStretch(1)
+        self.export_btn = QPushButton("Export data")
+        self.export_btn.setObjectName("Ghost")
+        self.export_btn.setToolTip("Every category's real index, across the shops and each "
+                                   "shop's own, as CSV - not the dashed context lines")
+        self.export_btn.clicked.connect(self._export_csv)
+        png_btn = QPushButton("Save chart")
+        png_btn.setObjectName("Ghost")
+        png_btn.setToolTip("The chart as it is drawn now, with its legend, as PNG")
+        png_btn.clicked.connect(self._export_png)
+        actions.addWidget(self.export_btn)
+        actions.addWidget(png_btn)
+        layout.addLayout(actions)
+
         self.legend_note = NoteLabel()
         self.legend_note.setObjectName("CardFoot")
         layout.addWidget(self.legend_note)
@@ -346,6 +369,7 @@ class Dashboard(QWidget):
         self.chart.set_money_formatter(lambda v, d=1: f"{v:,.1f}")
         self._update_provenance(cats)
         self._draw_index()
+        self.export_btn.setEnabled(bool(self.index_rows()))
 
         self._fill_movers(products)
         self._fill_bill()
@@ -380,6 +404,49 @@ class Dashboard(QWidget):
                            for stat in self._cats if key in stat.by_shop]
         self.chart.set_series(series)
         self.set_range(self._range)
+
+    def index_rows(self) -> List[list]:
+        """The real index, as Export data writes it: each category across the
+        shops, then each shop's own. Nothing from `context`, the dashed lines."""
+        rows = []
+        for stat in getattr(self, "_cats", []):
+            lines = [("all shops", stat.index)] + [
+                (scrape.shop_name(key), stat.by_shop[key])
+                for key in (s.key for s in scrape.shops()) if key in stat.by_shop]
+            for index, points in lines:
+                rows += [[stat.label, index, p.when.astimezone(timezone.utc).isoformat(),
+                          round(p.value, 4)] for p in points]
+        return rows
+
+    def _export_csv(self) -> None:
+        rows = self.index_rows()
+        if not rows:
+            return
+        default = exports_dir() / "nandtrack-index.csv"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export the price index", str(default), "CSV files (*.csv)")
+        if not path:
+            return
+        try:
+            with open(path, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["category", "index", "timestamp_utc", "value_100_at_first_crawl"])
+                writer.writerows(rows)
+        except OSError as exc:
+            QMessageBox.warning(self, "Export failed", f"That file could not be written.\n\n{exc}")
+            return
+        self.saved.emit(f"Saved the price index ({len(rows)} values) to {path}")
+
+    def _export_png(self) -> None:
+        default = exports_dir() / "nandtrack-index.png"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save chart", str(default), "PNG image (*.png)")
+        if not path:
+            return
+        if self.chart.save_png(path):
+            self.saved.emit(f"Chart saved to {path}")
+        else:
+            QMessageBox.warning(self, "Save failed", "The chart image could not be written.")
 
     @staticmethod
     def _shop_line(stat, shop: str) -> str:
