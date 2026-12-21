@@ -94,6 +94,38 @@ class LogScaleTests(unittest.TestCase):
             self.assertTrue(low <= 236.5 * 0.95 + 0.01 and high >= 236.5 * 1.05 - 0.01,
                             (low, high))
 
+    def test_a_small_move_fills_the_chart_however_it_is_fitted(self) -> None:
+        """Half a point on an index of 100 is the movement the chart is for. Every
+        fit frames it as pyqtgraph's own did (the "A" button): padding by a share
+        of the level drew it as a flat line, 95 to 105."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        start = datetime(2026, 12, 14, 3, tzinfo=timezone.utc)
+        ys = [100.0, 100.1, 99.9, 100.2, 100.4, 100.3, 100.1]
+        self.chart.set_series([Series("index", [(start + timedelta(days=i), y)
+                                                for i, y in enumerate(ys)])])
+        vb = self.chart.plot.getPlotItem().vb
+
+        def fitted_by(step):
+            self.chart.plot.setYRange(50, 150, padding=0)     # somewhere else first
+            step()
+            for _ in range(3):
+                self.app.processEvents()
+            return tuple(round(v, 6) for v in vb.viewRange()[1])
+
+        a_button = fitted_by(vb.enableAutoRange)
+        self.assertLess(a_button[1] - a_button[0], 1.0)       # the move fills it
+        where = self.chart.plot.mapFromScene(vb.sceneBoundingRect().center())
+        for name, step in (("reset", self.chart.reset_view),
+                           ("double-click", lambda: QTest.mouseDClick(
+                               self.chart.plot.viewport(), Qt.LeftButton, pos=where)),
+                           ("real prices", self.chart.zoom_to_data),
+                           ("set_series", lambda: self.chart.set_series(
+                               [Series("index", [(start + timedelta(days=i), y)
+                                                 for i, y in enumerate(ys)])]))):
+            with self.subTest(name):
+                self.assertEqual(fitted_by(step), a_button)
+
     def test_log_mode_on_a_single_price_still_works(self) -> None:
         when = datetime(2026, 12, 15, 11, 23, tzinfo=timezone.utc)
         self.chart.set_series([Series("one", [(when, 236.5, False)])])

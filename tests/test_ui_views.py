@@ -826,7 +826,7 @@ class ChartGestureTests(WindowTest):
             menu = chart.menu()
             self.assertTrue(menu.isVisible(), key)
             actions = [a.text() for a in menu.actions()]
-            self.assertEqual(actions, ["View All\tDouble-click"], key)
+            self.assertEqual(actions, ["View all (double-click)"], key)   # one entry
             menu.actions()[0].trigger()
             menu.hide()
             self.app.processEvents()

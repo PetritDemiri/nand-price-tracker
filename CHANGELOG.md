@@ -4,8 +4,11 @@
 
 - **Double-click a chart to fit everything back into view**, on the dashboard
   and in every category. The small "A" button that did this sat over the axis
-  and is gone. Right-click offers the same as View All, and names the
-  double-click beside it.
+  and is gone. Right-click offers the same, as "View all (double-click)".
+- **Small moves are no longer drawn flat.** Fitting a chart, and the dashboard's
+  Real prices view, padded the price axis by a share of the price: an index
+  moving between 99.9 and 100.4 was shown from 95 to 105. The axis now fits the
+  lines as closely as the "A" button did, 99.9 to 100.4.
 - **The status bar has room around Check now**: 8 px taller, so the button sits
   in it rather than filling it.
 

@@ -523,20 +523,18 @@ class PriceChart(QWidget):
 
     def _widen_short_span(self) -> None:
         """A single price (or a few within a day) would zoom the date axis into
-        seconds; show at least a week around them instead. Likewise a flat line
-        would zoom the value axis into cents: show it with 5 % either side."""
+        seconds; show at least a week around them instead.
+
+        The value axis is left to pyqtgraph, as its "A" button did: it fits the
+        lines closely, and gives a line that never moves 5 % either side itself.
+        Padding by a share of the price level (as up to v2.3.1) drew a move of
+        half a point on an index of 100 as a flat line."""
         xs = [x for s in self._series.values()
               for x in s.xs + (s.bx if self._backdrop_visible else []) + s.dx]
         if xs and max(xs) - min(xs) < 2 * 86400:
             middle = (max(xs) + min(xs)) / 2.0
             self.plot.setXRange(middle - MIN_SPAN_SECONDS / 2, middle + MIN_SPAN_SECONDS / 2,
                                 padding=0)
-        bounds = self._y_bounds()
-        if bounds and self._mode == "price" and not self._log_applied:
-            low, high = bounds
-            if high - low < 0.02 * max(abs(high), 1.0):
-                pad = max(abs(high) * 0.05, 1.0)
-                self.plot.setYRange(low - pad, high + pad, padding=0)
 
     def reset_view(self) -> None:
         self.plot.enableAutoRange()
@@ -575,13 +573,7 @@ class PriceChart(QWidget):
             middle = (start + end) / 2.0
             start, end = middle - MIN_SPAN_SECONDS / 2, middle + MIN_SPAN_SECONDS / 2
         self.plot.setXRange(start, end, padding=0.04)
-        bounds = self._y_bounds()
-        if bounds and not self._log_applied:
-            low, high = bounds
-            pad = max((high - low) * 0.15, abs(high) * 0.03, 1.0)
-            self.plot.setYRange(low - pad, high + pad, padding=0)
-        else:
-            self.plot.enableAutoRange(axis="y")
+        self.plot.enableAutoRange(axis="y")             # as closely as the rest: see above
         return True
 
     def zoom_to_baseline(self) -> None:
@@ -603,7 +595,7 @@ class PriceChart(QWidget):
         """Made when first asked for, so a theme switch has none to restyle."""
         if self._menu is None:
             self._menu = QMenu(self)
-            self._menu.addAction("View All\tDouble-click", self.reset_view)
+            self._menu.addAction("View all (double-click)", self.reset_view)
         return self._menu
 
     # -- crosshair --------------------------------------------------------
