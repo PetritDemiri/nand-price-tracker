@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.3.1
+
+Start with Windows stays on, every start and every crawl pause leaves a line in the log.
 
 - **Start with Windows stays on.** Running NANDTrack on another data folder
   (NANDTRACK_HOME), as the tests do, removed it: that copy has no settings, so it
