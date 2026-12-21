@@ -106,6 +106,15 @@ class SingleInstanceTests(FolderTest):
         self.assertEqual(autostart.registered(RUN_KEY), "yours")
         self.assertIn("left as it is", log.read_text(encoding="utf-8"))
 
+    def test_a_copy_it_starts_uses_the_test_keys_too(self) -> None:
+        """Each copy works its keys out for itself, from what it inherits."""
+        from tests import APPROVED_KEY, RUN_KEY
+        code = "from nandtrack import autostart as a; print(a.RUN_KEY); print(a.APPROVED_KEY)"
+        env = {**os.environ, "NANDTRACK_HOME": str(self.folder)}
+        done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stdout.split(), [RUN_KEY, APPROVED_KEY])
+
     def test_a_start_that_cannot_load_the_app_says_so(self) -> None:
         """No log, no Qt: run.py writes the error itself and puts up a box."""
         code = ("import sys, ctypes, runpy; sys.modules['nandtrack.app'] = None; "
@@ -203,6 +212,45 @@ class RecheckAndTheAppTests(FolderTest):
         app = SingleInstance(self.folder)
         self.addCleanup(app.release)
         self.assertEqual(app.start(True), "run")
+
+
+
+class TestFolderTests(unittest.TestCase):
+    """The suite's own folders in %TEMP%: none left by a run that ends, and only
+    its own, over a day old, removed by the next."""
+
+    def test_a_database_left_open_does_not_keep_the_folder(self) -> None:
+        code = ("import tests, os, sys; from nandtrack.db import Database; "
+                "os.makedirs(os.path.join(tests.HOME, 'sub')); "
+                "kept = Database(os.path.join(tests.HOME, 'sub', 'prices.db')); "
+                "kept.add_discovered; print(tests.HOME)")
+        done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True,
+                              text=True, timeout=60)
+        home = Path(done.stdout.strip())
+        self.assertTrue(home.name.startswith("nandtrack-test-"), done.stderr)
+        self.assertFalse(home.exists(), "the run's folder was left behind")
+
+    def test_only_its_own_folders_over_a_day_old_are_swept(self) -> None:
+        import tests
+        base = Path(tempfile.mkdtemp(dir=_HOME))
+        now, day = time.time(), 24 * 3600
+        names = {"nandtrack-test-ab_12xyz": "old, ours", "nandtrack-test-cd34_xyz": "fresh, ours",
+                 "nandtrack-test-ef56xyz9": "old, ours, but written to an hour ago",
+                 "tmpab12cd34": "old, someone else's", "nandtrack-test-short": "old, not our pattern",
+                 "nandtrack-tests-ab12cd34": "old, not our prefix", "xnandtrack-test-ab12cd34": "old"}
+        for name in names:
+            (base / name / "sub").mkdir(parents=True)
+            (base / name / "sub" / "prices.db").write_bytes(b"")
+        for path in base.rglob("*"):
+            os.utime(path, (now - 2 * day, now - 2 * day))
+        for name in ("nandtrack-test-cd34_xyz",):
+            for path in (base / name).rglob("*"):
+                os.utime(path, (now - 60, now - 60))
+            os.utime(base / name, (now - 60, now - 60))
+        os.utime(base / "nandtrack-test-ef56xyz9" / "sub" / "prices.db", (now - 3600, now - 3600))
+        self.assertEqual(tests.sweep_stale_homes(str(base), now), ["nandtrack-test-ab_12xyz"])
+        self.assertEqual(sorted(p.name for p in base.iterdir()),
+                         sorted(set(names) - {"nandtrack-test-ab_12xyz"}))
 
 
 if __name__ == "__main__":

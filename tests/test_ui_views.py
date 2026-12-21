@@ -1900,6 +1900,21 @@ class AutostartTests(ViewTest):
     def test_off_by_default(self) -> None:
         self.assertFalse(Settings().start_with_windows)
 
+    def test_the_clean_up_never_deletes_a_key_outside_the_tests_own(self) -> None:
+        import tests
+        real = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with mock.patch.object(tests, "RUN_KEY", real), \
+             mock.patch.object(tests, "APPROVED_KEY", real.replace("Run", "StartupApproved")), \
+             mock.patch.object(tests, "REGISTRY", r"Software\Microsoft\Windows\CurrentVersion"), \
+             mock.patch.object(tests, "PARENT", r"Software\Microsoft"), \
+             mock.patch.object(self.winreg, "DeleteKey") as deleted:
+            tests.remove_test_keys()
+        self.assertEqual(deleted.call_count, 0)
+        with mock.patch.object(self.winreg, "DeleteKey") as deleted:
+            tests.remove_test_keys()
+        self.assertEqual([c.args[1] for c in deleted.call_args_list],
+                         [tests.RUN_KEY, tests.APPROVED_KEY, tests.REGISTRY, tests.PARENT])
+
     def test_on_writes_a_minimised_command_off_removes_it(self) -> None:
         self.assertIsNone(self.autostart.registered(self.KEY))
         self.assertTrue(self.autostart.sync(True, self.KEY))
