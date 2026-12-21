@@ -25,6 +25,11 @@ its time budget, is cancelled, or dies with the app carries on where it
 stopped. A crawl that cannot finish within `abandon_after_hours` of its stamp
 is abandoned rather than mixing day-old and fresh prices under one stamp.
 
+Every run says how it ended, in the log and in the crawl's report ("stops"):
+done, abandoned, or paused - where, and why. A run that carries a crawl on says
+so, and says when the run before it ended without a word: the app was closed
+hard or the computer went off mid-crawl.
+
 Delisting is the only destructive thing a crawl can do, so it is guarded: a
 product's absence counts only when every feed's full pass in a crawl
 was clean and sane - every page read, no page with more than `max_bad_tiles`
@@ -323,6 +328,16 @@ class Crawler:
         deadline = self._clock() + budget_seconds if budget_seconds else None
         started = self._clock()
         get = self._get or _default_get()
+        stops = report.setdefault("stops", [])
+        runs = report.get("runs")
+        if report.get("requests"):                         # carried on, not new
+            if runs is not None and len(stops) < runs:
+                log.warning("%s: %s crawl %d - the run before this one ended without "
+                            "saying how: NANDTrack was closed or the computer went off "
+                            "mid-crawl", self.shop, kind, crawl_id)
+            log.info("%s: %s crawl %d carried on at %s", self.shop, kind, crawl_id,
+                     self._where(steps, cursor, report))
+        report["runs"] = (runs or 0) + 1
 
         def save() -> None:
             report["seconds"] = round(report.get("seconds", 0) + self._clock() - save.mark, 1)
@@ -330,6 +345,35 @@ class Crawler:
             self.db.save_crawl(crawl_id, json.dumps(cursor), json.dumps(report))
         save.mark = started
 
+        def record_pause(why: str) -> None:
+            where = self._where(steps, cursor, report)
+            stops.append({"at": iso(self._now()), "where": where, "why": why})
+            save()
+            log.info("%s: %s crawl %d paused at %s - %s; it carries on in the next round",
+                     self.shop, kind, crawl_id, where, why)
+
+        try:
+            return self._crawl(result, steps, cursor, report, stamp, deadline, get, cancel,
+                               on_page, save, record_pause)
+        except Exception as exc:
+            try:
+                record_pause(f"an error stopped it: {exc}")
+            except Exception:                              # noqa: BLE001  the database itself
+                pass
+            raise
+
+    def _where(self, steps, cursor: Dict, report: Dict) -> str:
+        """The page a crawl is at, e.g. "in_stock/ram page 33 of 44"."""
+        if cursor["step"] >= len(steps):
+            return "the end"
+        pass_, feed = steps[cursor["step"]]
+        key = f"{pass_}/{feed.name}"
+        pages = cursor.get("pages")
+        return f"{key} page {cursor['page']}" + (f" of {pages}" if pages else "")
+
+    def _crawl(self, result: "RunResult", steps, cursor: Dict, report: Dict, stamp: str,
+               deadline, get, cancel, on_page, save, record_pause) -> "RunResult":
+        crawl_id, kind = result.crawl_id, result.kind
         while cursor["step"] < len(steps):
             pass_, feed = steps[cursor["step"]]
             key = f"{pass_}/{feed.name}"
@@ -360,8 +404,9 @@ class Crawler:
                 log.warning("%s: could not fetch %s (attempt %d of %d) - %s", self.shop,
                             url, cursor["attempts"], self.cfg.page_attempts, exc)
                 if cursor["attempts"] < self.cfg.page_attempts:
-                    save()
-                    result.stopped = f"{url} could not be fetched; retrying on the next run"
+                    result.stopped = (f"the page could not be fetched (attempt "
+                                      f"{cursor['attempts']} of {self.cfg.page_attempts}): "
+                                      f"{type(exc).__name__}")
                     result.unreachable = True
                     break
                 _fail(entry, f"page {cursor['page']}: not fetched - {exc}")
@@ -378,7 +423,7 @@ class Crawler:
                 on_page(cursor["step"] != step)
 
         if result.stopped:
-            save()
+            record_pause(result.stopped)
             return result
 
         # Every step done. Presence is judged on the full pass alone: stock swings,
@@ -406,10 +451,12 @@ class Crawler:
                         "absence counts towards delisting", self.shop, kind, crawl_id)
         report["seconds"] = round(report.get("seconds", 0) + self._clock() - save.mark, 1)
         self.db.end_crawl(crawl_id, "done", complete, iso(self._now()), json.dumps(report))
-        log.info("%s: %s crawl %d done - %s; %d request(s), %.1f MB, %.0f s", self.shop,
+        paused = len(report.get("stops", []))
+        log.info("%s: %s crawl %d done - %s; %d request(s), %.1f MB, %.0f s%s", self.shop,
                  kind, crawl_id, "complete" if complete else "INCOMPLETE",
                  report.get("requests", 0), report.get("bytes", 0) / 1e6,
-                 report.get("seconds", 0))
+                 report.get("seconds", 0),
+                 "" if not paused else f", paused {paused} time(s) on the way")
         result.finished, result.complete = True, complete
         return result
 

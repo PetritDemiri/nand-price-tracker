@@ -14,6 +14,12 @@
   Started by Windows there is no console, so an error used to end it without a
   trace. Errors now go to the log, and one that stops the start is also shown on
   screen.
+- **A crawl that pauses says so.** When a page timed out, the time ran out or
+  NANDTrack was closed, the crawl stopped for the round with nothing in the log,
+  and the next shop's began as if it had ended. The log now says where it paused
+  and why, the run that carries it on says so, and the "done" line counts the
+  pauses. A run that ended without a word (closed hard, or the computer went off)
+  is noticed by the next. Each crawl keeps the same record in its report.
 
 ## v2.3.0
 

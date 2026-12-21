@@ -245,6 +245,71 @@ class ResumeTests(CrawlTest):
         second = c.run()
         self.assertTrue(second.complete)
 
+    def report(self) -> dict:
+        return json.loads(self.db.crawls("gjirafa50", limit=1)[0]["report"])
+
+    def test_a_paused_crawl_says_where_and_why_and_so_does_the_one_carrying_it_on(self) -> None:
+        url = "https://gjirafa50.com/memorie-operative-per-kompjuter?pagenumber=2&is=true&orderby=16"
+        self.shop.fail[url] = 1
+        c = self.crawler()
+        c.start(DAILY)
+        with self.assertLogs("nandtrack.discovery", "INFO") as said:
+            first = c.run()
+        self.assertFalse(first.finished)
+        paused = [line for line in said.output if "paused" in line]
+        self.assertEqual(len(paused), 1, said.output)
+        self.assertRegex(paused[0], r"daily crawl \d+ paused at in_stock/ram page 2 of \d+ - "
+                                    r"the page could not be fetched \(attempt 1 of 3\)")
+        stops = self.report()["stops"]
+        self.assertEqual([(s["where"].split(" of ")[0], s["why"][:29]) for s in stops],
+                         [("in_stock/ram page 2", "the page could not be fetched")])
+        with self.assertLogs("nandtrack.discovery", "INFO") as said:
+            self.assertTrue(c.run().complete)
+        text = "\n".join(said.output)
+        self.assertRegex(text, r"crawl \d+ carried on at in_stock/ram page 2 of \d+")
+        self.assertRegex(text, r"done - complete; .*, paused 1 time\(s\) on the way")
+        self.assertNotIn("without saying how", text)
+
+    def test_every_way_a_run_stops_short_is_recorded(self) -> None:
+        cancel = threading.Event()
+        self.shop.on_get = lambda url: cancel.set() if len(self.shop.requests) == 2 else None
+        c = self.crawler()
+        c.start(WEEKLY)
+        c.run(cancel=cancel)                              # Quit, mid-crawl
+        self.shop.on_get = None
+        c.run(budget_seconds=3)                           # out of time
+        self.assertEqual([s["why"] for s in self.report()["stops"]],
+                         ["crawling was stopped", "the run's time budget ran out"])
+        self.assertEqual(self.report()["runs"], 2)
+
+    def test_a_run_that_ended_without_a_word_is_noticed_by_the_next(self) -> None:
+        def power_cut(url):
+            if len(self.shop.requests) == 3:
+                raise KeyboardInterrupt                   # nothing in the app gets to react
+        self.shop.on_get = power_cut
+        c = self.crawler()
+        c.start(DAILY)
+        with self.assertRaises(KeyboardInterrupt):
+            c.run()
+        self.shop.on_get = None
+        with self.assertLogs("nandtrack.discovery", "INFO") as said:
+            self.assertTrue(c.run().finished)
+        self.assertTrue(any("ended without saying how" in line for line in said.output))
+
+    def test_an_error_that_ends_a_run_is_recorded_and_still_raised(self) -> None:
+        c = self.crawler()
+        c.start(DAILY)
+
+        def broken(list_done):
+            raise RuntimeError("the database is locked")
+        with self.assertRaises(RuntimeError):
+            c.run(on_page=broken)
+        stops = self.report()["stops"]
+        self.assertEqual(stops[-1]["why"], "an error stopped it: the database is locked")
+        with self.assertLogs("nandtrack.discovery", "INFO") as said:
+            c.run()
+        self.assertFalse(any("without saying how" in line for line in said.output))
+
     def test_a_crawl_too_old_to_finish_is_abandoned(self) -> None:
         c = self.crawler()
         c.start(WEEKLY)
