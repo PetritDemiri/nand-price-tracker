@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.3.2
+
+Charts fit closely on a double-click, and the dashboard saves and exports its chart.
 
 - **Double-click a chart to fit everything back into view**, on the dashboard
   and in every category. The small "A" button that did this sat over the axis
