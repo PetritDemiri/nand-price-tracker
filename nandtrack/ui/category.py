@@ -24,8 +24,9 @@ from ..paths import exports_dir
 from .add_product import AddProductDialog
 from .charts import SERIES_COLOURS, PriceChart, Series
 from .focus import Cells
+from .names import Label
 from .theme import change_colour
-from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, StockMark, at_shop, fit_columns,
+from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, NameLabel, StockMark, at_shop, fit_columns,
                       format_change, num_font, open_shop_page, paint_star, paint_stock_mark)
 
 DIM_INK = "#8996A8"
@@ -107,12 +108,11 @@ class CategoryView(QWidget):
         column.addWidget(self.title)
         column.addWidget(self.subtitle)
         row.addLayout(column)
-        row.addStretch(1)
 
-        self.summary = QLabel()
+        self.summary = NameLabel()
         self.summary.setObjectName("SubHeading")
         self.summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        row.addWidget(self.summary)
+        row.addWidget(self.summary, 1)          # all that is free, whatever it says now
         return row
 
     def _build_filters(self) -> QFrame:
@@ -426,21 +426,21 @@ class CategoryView(QWidget):
     def _update_summary(self) -> None:
         listed = [s for s in self._stats if s.listed]
         if not listed:
-            self.summary.setText("Nothing tracked here yet")
+            self.summary.show_lines("Nothing tracked here yet")
             return
         priced = [s for s in listed if s.current]
         in_stock = sum(1 for s in priced if s.in_stock is True)
         cheapest = analytics.cheapest_available(priced)
         if cheapest:
-            line = (f"cheapest available: {cheapest.name} at "
-                    f"{at_shop(self.settings.money(cheapest.current), cheapest.shop)}")
+            price = at_shop(self.settings.money(cheapest.current), cheapest.shop)
+            line = Label("cheapest available: ", cheapest.name, f" at {price}")
         elif priced:
             line = "nothing here is in stock right now"
         else:
             line = "no shop prices yet"
-        self.summary.setText(
+        self.summary.show_lines(
             f"{len(listed):,} products \u00b7 {len(priced):,} priced \u00b7 "
-            f"{in_stock:,} in stock\n" + line)
+            f"{in_stock:,} in stock", line)
 
     # -- selection --------------------------------------------------------
     def _selected_ids(self) -> List[int]:
@@ -487,8 +487,9 @@ class CategoryView(QWidget):
             layers = analytics.chart_layers(self.db, pid)
             if layers:
                 series.append(Series(
-                    label=(f"{scrape.shop_name(shop_of.get(pid)) or 'Yours'}: {layers.name}"
-                           if several else layers.name),
+                    label=layers.name,
+                    lead=(f"{scrape.shop_name(shop_of.get(pid)) or 'Yours'}: "
+                          if several else ""),
                     points=layers.observed,
                     colour=SERIES_COLOURS[i % len(SERIES_COLOURS)],
                 ))

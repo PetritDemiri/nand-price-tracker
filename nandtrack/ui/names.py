@@ -1,0 +1,205 @@
+"""Product names, cut to the room there is so that no two come to look the same.
+
+The shops' names run to 130 letters, and two products often differ in one word near
+the end, or in the middle: a capacity, a speed, the last letters of a part number.
+Cut at the end, or always in the middle, they would read as one product. So a name
+that doesn't fit keeps what tells it from the others beside it, then as much of its
+start - the maker, the model, mostly the capacity - as there is room for. Only the name is ever cut: what stands around
+it - the shop, a price - is not.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from typing import Callable, FrozenSet, List, NamedTuple, Optional, Sequence, Set, Tuple
+
+GAP = "\u2026"
+
+# What is kept or left out whole: "32 GB", "2 x 16GB", "PCIe 5.0", "RTX 5070 Ti", "e zezë".
+_PIECE = re.compile(r"""(?:
+      \d+\s?[x\u00d7]\s?\d+\s?(?:GB|TB)\b
+    | \d[\d.,]*\s?(?:GB/s|GB|TB|MHz|MT/s|MB/s|Gbps|mm)(?!\w)
+    | (?:(?:RTX|GTX|GT|RX|Arc)\s?)?\d{3,4}\s?(?:Ti\s?SUPER|Ti|SUPER|XTX|XT|GRE)\b
+    | (?:RTX|GTX|GT|RX|Arc)\s\w+
+    | (?:PCIe|PCI-E|PCI\sExpress|HDMI|DisplayPort|DP|Gen)\s?\d[\w.]*
+    | M\.2\s\d{4}\b
+    | (?:e|i|me)\s\w+
+    )[)\],;:]* | \S+""", re.X | re.I)
+_LONG_WORD = 12                             # a part number is cut at its dashes
+_MEASURE = re.compile(r"\d(?:gb|tb|mhz|mb/s|gb/s)$")
+_EDGE = " ,;:/-\u2013\u00b7&+"
+
+# They say what kind of thing it is, which its category does already: the first to
+# go, and "Kartë" beside "Kartelë" is not a difference anybody would look for.
+_KIND = frozenset("""kartë kartelë kartel karte grafike graphics card memorie memorje memory
+    ram operative për laptop pc kompjuter desktop disk disku ssd hdd""".split())
+
+
+class Label(NamedTuple):
+    """A name and what stands around it, which is never cut."""
+    lead: str
+    name: str
+    tail: str = ""
+
+    def __str__(self) -> str:
+        return self.lead + self.name + self.tail
+
+
+class _Piece(NamedTuple):
+    start: int
+    end: int
+    key: str                                # as compared: no case, spaces or commas
+
+
+@lru_cache(maxsize=4096)
+def _pieces(name: str) -> Tuple[_Piece, ...]:
+    found: List[_Piece] = []
+    for match in _PIECE.finditer(name):
+        start, word = match.start(), match.group()
+        parts = (re.findall(r"[^-/_]*[-/_]+|[^-/_]+", word)
+                 if len(word) > _LONG_WORD and " " not in word else [word])
+        for part in parts:
+            found.append(_Piece(start, start + len(part), _key(part)))
+            start += len(part)
+    return tuple(found)
+
+
+def _key(text: str) -> str:
+    key = re.sub(r"\s+", "", text.casefold()).strip(".,;:()[]-/_&+\u2013\"'\u201d")
+    return key.replace("pciexpress", "pcie").replace("pci-e", "pcie").replace("mt/s", "mhz").replace("\u00d7", "x")
+
+
+def _keys(name: str) -> FrozenSet[str]:
+    return frozenset(piece.key for piece in _pieces(name))
+
+
+@lru_cache(maxsize=4096)
+def _same(text: str) -> str:
+    """Equal for two texts nobody would tell apart at a glance."""
+    return re.sub(r"[\W_]+", "", text.casefold())
+
+
+def _spelled_in(key: str, other: str) -> bool:
+    """"T-Force" beside "T Force", "128-bit" beside "128bit"; not 2GB beside 32GB."""
+    same = _same(key)
+    if not same or same not in _same(other):
+        return False
+    return bool(re.search(rf"(?<!\d){r'[\W_]*'.join(same)}(?!\d)", other.casefold()))
+
+
+@lru_cache(maxsize=4096)
+def _tells(name: str, other: str) -> FrozenSet[int]:
+    """The pieces of a name that tell it from another: the other hasn't got them. Not
+    another spelling of what it has, nor a word for the kind of thing, unless that is
+    all there is."""
+    pieces, keys = _pieces(name), _keys(other)
+    new = {k for k, piece in enumerate(pieces) if piece.key and piece.key not in keys}
+    new = {k for k in new if pieces[k].key not in _KIND} or new
+    return frozenset({k for k in new if not _spelled_in(pieces[k].key, other)} or new)
+
+
+def shorten(labels: Sequence[Label], fits: Callable[[int, str], bool]) -> List[str]:
+    """Each label whole where `fits(its index, the text)` allows, else with its name cut.
+
+    Two that would still read the same - they differ only in what no room is left
+    for - are numbered: "... (2)".
+    """
+    whole = [str(label) for label in labels]
+    cut = [i for i, text in enumerate(whole) if not fits(i, text)]
+    if not cut:
+        return whole
+    names = [label.name for label in labels]
+    done = [i for i in range(len(labels)) if i not in cut]
+
+    def clashes(i: int) -> bool:
+        for j in done:
+            if _same(labels[i].lead + names[i] + labels[i].tail) \
+                    == _same(labels[j].lead + names[j] + labels[j].tail):
+                return True
+            # At two shops: the same product may read the same, another may not.
+            if _keys(labels[i].name) != _keys(labels[j].name) and _same(names[i]) == _same(names[j]):
+                return True
+        return False
+
+    for i in cut:
+        lead, name, tail = labels[i]
+        others = [label.name for j, label in enumerate(labels) if j != i]
+        number = ""
+        for n in range(2, len(labels) + 2):
+            names[i] = _cut(name, others, lambda text: fits(i, lead + text + number + tail)) + number
+            if not clashes(i):
+                break
+            number = f" ({n})"
+        done.append(i)
+    return [label.lead + name + label.tail for label, name in zip(labels, names)]
+
+
+def _cut(name: str, others: Sequence[str], fits: Callable[[str], bool]) -> str:
+    pieces = _pieces(name)
+    tells = [new for other in others if (new := _tells(name, other))]
+
+    must: Set[int] = set()
+    tried: Set[int] = set()
+    while True:
+        kept = _fill(name, pieces, must, fits)
+        missing = [new for new in tells if not new & kept]
+        choice = set().union(*missing) - tried
+        if not choice:
+            break
+        best = max(choice, key=lambda k: (
+            sum(k in new for new in missing), bool(_MEASURE.search(pieces[k].key)),
+            len(pieces[k].key) > 1 and any(c.isdigit() for c in pieces[k].key), pieces[k].start - pieces[k].end, k))
+        tried.add(best)
+        if fits(_drawn(name, pieces, must | {best})):
+            must.add(best)
+    return _drawn(name, pieces, kept) if kept else _cut_letters(name, fits)
+
+
+def _fill(name: str, pieces: Sequence[_Piece], must: Set[int],
+          fits: Callable[[str], bool]) -> Set[int]:
+    """`must`, then the name from its start while it fits, then from its end."""
+    kept = set(must)
+    first = next((k for k, p in enumerate(pieces) if p.key not in _KIND), 0)
+    for way in (range(first, len(pieces)), range(len(pieces) - 1, first, -1)):
+        for k in way:
+            if k not in kept and not fits(_drawn(name, pieces, kept | {k})):
+                break
+            kept.add(k)
+    kind = set(range(first))
+    return kept | kind if kind and fits(_drawn(name, pieces, kept | kind)) else kept
+
+
+def _drawn(name: str, pieces: Sequence[_Piece], kept: Set[int]) -> str:
+    """The kept pieces as the name has them, with a gap for each stretch left out."""
+    runs: List[List[int]] = []
+    for k in sorted(kept):
+        if runs and runs[-1][1] == k - 1:
+            runs[-1][1] = k
+        else:
+            runs.append([k, k])
+    text = GAP.join(_tidy(name[pieces[a].start:pieces[b].end]) for a, b in runs)
+    if not runs:
+        return GAP
+    return (GAP * (runs[0][0] > 0) + text + GAP * (runs[-1][1] < len(pieces) - 1))
+
+
+def _tidy(run: str) -> str:
+    run = run.strip(_EDGE)
+    if run.count("(") > run.count(")"):
+        run = run.replace("(", "", 1) if run.startswith("(") else run.rstrip("(")
+    elif run.count(")") > run.count("("):
+        run = run.rstrip(")")
+    return run.strip(_EDGE)
+
+
+def _cut_letters(name: str, fits: Callable[[str], bool]) -> str:
+    """Not one whole piece fits: its first and last letters."""
+    best: Optional[str] = None
+    for count in range(1, len(name)):
+        end = count // 3
+        text = name[:count - end].rstrip() + GAP + (name[-end:].lstrip() if end else "")
+        if not fits(text):
+            break
+        best = text
+    return best or GAP

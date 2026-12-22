@@ -21,7 +21,9 @@ and left out of the legend. One that isn't shown keeps its room on the axes, so
 showing it (show_series) moves nothing.
 
 The legend floats in the plot, or sits above it (legend_above), where it can
-cover no line and a low chart can't cut it off.
+cover no line and a low chart can't cut it off. A name too long for the plot is
+cut, in the floating legend and in the readout, so that no two look the same (see
+names.py); the pointer on a cut one in the legend shows it whole.
 """
 
 from __future__ import annotations
@@ -30,14 +32,16 @@ import html
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pyqtgraph as pg
-from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, QSizeF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPixmap
-from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QMenu, QToolTip, QVBoxLayout, QWidget
 
 from ..market import BASELINE_DATE
+from .names import Label, shorten
 from .theme import palette
 from .widgets import FlowLayout, num_font
 
@@ -63,8 +67,15 @@ MONTH_REACH_SECONDS = 16 * 86400
 MARKER_LIMIT = 250
 # Most lines in the readout: five categories, each with two shops' own lines.
 READOUT_LINES = 15
-# A name in the readout, in letters: never more, and never less however long its price.
+# A name in the readout, in letters, beside its shop: never more, or the box would
+# cover the lines it reads; and never less, however long its price.
 READOUT_NAME_MOST, READOUT_NAME_LEAST = 34, 8
+# The legend's corner in the plot; the same is kept clear at its other side.
+LEGEND_OFFSET = (12, 10)
+LEGEND_SIZE = 9                            # points
+# With this much plot below the legend every date can be read there, so the pointer on
+# a cut name keeps the legend. With less, the readout wins until the pointer rests.
+LEGEND_BELOW = 30
 # Pixels kept between the readout and the legend.
 READOUT_GAP = 6
 # Empty space pyqtgraph's axis title has around its text.
@@ -86,10 +97,12 @@ class Series:
     dots: Sequence[Tuple[datetime, float]] = ()                 # points-only extras
     thin: Optional[Sequence[float]] = None                      # a thin line's dash pattern
     shown: bool = True                                          # see show_series
+    lead: str = ""                                              # before the label, never cut
 
 
 @dataclass
 class _Prepared:
+    label: Label
     xs: List[float]
     ys: List[float]
     colour: str
@@ -111,6 +124,12 @@ class _Prepared:
             return self.baseline
         first = self.ys[0] if self.ys else (self.by[0] if self.by else None)
         return first or None
+
+
+@lru_cache(maxsize=64)
+def _in_letters(labels: Tuple[Label, ...], rooms: Tuple[int, ...]) -> List[str]:
+    """Each label within its number of letters. The pointer asks at every move."""
+    return shorten(labels, lambda i, text: len(text) <= rooms[i])
 
 
 def place_readout(cursor: QPointF, size: QSizeF, area: QRectF,
@@ -188,6 +207,12 @@ class _Plot(pg.PlotWidget):
     double-click into a single click."""
 
     fit_requested = Signal()
+    rested = Signal(QPointF)                    # the pointer, where in the scene
+
+    def viewportEvent(self, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.ToolTip:
+            self.rested.emit(self.mapToScene(event.pos()))
+        return super().viewportEvent(event)
 
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(super().sizeHint().width(), self.minimumHeight())
@@ -246,7 +271,8 @@ class PriceChart(QWidget):
         layout.addWidget(self.plot, 1)
 
         self.legend = (None if legend_above else
-                       self.plot.addLegend(offset=(12, 10), labelTextSize="9pt"))
+                       self.plot.addLegend(offset=LEGEND_OFFSET, labelTextSize=f"{LEGEND_SIZE}pt"))
+        self.plot.getPlotItem().vb.sigResized.connect(self._fit_legend)
 
         self.vline = pg.InfiniteLine(angle=90, movable=False,
                                      pen=pg.mkPen("#6C8CFF", width=1, style=Qt.DashLine))
@@ -271,6 +297,7 @@ class PriceChart(QWidget):
         self.plot.scene().sigMouseMoved.connect(self._on_move)
         self.plot.scene().sigMouseClicked.connect(self._on_click)
         self.plot.fit_requested.connect(self.reset_view)
+        self.plot.rested.connect(self._on_rest)
         self.apply_theme(theme)
 
     # -- configuration ----------------------------------------------------
@@ -355,10 +382,11 @@ class PriceChart(QWidget):
             if not s.points and not s.backdrop:
                 continue
             # Two sellers can list the same product under the same name.
-            label, n = s.label, 2
-            while label in self._series:
-                label, n = f"{s.label} ({n})", n + 1
-            self._series[label] = _Prepared(
+            label, n = Label(s.lead, s.label), 2
+            while str(label) in self._series:
+                label, n = Label(s.lead, s.label, f" ({n})"), n + 1
+            self._series[str(label)] = _Prepared(
+                label=label,
                 xs=[epoch(p[0]) for p in s.points],
                 ys=[p[1] for p in s.points],
                 colour=s.colour or SERIES_COLOURS[i % len(SERIES_COLOURS)],
@@ -486,6 +514,7 @@ class PriceChart(QWidget):
                                    pen=pg.mkPen(palette(self._theme)["line"], width=1))
             self.plot.addItem(zero, ignoreBounds=True)
             self._curves["__zero__"] = zero
+        self._fit_legend()
         self._apply_log(self._log and self._mode == "price")
         self._relabel_axis()
         if self._series:
@@ -516,6 +545,40 @@ class PriceChart(QWidget):
                 entry.show()                    # now, not when the layout gets to it
             elif self._key.itemAt(i).widget().text() != (text or "\u00a0"):
                 self._key.itemAt(i).widget().setText(text or "\u00a0")
+
+    def _fit_legend(self, *_resized) -> None:
+        """Cut the names in the plot's legend to the plot's width, and no further."""
+        if self.legend is None or not self.legend.items:
+            return
+        columns = self.legend.layout
+        room = (self.plot.getPlotItem().vb.sceneBoundingRect().width() - 2 * LEGEND_OFFSET[0]
+                - self.legend.items[0][0].width() - columns.horizontalSpacing()
+                - sum(columns.getContentsMargins()[::2]))
+        entry = self.legend.items[0][1].item
+        font = entry.font()
+        font.setPointSize(LEGEND_SIZE)
+        across = QFontMetricsF(font).horizontalAdvance
+        room -= 2 * entry.document().documentMargin() + 1
+
+        names = [self._series[name].label for name in self.legend_names()]
+        texts = shorten(names, lambda _, text: across(text) <= room)
+        for (_, entry), label, text in zip(self.legend.items, names, texts):
+            entry.setText(html.escape(text))
+            entry.setToolTip("" if text == str(label) else str(label))
+        self.legend.resize(0, 0)                # updateSize goes by the entries as they
+        columns.activate()                      # lie, stretched to the old width
+        self.legend.updateSize()
+
+    def _on_cut_name(self, pos: QPointF) -> bool:
+        return self.legend is not None and any(
+            entry.toolTip() and entry.sceneBoundingRect().contains(pos)
+            for _, entry in self.legend.items)
+
+    def _on_rest(self, pos: QPointF) -> None:
+        """The pointer has stopped, and Qt looks for a tooltip under it. A name the
+        readout had taken the place of comes back, to be shown whole."""
+        if self._on_cut_name(pos) and not self.legend.isVisible():
+            self._hide_crosshair()
 
     def _show_legend(self, shown: bool) -> None:
         if self.legend is not None:
@@ -612,6 +675,9 @@ class PriceChart(QWidget):
         if not self._series or not self.plot.sceneBoundingRect().contains(pos):
             self._hide_crosshair()
             return
+        named = self._on_cut_name(pos)
+        if not named and QToolTip.isVisible():  # Qt leaves it up until the next one
+            QToolTip.hideText()
         view = self.plot.getPlotItem().vb
         point = view.mapSceneToView(pos)
         x = point.x()
@@ -623,9 +689,10 @@ class PriceChart(QWidget):
         item = self.readout.textItem
         across = int((view.sceneBoundingRect().width() - 2 * item.document().documentMargin())
                      / QFontMetricsF(item.font()).horizontalAdvance("0"))
-        lines: List[str] = []
+        names: List[Label] = []
+        values: List[str] = []
         stamp = month = ""
-        for label, s in self._series.items():
+        for s in self._series.values():
             if not s.shown:
                 continue
             ref = s.reference()
@@ -655,18 +722,24 @@ class PriceChart(QWidget):
                     about.append(month)
                 if about:
                     shown += f"  ({', '.join(about)})"
-            most = max(READOUT_NAME_LEAST, min(READOUT_NAME_MOST, across - len(shown) - 2))
-            name = label if len(label) <= most else label[:most - 1].rstrip() + "\u2026"
-            lines.append(f"{name}  {shown}")
+            names.append(s.label)
+            values.append(shown)
             if s.monthly and not near:
                 continue
             # A real price is stamped to the minute; a model value is a day.
             fmt = "%d %b %Y, %H:%M" if near else "%d %b %Y"
             stamp = datetime.fromtimestamp(at, tz=timezone.utc).strftime(fmt)
-        if not lines:
+        if not names:
             self.readout.hide()
             self._show_legend(True)
             return
+        rooms = []
+        for (lead, _, tail), shown in zip(names, values):
+            around = len(lead) + len(tail)
+            rooms.append(around + max(READOUT_NAME_LEAST, min(
+                READOUT_NAME_MOST, across - len(shown) - 2 - around)))
+        lines = [f"{name}  {shown}" for name, shown in
+                 zip(_in_letters(tuple(names), tuple(rooms)), values)]
         stamp = stamp or month
         text = stamp + "\n" + "\n".join(lines[:READOUT_LINES])
         if len(lines) > READOUT_LINES:
@@ -679,6 +752,10 @@ class PriceChart(QWidget):
                   if self.legend is not None and self.legend.items else None)
         corner, clear = place_readout(pos, self.readout.textItem.boundingRect().size(),
                                       view.sceneBoundingRect(), legend)
+        if named and not clear and (view.sceneBoundingRect().bottom() - legend.bottom()
+                                    >= LEGEND_BELOW):
+            self._hide_crosshair()              # it stays, to show the name whole
+            return
         self._show_legend(clear)
         self.readout.setPos(view.mapSceneToView(corner))
         self.readout.show()

@@ -19,8 +19,13 @@
   Only the first font of the list was ever asked for, so on a PC without it
   Windows chose Courier New, and Tahoma in the chart's hover box. The cards and
   the memory bill already had the right one.
-- **The chart's hover box fits a narrow chart**: long product names are cut to
-  the room there is, never the price.
+- **Long product names are cut without two of them looking the same.** At the
+  smallest window the start of "cheapest available" was cut off a category's
+  header, and long names ran out of the chart's legend. Only the name is
+  shortened now, never the price or the shop, and only where it doesn't fit: it
+  keeps the maker and model, and whatever tells it from the others in the chart
+  (a capacity, a colour, the end of a part number). The pointer on it shows it
+  whole. The chart's hover box follows the same rule.
 - **An SSD quoting more than 600 MB/s is placed as NVMe**, since SATA III can't
   go faster. Foleja names many drives only by speed ("SSD Lexar NM620, 1 TB,
   M.2, 3300 MB/s"); they no longer wait for review. A name saying SATA and a

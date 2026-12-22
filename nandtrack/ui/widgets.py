@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import Callable, Iterable, List, Optional, Sequence
+from typing import Callable, Iterable, List, Optional, Sequence, Union
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
                            QPen, QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QPushButton,
                                QSizePolicy, QTableView, QVBoxLayout, QWidget)
 
 from .. import scrape
+from .names import GAP, Label, shorten
 from .theme import NUM_FAMILIES, change_colour, palette
 
 
@@ -285,6 +286,57 @@ class ElidedLabel(QLabel):
         self.style().drawItemText(painter, self.rect(), int(self.alignment()), self.palette(),
                                   self.isEnabled(), text, QPalette.WindowText)
         painter.end()
+
+
+class NameLabel(QLabel):
+    """A line of text over one that holds a product's name. Without the room for it
+    the name is cut, and shown whole on hover; the text around it never is."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._first = ""
+        self._line: Union[Label, str] = ""
+
+    def show_lines(self, first: str, line: Union[Label, str] = "") -> None:
+        self._first, self._line = first, line
+        self.updateGeometry()
+        self._fit()
+
+    def _across(self, text: str) -> int:
+        return self.fontMetrics().horizontalAdvance(text)
+
+    def _fit(self) -> None:
+        line, whole = self._line, str(self._line)
+        if isinstance(line, Label):
+            room = self.contentsRect().width()
+            line = shorten([line], lambda _, text: self._across(text) <= room)[0]
+        self.setToolTip("" if line == whole else self._line.name)
+        text = self._first + ("\n" + line if line else "")
+        if text != self.text():
+            self.setText(text)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        """For the whole name, whatever is shown now."""
+        return self._size_for(str(self._line))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        line = self._line
+        return self._size_for(f"{line.lead}{GAP}{line.tail}" if isinstance(line, Label) else line)
+
+    def _size_for(self, line: str) -> QSize:
+        self.ensurePolished()
+        width = max(self._across(self._first), self._across(line))
+        edges = self.width() - self.contentsRect().width()
+        return QSize(width + edges, super().sizeHint().height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() in (QEvent.FontChange, QEvent.StyleChange):
+            self._fit()
 
 
 class Sparkline(QWidget):

@@ -710,7 +710,8 @@ class ReadoutTests(ViewTest):
                                        area.top() + area.height() * j / 12))
                 # Not the item's own scene rect: that is only right once painted.
                 box = QRectF(view.mapViewToScene(chart.readout.pos()),
-                             chart.readout.textItem.boundingRect().size())
+                             chart.readout.textItem.boundingRect().size()) \
+                    if chart.readout.isVisible() else QRectF()
                 seen.append((chart.legend.isVisible(), chart.legend.sceneBoundingRect(), box, area))
         return seen
 
@@ -1061,9 +1062,187 @@ class NumberFontTests(WindowTest):
                     self.assertLessEqual(box.right(), plot.right() + 1)
                 lines = item.toPlainText().splitlines()
                 self.assertIn("\u20ac42,268.00  out of stock", lines[1])   # never the price
-                self.assertTrue(lines[2].startswith("Kartelë"), lines[2])
+                self.assertIn("MSI", lines[2])
+                self.assertIn("5070" if width > 340 else "\u20ac700.00", lines[2])
+                name = lines[2].split("  \u20ac")[0]
+                self.assertLessEqual(len(name), 34)
                 if width == 700:                          # with room, as much as ever
-                    self.assertEqual(lines[2].index("\u2026"), 33)
+                    self.assertGreater(len(name), 25)
+
+
+class LongNameTests(WindowTest):
+    """A product's name is cut where it has no room, and nothing else is; no two come
+    to look the same; the pointer shows it whole."""
+
+    LONGEST = ("Kartë grafike ASUS Prime Radeon RX 9060 XT OC 16GB GDDR6 (PRIME-RX9060XT-O16G), "
+               "PCIe 5.0, 1x HDMI 2.1b, 2x DisplayPort 2.1a, e zezë")
+    XFX = "Kartë grafike XFX Swift AMD Radeon RX 9070XT, 16GB GDDR6, PCI Express 5.0, "
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ids = [self.product(self.XFX + "e bardhë", "gpu", 1023.5),
+                    self.product(self.XFX + "e zezë", "gpu", 1021.5),
+                    self.product(self.LONGEST, "gpu", 960.0),
+                    self.product(self.LONGEST, "gpu", 955.25, shop="foleja")]
+        self.main = self.window()
+        self.main.show_view("gpu")
+        self.view = self.main._views["gpu"]
+        self.at(1040, 640)
+
+    def at(self, width: int, height: int) -> None:
+        self.main.resize(width, height)
+        self.settle()
+
+    def settle(self) -> None:
+        for _ in range(6):
+            self.app.processEvents()
+
+    def pick(self, *ids) -> list:
+        self.view._select_ids(list(ids))
+        self.settle()
+        return self.legend()
+
+    def legend(self) -> list:
+        """[(shown, tooltip, scene rect)] of its names."""
+        import html
+        import re
+        return [(html.unescape(re.sub("<[^>]+>", "", entry.text)), entry.toolTip(),
+                 entry.item.sceneBoundingRect()) for _, entry in self.view.chart.legend.items]
+
+    def plot(self):
+        return self.view.chart.plot.getPlotItem().vb.sceneBoundingRect()
+
+    def rest(self, where) -> str:
+        """The tooltip after the pointer has stopped there."""
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QHelpEvent
+        from PySide6.QtWidgets import QToolTip
+        plot = self.view.chart.plot
+        self.addCleanup(QToolTip.hideText)
+        at = plot.mapFromScene(where)
+        self.app.sendEvent(plot.viewport(), QHelpEvent(
+            QEvent.ToolTip, at, plot.viewport().mapToGlobal(at)))
+        return QToolTip.text()
+
+    def test_the_header_cuts_the_name_and_never_the_price(self) -> None:
+        label = self.view.summary
+        end = " at \u20ac955.25 \u00b7 Foleja"
+        for width in (1040, 1360, 1040, 1900):
+            with self.subTest(width=width):
+                self.at(width, 860)
+                line = label.text().splitlines()[1]
+                self.assertTrue(line.startswith("cheapest available: "), line)
+                self.assertTrue(line.endswith(end), line)
+                self.assertLessEqual(label.fontMetrics().horizontalAdvance(line),
+                                     label.contentsRect().width())
+                whole = f"cheapest available: {self.LONGEST}{end}"
+                self.assertEqual(label.toolTip(), "" if line == whole else self.LONGEST)
+                self.assertEqual(line == whole, width == 1900)
+
+    def test_the_legend_stays_in_the_plot_and_tells_the_names_apart(self) -> None:
+        self.pick(*self.ids[:2])
+        for width, height in ((1040, 640), (1360, 860), (1040, 640)):
+            with self.subTest(width=width):
+                self.at(width, height)                    # the window alone, nothing picked
+                entries = self.legend()
+                self.assertIn("bardhë", " ".join(e[0] for e in entries))
+                self.assertIn("zezë", " ".join(e[0] for e in entries))
+                self.assertEqual({e[1] for e in entries},
+                                 {self.XFX + "e bardhë", self.XFX + "e zezë"})
+                legend = self.view.chart.legend.sceneBoundingRect()
+                self.assertLessEqual(legend.right(), self.plot().right())
+                self.assertAlmostEqual(legend.left(), self.plot().left() + 12, delta=1)
+                self.assertLessEqual(max(e[2].right() for e in entries), self.plot().right())
+
+    def test_the_legend_names_each_shop_in_full(self) -> None:
+        texts = [e[0] for e in self.pick(*self.ids[2:])]
+        self.assertEqual(sorted(t.split(": ")[0] for t in texts), ["Foleja", "Gjirafa50"])
+        self.assertFalse(any("(2)" in t for t in texts), texts)
+
+    def test_a_name_comes_back_whole_when_there_is_room(self) -> None:
+        self.assertIn("\u2026", self.pick(self.ids[0])[0][0])
+        self.at(2400, 860)
+        shown, tip, _ = self.legend()[0]
+        self.assertEqual((shown, tip), (self.XFX + "e bardhë", ""))
+
+    def test_the_pointer_on_a_cut_name_shows_it_whole(self) -> None:
+        chart = self.view.chart
+        for shown, tip, where in self.pick(*self.ids):
+            chart._on_move(where.center())
+            self.assertTrue(chart.legend.isVisible(), "it goes away under the pointer")
+            self.assertEqual(self.rest(where.center()), tip)
+            self.assertIn(self.LONGEST if "ASUS" in shown else self.XFX, tip)
+
+    def test_without_room_for_both_a_cut_name_keeps_the_legend(self) -> None:
+        """As long as every date can be read below it."""
+        from PySide6.QtCore import QPointF
+        entries = self.pick(*self.with_more(5))
+        chart, plot = self.view.chart, self.plot()
+        below = chart.legend.sceneBoundingRect().bottom()
+        self.assertGreater(plot.bottom() - below, 30)
+        for _, tip, where in entries:
+            chart._on_move(where.center())
+            self.assertTrue(chart.legend.isVisible())
+            self.assertFalse(chart.readout.isVisible(), "over the legend")
+            self.assertEqual(self.rest(where.center()), tip)
+        for i in range(1, 20):
+            chart._on_move(QPointF(plot.left() + plot.width() * i / 20, plot.bottom() - 10))
+            self.assertTrue(chart.readout.isVisible())
+
+    def with_more(self, count: int) -> list:
+        more = [self.product(f"{self.XFX}model {n}", "gpu", 900.0 + n) for n in range(count)]
+        self.view.refresh()
+        return self.ids[:2] + more
+
+    def test_a_legend_that_fills_the_plot_gives_way_until_the_pointer_rests(self) -> None:
+        entries = self.pick(*self.with_more(8))
+        self.assertEqual(len({e[0] for e in entries}), 10)
+        chart = self.view.chart
+        self.assertLess(self.plot().bottom() - chart.legend.sceneBoundingRect().bottom(), 30)
+        for _, tip, where in entries[:9]:
+            chart._on_move(where.center())
+            self.assertTrue(chart.readout.isVisible(), "no date could be read")
+            self.assertFalse(chart.legend.isVisible())
+            self.assertEqual(self.rest(where.center()), tip)
+            self.assertTrue(chart.legend.isVisible())
+            self.assertFalse(chart.readout.isVisible())
+
+    def test_the_hover_box_tells_the_names_apart_and_keeps_shop_and_price(self) -> None:
+        import re
+        from PySide6.QtCore import QPointF
+        self.pick(*self.ids)
+        chart, plot = self.view.chart, self.plot()
+        chart._on_move(QPointF(plot.center().x(), plot.bottom() - 6))
+        lines = chart.readout.textItem.toPlainText().splitlines()[1:]
+        self.assertEqual(len(lines), 4)
+        found = [re.fullmatch(r"(Gjirafa50|Foleja): (.+)  (\u20ac[\d,.]+)", line) for line in lines]
+        self.assertTrue(all(found), lines)
+        self.assertEqual({m[3] for m in found},
+                         {"\u20ac1,023.50", "\u20ac1,021.50", "\u20ac960.00", "\u20ac955.25"})
+        self.assertEqual(len({(m[1], m[2]) for m in found}), 4, lines)
+        self.assertFalse(any("Gjirafa50" in m[2] or "Foleja" in m[2] for m in found))
+        by_price = {m[3]: m[2] for m in found}
+        self.assertIn("bardhë", by_price["\u20ac1,023.50"])
+        self.assertIn("zezë", by_price["\u20ac1,021.50"])
+
+    def test_the_hover_box_keeps_the_shop_when_the_name_has_almost_no_room(self) -> None:
+        from PySide6.QtCore import QPointF
+        from nandtrack.ui.charts import PriceChart, Series
+        chart = PriceChart()
+        self.addCleanup(chart.deleteLater)
+        chart.set_money_formatter(self.settings.money)
+        chart.resize(420, 320)                            # the narrowest it gets
+        chart.show()
+        name = "Memorie G.Skill Ripjaws M5 RGB, DDR5, 32 GB, 6000 MHz, CL30, F5-6000J3040F16GX2-"
+        chart.set_series([Series(name + end, [(NOW, 42268.0, False)], lead="Gjirafa50: ")
+                          for end in ("RM5RK", "RM5RW")])
+        self.settle()
+        plot = chart.plot.getPlotItem().vb.sceneBoundingRect()
+        chart._on_move(QPointF(plot.center().x(), plot.bottom() - 6))
+        for line, end in zip(chart.readout.textItem.toPlainText().splitlines()[1:],
+                             ("RM5RK", "RM5RW")):
+            self.assertRegex(line, f"^Gjirafa50: \u2026.*{end}  \u20ac42,268.00  out of stock$")
+        self.assertLessEqual(chart.readout.textItem.boundingRect().width(), plot.width() + 1)
 
 
 class StarTests(WindowTest):
