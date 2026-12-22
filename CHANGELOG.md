@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Pages open in one piece.** The first time a page was opened it was drawn before
+  it had been laid out: squashed, with buttons and the count cut short, and a moment
+  later it jumped into place. It is now finished before it is shown, at every size
+  and in both themes.
+- **The sidebar and the page change together, and at once.** The button lit up
+  first and the page followed 0.1 to 0.4 seconds later. A page that would look the
+  same is now shown as it was, and after the start, new prices, a theme switch or a
+  resize the others are made ready in the background, in short steps. A change to
+  the database, the settings or a review decision is always taken up before a page
+  is shown.
+- **The app always starts on the dashboard.** It opened the page that was open last.
+  Coming back from the tray still shows the page you left.
+- **A zoomed chart stays zoomed** when you leave a page and return and nothing has
+  changed.
 - **What sells out at Gjirafa50 is out of stock the same day.** Only the weekly crawl
   could tell; until then a product no longer among those in stock kept counting as
   buyable: 71 of 1,162 on 22 December. A complete daily crawl that no longer finds it

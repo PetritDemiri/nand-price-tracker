@@ -54,6 +54,14 @@ class LogScaleTests(unittest.TestCase):
     def y_range(self):
         return self.chart.plot.getPlotItem().vb.viewRange()[1]
 
+    def test_the_axis_title_is_centred_at_once(self) -> None:
+        """pyqtgraph centres it when the axis next changes size, which may be never."""
+        axis = self.chart.plot.getAxis("left")
+        for mode in ("percent", "price"):
+            self.chart.set_mode(mode)
+            title = axis.label.mapRectToParent(axis.label.boundingRect())
+            self.assertAlmostEqual(title.center().y(), axis.size().height() / 2, delta=1.5)
+
     def test_log_on_and_off(self) -> None:
         caught = self.run_quietly(lambda: self.chart.set_log(True),
                                   lambda: self.chart.zoom_to_days(90),

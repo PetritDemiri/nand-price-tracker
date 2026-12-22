@@ -55,7 +55,8 @@ class Cells(QStyledItemDelegate):
 
     def initStyleOption(self, option, index) -> None:  # noqa: N802
         super().initStyleOption(option, index)
-        if not self.parent().window().testAttribute(BY_KEY):
+        table = self.parent()                   # only its current cell can have focus
+        if index == table.currentIndex() and not table.window().testAttribute(BY_KEY):
             option.state &= ~QStyle.State_HasFocus
 
 

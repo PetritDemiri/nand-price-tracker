@@ -56,7 +56,6 @@ class Settings:
     default_chart_mode: str = "price"    # price | percent
     log_scale: bool = False
     in_stock_only: bool = False          # the categories' tables; no figure follows it
-    last_view: str = "dashboard"
     index_provider: str = "off"          # one of INDEX_PROVIDERS
     index_url: str = INDEX_URL           # always a web address: see __post_init__
     index_refresh_hours: int = 12

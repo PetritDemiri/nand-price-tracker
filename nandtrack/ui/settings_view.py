@@ -450,6 +450,13 @@ class SettingsView(QWidget):
         return box
 
     # -- behaviour --------------------------------------------------------
+    def refresh(self) -> None:
+        """What this page reports. The settings themselves are only ever set here."""
+        self.refresh_alerts()
+        self.refresh_crawl_status()
+        self.refresh_index_status()
+        self._refresh_source_status()
+
     def refresh_alerts(self) -> None:
         rules = self.db.alerts(enabled_only=False)
         self.alerts_table.setRowCount(len(rules))

@@ -25,7 +25,7 @@ from .charts import PriceChart, Series
 from .names import Label, shorten
 from .theme import change_colour, palette
 from .widgets import (CategoryCard, NameDelegate, NoteLabel, StatBlock, ToggleButton, at_shop,
-                      format_change, open_shop_page, num_font)
+                      format_change, open_shop_page, num_font, set_sheet)
 
 
 # The meta key that remembers "Not now".
@@ -80,6 +80,7 @@ class Dashboard(QWidget):
         self._notes: tuple = ()          # under the chart: real prices only, with the curve
         self._cats: list = []
         self._indexed: list = []         # shops with an index of their own, by key
+        self._bill_change = None         # the memory bill's, in 30 days, which colours it
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -107,10 +108,12 @@ class Dashboard(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        self._arrange()
+        self.arrange()
 
-    def _arrange(self) -> None:
-        """Side by side while both panels fit, else one under the other."""
+    def arrange(self) -> None:
+        """Side by side while both panels fit, else one under the other. Also asked
+        while the page is settled: at its first size its text has no font yet, and
+        seems to need less room than it does."""
         room = self.width() - 2 * MARGIN - SCROLL_BAR
         narrow = (self.index_panel.minimumSizeHint().width() + GAP + MOVERS_MIN_WIDTH) > room
         self.middle.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
@@ -380,9 +383,9 @@ class Dashboard(QWidget):
         self.index_title.setText("Every category\u2019s price index"
                                  + (" across Kosovo" if several else ""))
         self.shop_row.setVisible(several)
-        for i, (key, btn) in enumerate(self._shop_buttons.items()):
+        for key, btn in self._shop_buttons.items():
             btn.setVisible(several and key in self._indexed)
-            btn.setIcon(self._line_icon(SHOP_DASHES[i % len(SHOP_DASHES)]))
+        self._draw_line_icons()
         self.chart.set_money_formatter(lambda v, d=1: f"{v:,.1f}")
         self._update_provenance(cats)
         self._draw_index()
@@ -391,7 +394,7 @@ class Dashboard(QWidget):
         self._fill_movers(products)
         self._fill_bill()
         self._update_first_run()
-        self._arrange()                          # the shop buttons change what fits
+        self.arrange()                          # the shop buttons change what fits
 
         last = self.db.last_ts()
         listed = sum(c.listed for c in cats)
@@ -419,8 +422,8 @@ class Dashboard(QWidget):
                                   [(p.when, p.value) for p in stat.by_shop[key]], stat.colour,
                                   thin=SHOP_DASHES[i % len(SHOP_DASHES)], shown=btn.isChecked())
                            for stat in self._cats if key in stat.by_shop]
-        self.chart.set_series(series)
-        self.set_range(self._range)
+        if self.chart.renew(series):
+            self.set_range(self._range)
 
     def index_rows(self) -> List[list]:
         """The real index, as Export data writes it: each category across the
@@ -473,6 +476,10 @@ class Dashboard(QWidget):
         for stat in self._cats:
             self.chart.show_series(self._shop_line(stat, shop), on)
 
+    def _draw_line_icons(self) -> None:
+        for i, btn in enumerate(self._shop_buttons.values()):
+            btn.setIcon(self._line_icon(SHOP_DASHES[i % len(SHOP_DASHES)]))
+
     def _line_icon(self, dashes) -> QIcon:
         pixmap = QPixmap(26, 10)
         pixmap.fill(Qt.transparent)
@@ -486,6 +493,7 @@ class Dashboard(QWidget):
 
     def _fill_bill(self) -> None:
         bill = analytics.memory_bill(self.db)
+        self._bill_change = bill.month if bill.total is not None else None
         parts = " + ".join(line.part for line in bill.lines)
         if bill.total is None:
             missing = [line.part for line in bill.lines if line.price is None]
@@ -495,14 +503,18 @@ class Dashboard(QWidget):
                                    "latest complete crawl.")
             return
         money = self.settings.money
-        colour = change_colour(self.settings.theme, bill.month) if bill.month is not None else None
         self.basket.set(money(bill.total, 0),
-                        f"{format_change(bill.month, 1)} in 30 days \u00b7 {parts}", colour)
+                        f"{format_change(bill.month, 1)} in 30 days \u00b7 {parts}",
+                        self._bill_colour())
         self.basket.setToolTip(
             "The cheapest in-stock match for each part, from the crawl of "
             f"{bill.when.astimezone().strftime('%d %b %Y')}:\n"
             + "\n".join(f"{line.part}: {line.name} at "
                         f"{at_shop(money(line.price), line.shop)}" for line in bill.lines))
+
+    def _bill_colour(self):
+        return (None if self._bill_change is None
+                else change_colour(self.settings.theme, self._bill_change))
 
     def set_range(self, key: str) -> None:
         """Real prices (default): the crawled period, context hidden.
@@ -605,6 +617,7 @@ class Dashboard(QWidget):
             price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
             pct = QTableWidgetItem(format_change(change))
+            pct.setData(Qt.UserRole, change)
             pct.setFont(num_font(10, QFont.DemiBold))
             pct.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             pct.setForeground(QBrush(QColor(change_colour(self.settings.theme, change))))
@@ -653,8 +666,14 @@ class Dashboard(QWidget):
 
     # -- theming ----------------------------------------------------------
     def apply_theme(self, theme: str) -> None:
+        """Recolour what is shown; nothing is read from the database again."""
         for card in self._cards.values():
             card.set_theme(theme)
         self.chart.apply_theme(theme)
-        if self.isVisible():                     # hidden, it refreshes when it is opened
-            self.refresh()
+        self.set_range(self._range)              # drawing it anew fitted it its own way
+        self._draw_line_icons()
+        colour = self._bill_colour()
+        set_sheet(self.basket.value, f"color:{colour};" if colour else "")
+        for row in range(self.movers.rowCount()):
+            pct = self.movers.item(row, 2)
+            pct.setForeground(QBrush(QColor(change_colour(theme, pct.data(Qt.UserRole)))))

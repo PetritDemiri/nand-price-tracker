@@ -38,6 +38,12 @@ def format_change(value: Optional[float], decimals: int = 1) -> str:
     return f"{sign}{abs(value):.{decimals}f}%"
 
 
+def set_sheet(widget: QWidget, sheet: str) -> None:
+    """Setting a stylesheet styles the widget again, even with the same one."""
+    if widget.styleSheet() != sheet:
+        widget.setStyleSheet(sheet)
+
+
 def open_shop_page(url: str) -> bool:
     """The product's page at its shop, in the browser. False when there is none."""
     if not url:
@@ -460,8 +466,8 @@ class ChangePill(QLabel):
         self.setText(format_change(value) + suffix)
         tint = QColor(colour)
         tint.setAlpha(38)
-        self.setStyleSheet(
-            f"color:{colour}; background: rgba({tint.red()},{tint.green()},{tint.blue()},0.16);"
+        set_sheet(
+            self, f"color:{colour}; background: rgba({tint.red()},{tint.green()},{tint.blue()},0.16);"
             f" border:1px solid {colour}; border-radius:5px; padding:2px 7px;"
         )
 
@@ -527,8 +533,8 @@ class CategoryCard(QFrame):
     def update_stat(self, stat, money) -> None:
         """Real figures only: the category's index, and what is listed now."""
         self._colour = stat.colour
-        self.bar.setStyleSheet(
-            f"background:{stat.colour}; border-top-left-radius:8px; border-bottom-left-radius:8px;"
+        set_sheet(
+            self.bar, f"background:{stat.colour}; border-top-left-radius:8px; border-bottom-left-radius:8px;"
         )
         self.title.setText(stat.label)
         points = len(stat.index)
@@ -593,4 +599,4 @@ class StatBlock(QFrame):
     def set(self, value: str, foot: str = "", colour: Optional[str] = None) -> None:
         self.value.setText(value)
         self.foot.setText(foot)
-        self.value.setStyleSheet(f"color:{colour};" if colour else "")
+        set_sheet(self.value, f"color:{colour};" if colour else "")

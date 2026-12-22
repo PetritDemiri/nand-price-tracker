@@ -21,6 +21,7 @@ from .banner import OfflineBanner, moment
 from .category import CategoryView
 from .dashboard import Dashboard
 from .focus import FocusRing, focus_by_tab
+from .pages import NavButton, Pages
 from .review import ReviewView
 from .settings_view import SettingsView
 from .theme import palette, stylesheet
@@ -98,6 +99,7 @@ class MainWindow(QMainWindow):
         self._views: Dict[str, QWidget] = {}
         self._buttons: Dict[str, QPushButton] = {}
         self._last_poll: Optional[datetime] = db.last_ts()
+        self._read = self._last_poll     # the latest price the page on screen can know of
         self._quitting = False
         self._offline_since: Optional[datetime] = None
         self._notified = False           # of this outage
@@ -106,10 +108,6 @@ class MainWindow(QMainWindow):
         self._crawl_progress = ""
         self._crawling = ""              # the shop being crawled, by name
         self._delisting_note = ""        # shops where nothing is delisted any more
-        self._unstyled: List[str] = []   # views still in the theme before this one
-        self._restyle = QTimer(self)     # works them off, one per turn of the event loop
-        self._restyle.setInterval(0)
-        self._restyle.timeout.connect(self._style_next)
 
         self.setWindowIcon(app_icon())
         self.resize(1360, 860)
@@ -120,13 +118,13 @@ class MainWindow(QMainWindow):
         focus_by_tab(self)
         self._build_tray()
         self.apply_theme(settings.theme)
-        self.show_view(settings.last_view or "dashboard")
+        self.show_view("dashboard")      # always, whatever was open last time
         self._update_review_count()
         self._check_delisting()
         self._start_fetching()
 
         self._clock = QTimer(self)
-        self._clock.timeout.connect(self._update_status)
+        self._clock.timeout.connect(self._on_clock)
         self._clock.start(20_000)
 
     def _after(self, ms: int, slot) -> QTimer:
@@ -154,6 +152,7 @@ class MainWindow(QMainWindow):
         body.addWidget(self.nav)
 
         self.stack = QStackedWidget()
+        self.pages = Pages(self.stack, self._buttons, self.db, self.settings, self)
         body.addWidget(self.stack, 1)
         outer.addLayout(body, 1)
         self.status_strip = self._build_status()
@@ -170,11 +169,13 @@ class MainWindow(QMainWindow):
             view = CategoryView(self.db, self.settings, key)
             view.alert_created.connect(self.flash)
             view.recategorised.connect(self._on_reviewed)
+            view.touched.connect(self.pages.touched)
             self._register(key, view)
 
         watchlist = CategoryView(self.db, self.settings, None)
         watchlist.alert_created.connect(self.flash)
         watchlist.recategorised.connect(self._on_reviewed)
+        watchlist.touched.connect(self.pages.touched)
         self._register("watchlist", watchlist)
 
         self.review = ReviewView(self.db, self.settings)
@@ -244,7 +245,7 @@ class MainWindow(QMainWindow):
         return label
 
     def _nav_button(self, key: str, text: str, colour: Optional[str] = None) -> QPushButton:
-        button = QPushButton(text)
+        button = NavButton(text)
         button.setCheckable(True)
         button.setCursor(Qt.PointingHandCursor)
         if colour:
@@ -313,31 +314,20 @@ class MainWindow(QMainWindow):
 
     def _register(self, key: str, widget: QWidget) -> None:
         self._views[key] = widget
-        self.stack.addWidget(widget)
+        self.pages.add(key, widget)
 
     # -- navigation -------------------------------------------------------
     def show_view(self, key: str) -> None:
-        widget = self._views.get(key)
-        if widget is None:
-            return
-        self._style_view(key)                # its turn may not have come yet
-        self.stack.setCurrentWidget(widget)
-        button = self._buttons.get(key)
-        if button:
-            button.setChecked(True)
-        if hasattr(widget, "refresh"):
-            widget.refresh()
-        self.settings.last_view = key
-        self.settings.save()
+        if key in self._views:
+            self.pages.show(key)
 
     def _open_product(self, product_id: int) -> None:
         row = self.db.product(product_id)
         if not row:
             return
-        self.show_view(row["category"])
         view = self._views.get(row["category"])
         if isinstance(view, CategoryView):
-            view.select_product(product_id)
+            self.pages.show(row["category"], lambda: view.select_product(product_id))
 
     # -- polling ----------------------------------------------------------
     def _start_fetching(self) -> None:
@@ -454,6 +444,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        self.pages.back_in_sight()
         self._watch_from_afar()
 
     def hideEvent(self, event) -> None:  # noqa: N802
@@ -482,7 +473,8 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def _on_reviewed(self) -> None:
-        self._update_review_count()              # the figures follow when they are opened
+        self._update_review_count()
+        self.pages.touched()                     # the figures it changed
 
     def _update_review_count(self) -> None:
         waiting = self.db.review_count()
@@ -506,8 +498,10 @@ class MainWindow(QMainWindow):
         self._source_label = source_label
         self._set_status("error" if error else "ok", error)
         self.settings_view.refresh_index_status()    # a failed fetch shows there
-        if movements:
+        read, self._read = self._read, self.db.last_ts()
+        if movements or read != self._read:          # the same price again is news too
             self.refresh_all()
+        if movements:
             biggest = max(movements, key=lambda m: abs(m.change_pct))
             self.flash(f"{len(movements)} price(s) moved \u00b7 biggest: "
                        f"{biggest.name} {biggest.change_pct:+.1f}%")
@@ -519,10 +513,15 @@ class MainWindow(QMainWindow):
             self.flash(message)
             if self.settings.notifications and QSystemTrayIcon.supportsMessages():
                 self.tray.showMessage(hit.title(), message, app_icon(), 8000)
-        if isinstance(self._views.get("settings"), SettingsView):
-            self._views["settings"].refresh_alerts()
+        self.settings_view.refresh_alerts()
+        self.pages.prepare_soon()
 
     # -- status -----------------------------------------------------------
+    def _on_clock(self) -> None:
+        self._update_status()
+        if not self._crawl_progress and not self.pages.preparing.isActive():
+            self.pages.prepare_soon()            # an hour has passed, or something was missed
+
     def _set_status(self, state: str, detail: str = "") -> None:
         c = palette(self.settings.theme)
         colour = {"ok": c["fall"], "checking": c["focus"], "error": c["rise"]}.get(state, c["flat"])
@@ -574,14 +573,15 @@ class MainWindow(QMainWindow):
 
     # -- refresh ----------------------------------------------------------
     def refresh_all(self) -> None:
-        current = self.stack.currentWidget()
-        if hasattr(current, "refresh"):
-            current.refresh()
-        elif hasattr(current, "refresh_alerts"):
-            current.refresh_alerts()
+        """There is new data. In the tray nobody sees it: showEvent takes it up."""
+        if self._out_of_sight():
+            self.pages.touched()
+        else:
+            self.pages.changed()
 
     def _on_settings_changed(self) -> None:
         self.fetcher.apply_settings(self.settings.poll_seconds, self.settings.use_live_sources)
+        self.pages.touched()
         self._name_shops()
         self._check_delisting()
 
@@ -600,29 +600,10 @@ class MainWindow(QMainWindow):
         for part in (self.banner, self.nav, self.status_strip, self.tray.contextMenu()):
             part.setStyleSheet(self._sheet)
         self._focus_ring.set_colour(palette(theme)["focus"])
-        self._unstyled = list(self._views)
-        for key, view in self._views.items():
-            if view is self.stack.currentWidget():
-                self._style_view(key)
-        self._restyle.start()
+        self.pages.set_style(self._sheet)
         self._set_status(getattr(self, "_status_state", "ok"),
                          getattr(self, "_status_detail", ""))
         self.themed.emit(theme)
-
-    def _style_view(self, key: str) -> None:
-        if key not in self._unstyled:
-            return
-        self._unstyled.remove(key)
-        view = self._views[key]
-        view.setStyleSheet(self._sheet)
-        if hasattr(view, "apply_theme"):
-            view.apply_theme(self.settings.theme)
-
-    def _style_next(self) -> None:
-        if self._unstyled:
-            self._style_view(self._unstyled[0])
-        else:
-            self._restyle.stop()
 
     # -- window lifecycle -------------------------------------------------
     def restore(self) -> None:
@@ -655,5 +636,7 @@ class MainWindow(QMainWindow):
         except Exception:                     # noqa: BLE001
             pass
         self.settings.save()
+        self._clock.stop()
+        self.pages.stop()                            # or it would open the database again
         self.db.close()
         event.accept()

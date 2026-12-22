@@ -327,7 +327,7 @@ class PriceChart(QWidget):
     def set_log(self, enabled: bool) -> None:
         self._log = enabled
         self._rebuild()
-        self.plot.getPlotItem().vb.enableAutoRange()
+        self.reset_view()
 
     def _y_bounds(self) -> Optional[Tuple[float, float]]:
         """Lowest and highest value as drawn now (after percent scaling)."""
@@ -368,24 +368,50 @@ class PriceChart(QWidget):
         label = "change since the first price (%)" if self._mode == "percent" \
             else self._value_label
         self.plot.setLabel("left", label, color=c["ink_dim"], size="9pt")
+        self.plot.getAxis("left").resizeEvent()     # which centres it, and else comes later
+
+    def axis_width(self) -> float:
+        return self.plot.getAxis("left").width()
+
+    def settle(self) -> None:
+        """Draw it, unseen, until the value axis has the width its labels need: that
+        is measured as they are drawn, and moves the whole plot."""
+        for _ in range(3):
+            before = self.axis_width()
+            self.plot.grab()
+            if self.axis_width() == before:
+                break
 
     # -- data -------------------------------------------------------------
+    def renew(self, series: Sequence[Series]) -> bool:
+        """set_series, unless that is what it shows already: then nothing is drawn
+        again and nothing moves, not even where you have zoomed to."""
+        if self._prepare(series) == self._series:
+            return False
+        self.set_series(series)
+        return True
+
     def set_series(self, series: Sequence[Union[Series, tuple]]) -> None:
         """Each item is a Series, or a (label, points, colour) tuple.
 
         Points are (datetime, price) or (datetime, price, in_stock). Points with
         in_stock False stay on the line and get a hollow marker.
         """
-        self._series.clear()
+        self._series = self._prepare(series)
+        self._rebuild()
+
+    @staticmethod
+    def _prepare(series: Sequence[Union[Series, tuple]]) -> Dict[str, _Prepared]:
+        prepared: Dict[str, _Prepared] = {}
         for i, item in enumerate(series):
             s = item if isinstance(item, Series) else Series(*item)
             if not s.points and not s.backdrop:
                 continue
             # Two sellers can list the same product under the same name.
             label, n = Label(s.lead, s.label), 2
-            while str(label) in self._series:
+            while str(label) in prepared:
                 label, n = Label(s.lead, s.label, f" ({n})"), n + 1
-            self._series[str(label)] = _Prepared(
+            prepared[str(label)] = _Prepared(
                 label=label,
                 xs=[epoch(p[0]) for p in s.points],
                 ys=[p[1] for p in s.points],
@@ -402,7 +428,7 @@ class PriceChart(QWidget):
                 thin=s.thin,
                 shown=s.shown,
             )
-        self._rebuild()
+        return prepared
 
     def show_series(self, label: str, shown: bool) -> None:
         """Show or hide one line and touch nothing else: not the other lines, the

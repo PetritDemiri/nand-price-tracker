@@ -2181,6 +2181,24 @@ class StillChartTests(WindowTest):
         self.assertTrue(any(painted))            # or there was nothing to see
         return seen
 
+    def unseen(self, chart, act) -> list:
+        """The repaints of the plot while nothing should be drawn."""
+        from PySide6.QtCore import QObject
+        painted = []
+
+        class Watch(QObject):
+            def eventFilter(self, _watched, event) -> bool:  # noqa: N802
+                if event.type() == QEvent.Type.Paint:
+                    painted.append(event)
+                return False
+        self.settle()
+        watch = Watch()
+        chart.plot.viewport().installEventFilter(watch)
+        act()
+        self.settle()
+        chart.plot.viewport().removeEventFilter(watch)
+        return painted
+
     def test_a_shops_index_moves_nothing(self) -> None:
         self.main.show_view("dashboard")
         board = self.main.dashboard
@@ -2264,7 +2282,15 @@ class StillChartTests(WindowTest):
         def look() -> tuple:
             labels = [chart._key.itemAt(i).widget() for i in range(chart._key.count())]
             return self.geometry(chart), [(id(w), w.isVisible()) for w in labels]
+        self.assertEqual(self.unseen(chart, board.refresh), [], "the same figures draw nothing")
+        stamp = iso(NOW + timedelta(days=5))
+        crawl = self.db.start_crawl("foleja", "daily", stamp, "{}")
+        self.db.insert_prices([(int(p["id"]), stamp, 815.0, "foleja", True)
+                               for p in self.db.products() if p["shop"] == "foleja"])
+        self.db.end_crawl(crawl, "done", True, stamp, "{}")
+        points = len(chart._series["Graphics cards"].xs)
         seen = self.frames(chart, look, board.refresh)
+        self.assertEqual(len(chart._series["Graphics cards"].xs), points + 1)
         self.assertEqual([frame for frame in seen if frame != seen[0]], [])
 
     def test_the_legends_row_is_kept_while_it_is_empty(self) -> None:
@@ -2826,7 +2852,7 @@ class ThemeSwitchTests(WindowTest):
         self.assertEqual((self.ink("gpu"), self.ink("review")), ("light", "dark"))
         self.settle()
         self.assertEqual({self.ink(k) for k in self.main._views}, {"light"})
-        self.assertFalse(self.main._restyle.isActive())
+        self.assertFalse(self.main.pages.styling.isActive())
 
     def test_one_switch_reads_no_prices_and_starts_no_other(self) -> None:
         from nandtrack import analytics
@@ -2846,7 +2872,7 @@ class ThemeSwitchTests(WindowTest):
         self.switch("light")
         while True:
             longest = max(longest, time.perf_counter() - started)
-            if not getattr(self.main, "_unstyled", None):
+            if not self.main.pages.unstyled:
                 break
             started = time.perf_counter()
             self.app.processEvents()
@@ -2959,6 +2985,11 @@ class FreshFiguresTests(WindowTest):
     def test_the_dashboard_reads_the_products_once(self) -> None:
         from nandtrack import analytics
         with mock.patch.object(analytics, "product_stats", wraps=analytics.product_stats) as read:
+            self.main.pages.finish("dashboard")          # an hour may just have ended
+            read.reset_mock()
+            self.main.show_view("dashboard")
+            self.assertEqual(read.call_count, 0, "nothing changed since the window opened")
+            self.crawler.set_watched(self.kits[0], True)
             self.main.show_view("dashboard")
         self.assertEqual(read.call_count, 1)
 

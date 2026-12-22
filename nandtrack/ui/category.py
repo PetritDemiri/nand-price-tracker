@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import re
-from functools import cmp_to_key
+from functools import cmp_to_key, lru_cache
 from typing import Iterable, List, Optional
 
 from PySide6.QtCore import (QAbstractTableModel, QCollator, QEvent, QItemSelection,
@@ -30,12 +30,21 @@ from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, NameDelegate, NameLabel, Stock
                       fit_columns, format_change, num_font, open_shop_page, paint_star, paint_stock_mark)
 
 DIM_INK = "#8996A8"
-OUT_OF_STOCK_ROLE = Qt.UserRole + 2      # the price cell: out of stock at the last check
-WATCHED_ROLE = Qt.UserRole + 3           # the star's cell: on your watchlist
+OUT_OF_STOCK_ROLE = int(Qt.UserRole) + 2      # the price cell: out of stock at the last check
+WATCHED_ROLE = int(Qt.UserRole) + 3           # the star's cell: on your watchlist
+# What ProductModel.data() answers.
+_TEXT, _INK, _FONT, _ALIGN, _TIP, _ID, _SPOKEN = map(int, (
+    Qt.DisplayRole, Qt.ForegroundRole, Qt.FontRole, Qt.TextAlignmentRole, Qt.ToolTipRole,
+    Qt.UserRole, Qt.AccessibleTextRole))
+_ANSWERED = frozenset((_TEXT, _INK, _FONT, _ALIGN, _TIP, _ID, _SPOKEN, OUT_OF_STOCK_ROLE,
+                       WATCHED_ROLE))
+_CENTRED, _RIGHT = Qt.AlignCenter, Qt.AlignRight | Qt.AlignVCenter
 PRICE_COLUMN = 4
 STAR_WIDTH = 30                          # the whole cell takes the click, not just the star
 
 COLUMNS = ["", "Product", "Shop", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
+# What each column shows of a ProductStat.
+_FIELDS = ("watched", "name", "shop", "capacity_gb", "current", "since_first", "week", "peak")
 NAME_MIN_WIDTH = 180
 NAME_GOOD_WIDTH = 260                    # nineteen names in twenty keep model, size and speed
 
@@ -63,11 +72,17 @@ def capacity_label(gb: int) -> str:
     return f"{gb} GB" if gb < 1000 else f"{round(gb / 1000, 2):g} TB"
 
 
+@lru_cache(maxsize=32)
+def _brush(ink: str) -> QBrush:
+    return QBrush(QColor(ink))
+
+
 class CategoryView(QWidget):
     """Used for the four categories and, with category=None, for the watchlist."""
 
     alert_created = Signal(str)
     recategorised = Signal()          # products left (or joined) a category
+    touched = Signal()                # something other pages show too: a star, a setting
 
     def __init__(self, db, settings, category: Optional[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -358,11 +373,13 @@ class CategoryView(QWidget):
         if on != self.settings.log_scale:
             self.settings.log_scale = on
             self.settings.save()
+            self.touched.emit()
 
     def _on_in_stock(self, on: bool) -> None:
         if on != self.settings.in_stock_only:
             self.settings.in_stock_only = on
             self.settings.save()
+            self.touched.emit()
         self._apply_filters()
 
     def _follow_settings(self) -> None:
@@ -583,7 +600,7 @@ class CategoryView(QWidget):
                     points=layers.observed,
                     colour=SERIES_COLOURS[i % len(SERIES_COLOURS)],
                 ))
-        self.chart.set_series(series)
+        self.chart.renew(series)
 
         real = [p for s in series for p in s.points]
         notes = []
@@ -606,6 +623,7 @@ class CategoryView(QWidget):
         self.db.set_watched(stat.id, not stat.watched)
         stat.watched = not stat.watched
         self.model.resort(0)
+        self.touched.emit()
 
     def _clear_filters(self) -> None:
         self.search.clear()
@@ -714,6 +732,7 @@ class CategoryView(QWidget):
         if not ok:
             return
         self.db.add_alert(stat.id, "both", float(value), stat.current)
+        self.touched.emit()
         self.alert_created.emit(
             f"Watching {stat.name} for a {value:.1f}% move from "
             f"{self.settings.money(stat.current)}"
@@ -841,7 +860,14 @@ class ProductModel(QAbstractTableModel):
         return format_change(s.since_first if col == 5 else s.week)
 
     def texts(self, col: int) -> Iterable[str]:
-        return (self.text(s, col) for s in self.rows)
+        """What a column says, row by row; the same value is put in words once."""
+        field, said = _FIELDS[col], {}
+        for s in self.rows:
+            value = getattr(s, field)
+            text = said.get(value)
+            if text is None:
+                text = said[value] = self.text(s, col)
+            yield text
 
     def _tip(self, s: ProductStat, col: int) -> Optional[str]:
         money = self.settings.money
@@ -894,27 +920,30 @@ class ProductModel(QAbstractTableModel):
         return super().headerData(section, orientation, role)
 
     def data(self, index, role=Qt.DisplayRole):
+        """Asked some 800 times to draw the table once, so the roles are plain numbers
+        looked up beforehand: naming them here took half of the drawing's time."""
+        role = int(role)
+        if role not in _ANSWERED:
+            return None
         s, col = self.rows[index.row()], index.column()
-        if role == Qt.DisplayRole:
+        if role == _TEXT:
             return self.text(s, col)
-        if role == Qt.ForegroundRole:
+        if role == _INK:
             ink = self._ink(s, col)
-            return QBrush(QColor(ink)) if ink else None
-        if role == Qt.FontRole:
+            return _brush(ink) if ink else None
+        if role == _FONT:
             return self._font(s, col)
-        if role == Qt.TextAlignmentRole:
-            if col == 0:
-                return Qt.AlignCenter
-            return Qt.AlignRight | Qt.AlignVCenter if col >= 3 else None
-        if role == Qt.ToolTipRole:
+        if role == _ALIGN:
+            return _CENTRED if col == 0 else _RIGHT if col >= 3 else None
+        if role == _TIP:
             return self._tip(s, col)
-        if role == Qt.UserRole and col < 2:
+        if role == _ID and col < 2:
             return s.id
         if role == OUT_OF_STOCK_ROLE and col == PRICE_COLUMN:
             return s.out_of_stock
         if col == 0 and role == WATCHED_ROLE:
             return s.watched
-        if col == 0 and role == Qt.AccessibleTextRole:
+        if col == 0 and role == _SPOKEN:
             return "On your watchlist" if s.watched else "Not on your watchlist"
         return None
 
@@ -924,8 +953,7 @@ class ProductModel(QAbstractTableModel):
         compared as Windows sorts names: whatever the case, "ë" beside "e".
         A change not known yet is no 0%: it goes below the rest either way."""
         col, order = self._order
-        number = {0: "watched", 3: "capacity_gb", 4: "current", 5: "since_first", 6: "week",
-                  7: "peak"}.get(col)
+        number = None if col in (1, 2) else _FIELDS[col]
         if number:
             def key(s):
                 return getattr(s, number) or 0

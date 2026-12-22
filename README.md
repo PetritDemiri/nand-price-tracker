@@ -437,6 +437,7 @@ nandtrack/
     add_product.py      the Add product dialog
     settings_view.py    settings and alert management
     main_window.py      shell, navigation, status strip, tray
+    pages.py            when a page is made, laid out and shown; the others in advance
     banner.py           the strip shown while there is no internet connection
 ```
 

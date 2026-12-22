@@ -308,6 +308,10 @@ class Database:
             self._local.conn = conn
         return conn
 
+    def changes(self) -> Tuple[int, int]:
+        """Different after any write: by another connection, by this one."""
+        return (self.conn.execute("PRAGMA data_version").fetchone()[0], self.conn.total_changes)
+
     def _init_schema(self) -> None:
         with self._write_lock:
             self.conn.executescript(SCHEMA)
