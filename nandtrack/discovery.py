@@ -224,6 +224,9 @@ def due(db: Database, shop: str, now: Optional[datetime] = None,
 
 
 # -- running ---------------------------------------------------------------
+OFFLINE = "there is no internet connection"      # why a run stopped, as recorded
+
+
 @dataclass
 class RunResult:
     crawl_id: int
@@ -234,6 +237,7 @@ class RunResult:
     stopped: str = ""            # why this run ended before the crawl did
     unreachable: bool = False    # ... because a page could not be fetched
     offline: bool = False        # ... because this computer has no connection
+    waited_at: str = ""          # where an outage held it, until a page is read again
     abandoned: bool = False      # over without being done: it got too old
     report: Dict = field(default_factory=dict)
 
@@ -335,9 +339,12 @@ class Crawler:
                 log.warning("%s: %s crawl %d - the run before this one ended without "
                             "saying how: NANDTrack was closed or the computer went off "
                             "mid-crawl", self.shop, kind, crawl_id)
-            log.info("%s: %s crawl %d carried on at %s", self.shop, kind, crawl_id,
-                     self._where(steps, cursor, report))
-        report["runs"] = (runs or 0) + 1
+            where = self._where(steps, cursor, report)
+            if stops and stops[-1]["why"] == OFFLINE:      # said once it really does
+                result.waited_at = where
+            else:
+                log.info("%s: %s crawl %d carried on at %s", self.shop, kind, crawl_id, where)
+        report["runs"] = len(stops) + 1                    # one that ended unsaid: said now
 
         def save() -> None:
             report["seconds"] = round(report.get("seconds", 0) + self._clock() - save.mark, 1)
@@ -347,10 +354,18 @@ class Crawler:
 
         def record_pause(why: str) -> None:
             where = self._where(steps, cursor, report)
-            stops.append({"at": iso(self._now()), "where": where, "why": why})
+            last = stops[-1] if stops else {}
+            if why == OFFLINE and (last.get("where"), last.get("why")) == (where, why):
+                last["until"] = iso(self._now())           # the same outage, a round later
+                report["runs"] = len(stops)
+            else:
+                stops.append({"at": iso(self._now()), "where": where, "why": why})
             save()
-            log.info("%s: %s crawl %d paused at %s - %s; it carries on in the next round",
-                     self.shop, kind, crawl_id, where, why)
+            if why == OFFLINE and result.requests <= 1:
+                return                                     # the fetcher says it, once
+            log.info("%s: %s crawl %d paused at %s - %s; it carries on %s",
+                     self.shop, kind, crawl_id, where, why,
+                     "when it is back" if why == OFFLINE else "in the next round")
 
         try:
             return self._crawl(result, steps, cursor, report, stamp, deadline, get, cancel,
@@ -396,8 +411,8 @@ class Crawler:
                 html = get(url)
             except Exception as exc:                       # network, DNS, TLS, 404, ...
                 if no_network(exc):                        # not the page's fault: no try used
-                    log.info("%s: no internet connection; the crawl waits", self.shop)
-                    result.stopped = "there is no internet connection"
+                    report["requests"] -= 1                # it never left
+                    result.stopped = OFFLINE
                     result.unreachable = result.offline = True
                     break
                 cursor["attempts"] += 1
@@ -413,6 +428,10 @@ class Crawler:
                 self._next_page(cursor, entry)
                 save()
                 continue
+            if result.waited_at:
+                log.info("%s: %s crawl %d carried on at %s", self.shop, kind, crawl_id,
+                         result.waited_at)
+                result.waited_at = ""
             report["bytes"] = report.get("bytes", 0) + len(html)
             seen = set(cursor["seen"])
             self._read_page(html, url, pass_, feed, cursor, entry, seen, report, stamp)

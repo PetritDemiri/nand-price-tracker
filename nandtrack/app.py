@@ -105,6 +105,20 @@ def main() -> int:
     finally:
         single.release()
         log.info("NANDTrack closed")
+        end_if_a_page_is_still_awaited()
+
+
+def end_if_a_page_is_still_awaited() -> None:
+    """Settings and database are closed by now. Python can't wind down around a
+    thread that is still waiting for a shop, so the process ends here instead."""
+    from . import fetcher
+    if any(thread.isRunning() for thread, _ in fetcher.left_running):
+        logging.shutdown()
+        if sys.platform == "win32":               # os._exit still unloads Qt around the thread
+            import ctypes
+            this_process = ctypes.c_void_p(-1)
+            ctypes.windll.kernel32.TerminateProcess(this_process, 0)
+        os._exit(0)
 
 
 def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:

@@ -107,8 +107,10 @@ Nothing has a fixed time of day. A crawl is due once enough time has passed
 since the last one, so whatever came due while the PC was off runs when the app
 next starts: a second or so after you open it, a minute after Windows starts it.
 Every start also checks the prices of starred products. If there is no internet
-connection yet, it tries again every two minutes. A day the PC never ran has no
-prices, though: they can't be read afterwards.
+connection yet, it tries again every two minutes, and so it does when the
+connection is lost later on. The status bar says since when for as long as it
+lasts, and the log gets one line when it goes and one when it is back. A day the
+PC never ran has no prices, though: they can't be read afterwards.
 
 Every price a crawl records carries the crawl's start time, so any two crawls
 can be compared product by product. At Gjirafa50, a product found by the

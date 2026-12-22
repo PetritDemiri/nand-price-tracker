@@ -33,6 +33,18 @@
   the names' column is wider where today's price stays in view beside it. Pointing
   at a name in either list now shows it in full. Sorting, search and exports use
   the full name, as before.
+- **Losing the internet connection is one line in the log**, and one more when it
+  is back, saying how long it was away; it used to be the same long warning every
+  two minutes. A crawl it interrupts is paused once in the log and in its own
+  record. The status bar says "No internet connection since 09:13" for as long as
+  it lasts, also while it tries again, and no longer calls a try without a
+  connection a check. The two-minute retry also holds when the connection goes
+  in the middle of a crawl or a setting is changed meanwhile; both used to put
+  the next try off to the next full check.
+- **Quitting stops the price checker in its own thread.** Its timer was left
+  running and freed from another thread, which Qt complained about in the
+  console. Quitting while a shop's page did not answer also ended the app with an
+  error after everything was saved; it now closes cleanly.
 - **An SSD quoting more than 600 MB/s is placed as NVMe**, since SATA III can't
   go faster. Foleja names many drives only by speed ("SSD Lexar NM620, 1 TB,
   M.2, 3300 MB/s"); they no longer wait for review. A name saying SATA and a

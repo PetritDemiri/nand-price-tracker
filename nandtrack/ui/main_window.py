@@ -16,7 +16,7 @@ from .. import APP_NAME, APP_TAGLINE, VERSION, alerts, discovery, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..config import Settings
 from ..db import Database
-from ..fetcher import FetchController
+from ..fetcher import OFFLINE_RETRY_SECONDS, FetchController
 from .category import CategoryView
 from .dashboard import Dashboard
 from .focus import FocusRing, focus_by_tab
@@ -84,6 +84,7 @@ class MainWindow(QMainWindow):
         self._buttons: Dict[str, QPushButton] = {}
         self._last_poll: Optional[datetime] = db.last_ts()
         self._quitting = False
+        self._offline_since: Optional[datetime] = None
         self._crawl_progress = ""
         self._crawling = ""              # the shop being crawled, by name
         self._delisting_note = ""        # shops where nothing is delisted any more
@@ -317,6 +318,7 @@ class MainWindow(QMainWindow):
         self.fetcher.cycle_finished.connect(self._on_cycle)
         self.fetcher.catalog_changed.connect(self._on_catalog_changed)
         self.fetcher.crawl_progress.connect(self._on_crawl_progress)
+        self.fetcher.connection_changed.connect(self._on_connection)
         self.fetcher.start()
 
     def _crawl_now(self) -> None:
@@ -334,6 +336,11 @@ class MainWindow(QMainWindow):
         self._crawling = shop
         self._crawl_progress = text
         self.dashboard.set_crawl_progress(text)
+        self._update_status()
+
+    def _on_connection(self, lost_at: str) -> None:
+        """The connection went (when, as ISO) or is back ("")."""
+        self._offline_since = datetime.fromisoformat(lost_at) if lost_at else None
         self._update_status()
 
     def _on_catalog_changed(self) -> None:
@@ -366,7 +373,8 @@ class MainWindow(QMainWindow):
         self.fetcher.poll_now()
 
     def _on_cycle(self, movements: List, source_label: str, error: str) -> None:
-        self._last_poll = datetime.now(timezone.utc)
+        if self._offline_since is None:              # nothing was checked without one
+            self._last_poll = datetime.now(timezone.utc)
         self._crawl_progress = ""
         self.dashboard.set_crawl_progress("")
         self._source_label = source_label
@@ -400,7 +408,7 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         state = getattr(self, "_status_state", "ok")
         detail = getattr(self, "_status_detail", "")
-        if state == "checking":
+        if state == "checking" and (self._offline_since is None or self._crawl_progress):
             self.status_text.setText(f"Crawling {self._crawling} \u2014 {self._crawl_progress}"
                                      if self._crawl_progress else "Checking prices\u2026")
             return
@@ -411,9 +419,17 @@ class MainWindow(QMainWindow):
                 self._last_poll.astimezone().strftime("%d %b %H:%M")))
         else:
             checked = "not checked yet"
-        text = f"{self._tracking()} \u00b7 {checked} \u00b7 "
-        text += (detail if state == "error" and detail else
-                 f"checks every {self.settings.poll_minutes} min")
+        if self._offline_since is not None:          # first, and through every retry
+            since = self._offline_since.astimezone()
+            today = since.date() == datetime.now().astimezone().date()
+            retry = min(self.settings.poll_seconds, OFFLINE_RETRY_SECONDS) // 60
+            text = (f"No internet connection since {since:{'%H:%M' if today else '%d %b %H:%M'}}"
+                    f" \u00b7 " + ("trying again now\u2026" if state == "checking" else
+                                   f"trying again every {retry} min") + f" \u00b7 {checked}")
+        else:
+            text = f"{self._tracking()} \u00b7 {checked} \u00b7 "
+            text += (detail if state == "error" and detail else
+                     f"checks every {self.settings.poll_minutes} min")
         if self._delisting_note:
             text += f" \u00b7 {self._delisting_note}"
         self.status_text.setText(text)

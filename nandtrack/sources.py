@@ -287,7 +287,7 @@ class HttpSource(PriceSource):
             self.cursor, self.visited = sku, self.visited + 1
 
         self.remaining = len(order) - self.visited
-        if self.remaining:
+        if self.remaining and (self.visited or not self.offline):
             log.info("%s: %s after %d of %d product(s); the next round resumes after %s",
                      self.name, stop_reason or "the round ended", self.visited, len(order),
                      self.cursor or "the start")
@@ -304,8 +304,9 @@ class HttpSource(PriceSource):
             response = requests.get(url, headers=headers, timeout=timeout)
             response.raise_for_status()
         except Exception as exc:                   # network, DNS, TLS, 403, ...
-            self.offline = no_network(exc)
-            log.warning("%s: could not fetch %s - %s", sku, url, exc)
+            self.offline = no_network(exc)         # said once, by the fetcher
+            log.log(logging.DEBUG if self.offline else logging.WARNING,
+                    "%s: could not fetch %s - %s", sku, url, exc)
             return None, False
 
         if adapter_rules is not None:

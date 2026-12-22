@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from dataclasses import replace
@@ -535,10 +536,279 @@ class CatchUpTests(ViewTest):
             worker.poll()
         self.assertGreater(worker._timer.remainingTime(), 3_500_000)
 
+    def test_changing_a_setting_offline_keeps_the_short_wait(self) -> None:
+        worker = self.worker()
+        worker._connection_lost()
+        worker.set_interval(1800)
+        self.assertLessEqual(worker._timer.remainingTime(), 120_000)
+        worker._connection_back()
+        worker.set_interval(1800)
+        self.assertGreater(worker._timer.remainingTime(), 1_700_000)
+
     def test_at_logon_the_first_round_waits_for_the_network(self) -> None:
         worker = FetchWorker(self.db.path, 600, False, self.settings, first_round_ms=60_000)
         self.assertEqual(worker._first_round_ms, 60_000)
         self.assertEqual(FetchWorker(self.db.path, 600, False)._first_round_ms, 1200)
+
+
+class OutageTests(ViewTest):
+    """No connection: one log line when it goes and one when it is back."""
+
+    class Source:
+        name, error, offline, visited = "pages", None, True, 0
+        quotes: list = []
+
+        def fetch(self, products):
+            self.visited = 0 if self.offline else 4
+            return self.quotes
+
+        def describe(self):
+            return "product pages"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.worker = FetchWorker(self.db.path, 3600, False, self.settings, first_round_ms=10**8)
+        self.worker.start()
+        self.addCleanup(self.worker.stop)
+        self.source, self.told, self.outcomes = self.Source(), [], []
+        self.worker.connection_changed.connect(self.told.append)
+        self.now = datetime(2026, 12, 22, 8, 13, tzinfo=timezone.utc)
+        clock = mock.Mock(wraps=datetime)
+        clock.now.side_effect = lambda tz=None: self.now
+        for patch in (mock.patch("nandtrack.fetcher.build_sources",
+                                 lambda *a: [self.source] if self.source else []),
+                      mock.patch("nandtrack.fetcher.datetime", clock),
+                      mock.patch.object(discovery, "run_shops", lambda *a, **k: self.outcomes)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def round(self, minutes: float = 2) -> None:
+        self.worker.poll()
+        self.now += timedelta(minutes=minutes)
+
+    def crawled(self, *shops) -> None:
+        self.settings.discovery = True
+        self.outcomes = [(shop, None, discovery.RunResult(
+            1, "daily", True, not offline, requests, unreachable=offline, offline=offline))
+            for shop, requests, offline in shops]
+
+    def test_two_lines_for_an_hour_without_it(self) -> None:
+        with self.assertLogs("nandtrack", "INFO") as said:
+            for _ in range(34):
+                self.round()
+                self.assertLessEqual(self.worker._timer.remainingTime(), 120_000)
+            self.source.offline = False
+            self.round()
+        self.assertEqual([line.split(":", 2)[2] for line in said.output],
+                         ["no internet connection; trying again every 2 min",
+                          "the internet connection is back after 1 h 8 min"])
+        self.assertLess(max(map(len, said.output)), 100)
+        self.assertEqual(self.told, ["2026-12-22T08:13:00+00:00", ""])
+        self.assertGreater(self.worker._timer.remainingTime(), 3_500_000)
+
+    def test_a_second_outage_is_told_again(self) -> None:
+        with self.assertLogs("nandtrack", "INFO") as said:
+            for offline in (True, False, False, True, True, False):
+                self.source.offline = offline
+                self.round()
+        self.assertEqual(len(said.output), 4)
+
+    def test_lost_in_the_middle_of_a_crawl_it_is_lost(self) -> None:
+        self.source = None
+        self.crawled(("gjirafa50", 30, True), ("foleja", 1, True))
+        with self.assertLogs("nandtrack.fetcher", "WARNING") as said:
+            self.round()
+        self.assertEqual(len(said.output), 1)
+        self.assertIn("no internet connection", said.output[0])
+        self.assertLessEqual(self.worker._timer.remainingTime(), 120_000)
+
+    def test_one_shop_out_of_reach_is_not_the_connection(self) -> None:
+        self.source = None
+        self.crawled(("gjirafa50", 60, False), ("foleja", 1, True))
+        with self.assertLogs("nandtrack.fetcher", "WARNING") as said:
+            self.round()
+        self.assertEqual(len(said.output), 1)
+        self.assertIn("one shop's address could not be reached", said.output[0])
+        self.assertEqual(self.told, [])
+
+    def test_the_first_page_of_a_crawl_says_it_is_back(self) -> None:
+        self.source = None
+        self.crawled(("gjirafa50", 1, True))
+        self.round()
+        seen = []
+
+        def crawl(*_, on_page, **__):
+            crawler = mock.Mock(shop="gjirafa50")
+            with mock.patch.object(discovery, "progress", lambda *a: "page 1"):
+                on_page(crawler, False)
+            seen.extend(self.told)
+            return self.outcomes
+        self.crawled(("gjirafa50", 60, False))
+        with mock.patch.object(discovery, "run_shops", crawl):
+            self.round()
+        self.assertEqual(seen[-1], "", "told before the crawl is over")
+
+    def test_nothing_left_to_check_does_not_claim_it_is_back(self) -> None:
+        self.round()
+        self.source = None
+        with self.assertLogs("nandtrack", "INFO") as said:
+            self.round()
+        self.assertEqual(len(said.output), 1)
+        self.assertNotIn("back", said.output[0])
+        self.assertEqual(self.told[-1], "")
+        self.assertGreater(self.worker._timer.remainingTime(), 3_500_000)
+
+    def test_a_starred_products_page_adds_no_lines_of_its_own(self) -> None:
+        import requests
+        from socket import gaierror
+        from nandtrack import sources
+        lost = requests.ConnectionError("Max retries exceeded " + "x" * 300)
+        lost.__cause__ = gaierror(11001, "getaddrinfo failed")
+        self.source = sources.HttpSource()
+        self.source.config = {"retailer": "mine", "products": {
+            "ssd": {"url": "https://example.com/ssd", "selector": "span"}}}
+        product = {"id": 1, "sku": "ssd", "url": "", "watched": True, "shop": None,
+                   "shop_id": None, "last_seen": None, "category": "nvme_ssd", "name": "SSD"}
+        with mock.patch.object(self.source, "_ordered", lambda _p: [product]), \
+             mock.patch("requests.get", side_effect=lost) as get, \
+             self.assertLogs("nandtrack", "INFO") as said:
+            for _ in range(5):
+                self.round()
+        self.assertEqual(get.call_count, 5, "tried every round")
+        self.assertEqual(len(said.output), 1, said.output)
+        self.assertIn("no internet connection", said.output[0])
+
+    def test_how_long_in_words(self) -> None:
+        from nandtrack.fetcher import spell
+        self.assertEqual([spell(s) for s in (-5, 40, 60, 3599, 3600, 4020, 86400, 183600)],
+                         ["0 s", "40 s", "1 min", "59 min", "1 h", "1 h 7 min", "1 day",
+                          "2 days 3 h"])
+
+
+class ShutdownTests(ViewTest):
+    """Quitting: the timer belongs to the worker's thread and is stopped there."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from PySide6.QtCore import qInstallMessageHandler
+        self.complaints = []
+        before = qInstallMessageHandler(lambda _t, _c, text: self.complaints.append(text))
+        self.addCleanup(qInstallMessageHandler, before)
+
+    def controller(self, first_round_ms: int = 10**8):
+        from nandtrack.fetcher import FetchController
+        controller = FetchController(self.db.path, 3600, False, self.settings,
+                                     first_round_ms=first_round_ms)
+        self.where = {}
+        close = Database.close
+
+        def noted(db):
+            if db is not self.db:
+                self.where["closed"] = threading.get_ident()
+            close(db)
+        patch = mock.patch.object(Database, "close", noted)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return controller
+
+    def started(self, controller) -> None:
+        controller.start()
+        end = time.monotonic() + 5
+        while controller.worker._timer is None and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertIsNotNone(controller.worker._timer)
+
+    def test_the_timer_is_stopped_in_its_own_thread(self) -> None:
+        import gc
+        controller = self.controller()
+        self.started(controller)
+        controller.shutdown()
+        self.assertFalse(controller.thread.isRunning())
+        self.assertIsNone(controller.worker._timer, "stop() ran before the thread ended")
+        self.assertNotEqual(self.where.get("closed", threading.get_ident()),
+                            threading.get_ident(), "the connection too, by its own thread")
+        controller.shutdown()                            # aboutToQuit asks a second time
+        controller.worker = None
+        gc.collect()
+        self.assertEqual([c for c in self.complaints if "another thread" in c], [])
+
+    def test_quitting_at_once_after_the_start(self) -> None:
+        controller = self.controller()
+        controller.start()
+        controller.shutdown()
+        self.assertFalse(controller.thread.isRunning())
+        self.assertIsNone(controller.worker._timer)
+
+    def test_a_round_under_way_ends_first(self) -> None:
+        controller = self.controller(first_round_ms=1)
+        working, done = threading.Event(), []
+
+        def crawl():
+            working.set()
+            controller.worker._cancel.wait(5)
+            time.sleep(0.2)                              # the page it is on
+            done.append(controller.worker._db is not None)
+            return ""
+        with mock.patch.object(controller.worker, "_crawl", crawl), \
+             mock.patch("nandtrack.fetcher.build_sources", lambda *a: []):
+            controller.start()
+            self.assertTrue(working.wait(5))
+            controller.shutdown()
+        self.assertEqual(done, [True])
+        self.assertFalse(controller.thread.isRunning())
+
+    def test_a_page_that_never_answers_is_not_waited_for_or_killed(self) -> None:
+        from nandtrack import fetcher
+        controller = self.controller(first_round_ms=1)
+        working, answer = threading.Event(), threading.Event()
+
+        def crawl():
+            working.set()
+            answer.wait(10)
+            return ""
+        with mock.patch.object(controller.worker, "_crawl", crawl), \
+             mock.patch("nandtrack.fetcher.build_sources", lambda *a: []), \
+             mock.patch.object(fetcher, "left_running", []) as left:
+            controller.start()
+            self.assertTrue(working.wait(5))
+            asked = time.monotonic()
+            controller.shutdown(patience_ms=1000)
+            controller.shutdown(patience_ms=1000)         # aboutToQuit: no second wait
+            self.assertLess(time.monotonic() - asked, 1.9)
+            self.assertTrue(controller.thread.isRunning(), "left alone, not killed")
+            self.assertEqual(len(left), 1)
+            answer.set()                                 # it does answer: it ends as usual
+            self.assertTrue(controller.thread.wait(5000))
+        self.assertIsNone(controller.worker._timer)
+
+    def test_the_app_itself_quits_cleanly_with_a_page_awaited(self) -> None:
+        import subprocess
+        code = (
+            "import sys, time\n"
+            "from PySide6.QtCore import QTimer, qInstallMessageHandler\n"
+            "from nandtrack import app, fetcher\n"
+            "from nandtrack.ui.main_window import MainWindow\n"
+            "qInstallMessageHandler(lambda t, c, m: print('QT', m, flush=True))\n"
+            "fetcher.build_sources = lambda *a: []\n"
+            "fetcher.FetchWorker._crawl = lambda self: time.sleep(30) or ''\n"
+            "end = fetcher.FetchController.shutdown\n"
+            "fetcher.FetchController.shutdown = lambda self: end(self, 300)\n"
+            "begin = MainWindow._start_fetching\n"
+            "def start(self):\n"
+            "    begin(self); QTimer.singleShot(1800, self._really_quit)\n"
+            "MainWindow._start_fetching = start\n"
+            "sys.argv = ['run.py']\n"
+            "sys.exit(app.main())\n")
+        home = Path(tempfile.mkdtemp(dir=_HOME))
+        env = {**os.environ, "NANDTRACK_HOME": str(home), "QT_QPA_PLATFORM": "offscreen",
+               "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                             cwd=str(Path(__file__).resolve().parent.parent), env=env, timeout=25)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertNotIn("hread", out.stdout)            # no complaint about any thread
+        log = (home / "nandtrack.log").read_text(encoding="utf-8")
+        self.assertIn("closing without waiting", log)
+        self.assertIn("NANDTrack closed", log)
 
 
 class TwoShopViewTests(ViewTest):
@@ -2731,6 +3001,46 @@ class StatusBarTests(WindowTest):
         window._on_cycle([], "", "the shop did not answer")
         self.assertIn("Tracking Gjirafa50 and Foleja", window.status_text.text())
         self.assertIn("the shop did not answer", window.status_text.text())
+
+    def test_no_connection_is_said_first_and_through_every_retry(self) -> None:
+        self.two_shops()
+        window = self.window()
+        window._on_cycle([], "", "")
+        checked = window._last_poll = datetime.now(timezone.utc) - timedelta(minutes=30)
+        lost = datetime.now(timezone.utc)
+        says = f"No internet connection since {lost.astimezone():%H:%M} \u00b7 "
+        window._set_status("checking")
+        window._on_connection(lost.isoformat())
+        for _ in range(3):
+            window._set_status("checking")
+            self.assertEqual(window.status_text.text(),
+                             says + "trying again now\u2026 \u00b7 last checked 30 min ago")
+            window._on_cycle([], "", "no internet connection, trying again every 2 min")
+            self.assertEqual(window.status_text.text(),
+                             says + "trying again every 2 min \u00b7 last checked 30 min ago")
+        self.assertEqual(window._last_poll, checked, "a try without a connection checks nothing")
+        window._set_status("checking")
+        window._on_connection("")
+        window._on_crawl_progress("Foleja", "page 1")
+        self.assertNotIn("connection", window.status_text.text())
+        window._on_cycle([], "", "")
+        self.assertIn("last checked just now", window.status_text.text())
+        window._on_connection((lost - timedelta(days=2)).isoformat())
+        self.assertIn(f"since {(lost - timedelta(days=2)).astimezone():%d %b %H:%M}",
+                      window.status_text.text())
+
+    def test_the_window_hears_it_from_the_worker(self) -> None:
+        from nandtrack.fetcher import FetchController
+        from nandtrack.ui.main_window import MainWindow
+        with mock.patch.object(FetchController, "start"):          # no thread, no rounds
+            window = MainWindow(self.db, self.settings)
+        self.addCleanup(window.deleteLater)
+        window.tray.hide()
+        window._clock.stop()
+        window.fetcher.worker._connection_lost()
+        self.assertTrue(window.status_text.text().startswith("No internet connection since"))
+        window.fetcher.worker._connection_back()
+        self.assertNotIn("connection", window.status_text.text())
 
     def test_one_shop_or_none(self) -> None:
         self.assertTrue(self.window().status_text.text().startswith(

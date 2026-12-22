@@ -373,7 +373,7 @@ class HttpSourceTests(unittest.TestCase):
         failed.__context__ = gaierror(11001, "getaddrinfo failed")
         source = sources.HttpSource()
         with mock.patch("requests.get", side_effect=failed) as get, \
-                self.assertLogs("nandtrack", "WARNING"):
+                self.assertNoLogs("nandtrack", "INFO"):        # the fetcher says it, once
             self.assertEqual(source.fetch(self.products), [])
         self.assertEqual((source.offline, get.call_count, source.cursor), (True, 1, None))
         # A shop that answers, however badly, is not us being offline.

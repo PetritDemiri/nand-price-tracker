@@ -296,6 +296,20 @@ class ResumeTests(CrawlTest):
             self.assertTrue(c.run().finished)
         self.assertTrue(any("ended without saying how" in line for line in said.output))
 
+    def test_it_is_noticed_once_not_at_every_run_after(self) -> None:
+        self.shop.on_get = lambda url: (_ for _ in ()).throw(KeyboardInterrupt) \
+            if len(self.shop.requests) == 3 else None
+        c = self.crawler()
+        c.start(DAILY)
+        with self.assertRaises(KeyboardInterrupt):
+            c.run()
+        self.shop.on_get = None
+        with self.assertLogs("nandtrack.discovery", "INFO") as said:
+            c.run(budget_seconds=1)
+            c.run(budget_seconds=1)
+            c.run()
+        self.assertEqual(sum("without saying how" in line for line in said.output), 1)
+
     def test_an_error_that_ends_a_run_is_recorded_and_still_raised(self) -> None:
         c = self.crawler()
         c.start(DAILY)
@@ -406,6 +420,33 @@ class InterruptedTests(CrawlTest):
             self.assertEqual((result.offline, result.finished), (True, False))
         self.shop.get = online
         self.assertTrue(self.run_due(24.5).complete)
+
+    def test_an_outage_mid_crawl_is_one_pause_however_long(self) -> None:
+        from socket import gaierror
+        self.crawl(WEEKLY)
+        online, left = self.shop.get, [2]                # two pages, then the connection goes
+
+        def flaky(url):
+            if left[0]:
+                left[0] -= 1
+                return online(url)
+            raise OSError("Max retries exceeded") from gaierror(11001, "getaddrinfo failed")
+        self.shop.get = flaky
+        with self.assertLogs("nandtrack.discovery", "INFO") as said:
+            for minute in range(0, 20, 2):
+                self.assertTrue(self.run_due(24 + minute / 60).offline)
+            self.shop.get = online
+            self.assertTrue(self.run_due(24.5).complete)
+        for words, times in (("started", 1), ("paused at", 1), ("carried on at", 1),
+                             ("done - complete", 1), ("without saying how", 0)):
+            self.assertEqual(sum(words in line for line in said.output), times,
+                             (words, said.output))
+        report = json.loads(self.db.crawls("gjirafa50", limit=1)[0]["report"])
+        self.assertEqual(len(report["stops"]), 1)
+        self.assertIn("until", report["stops"][0])
+        # Requests that never left the computer are not counted as made.
+        clean = self.run_due(48.5)
+        self.assertEqual(report["requests"], clean.report["requests"])
 
 
 class DelistingTests(CrawlTest):
