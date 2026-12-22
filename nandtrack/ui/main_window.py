@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout,
                                QLabel, QMainWindow, QMenu, QPushButton,
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout,
@@ -15,8 +15,9 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout,
 from .. import APP_NAME, APP_TAGLINE, VERSION, alerts, discovery, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..config import Settings
-from ..db import Database
-from ..fetcher import OFFLINE_RETRY_SECONDS, FetchController
+from ..db import Database, parse_iso
+from ..fetcher import OFFLINE_RETRY_SECONDS, FetchController, spell
+from .banner import OfflineBanner, moment
 from .category import CategoryView
 from .dashboard import Dashboard
 from .focus import FocusRing, focus_by_tab
@@ -26,8 +27,15 @@ from .theme import palette, stylesheet
 from .widgets import ElidedLabel
 
 
-def app_icon(theme: str = "dark") -> QIcon:
-    """A drawn icon, so the one-file build carries no external assets."""
+# A drop shorter than this shows no banner; a longer one than the other is told in
+# a notification, if the window is out of sight all that time.
+BANNER_AFTER_MS = 10_000
+NOTIFY_AFTER_MS = 5 * 60_000
+
+
+def app_icon(theme: str = "dark", offline: bool = False) -> QIcon:
+    """A drawn icon, so the one-file build carries no external assets. Offline, the
+    trace is grey under a crossed-out amber disc."""
     size = 64
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.transparent)
@@ -46,12 +54,19 @@ def app_icon(theme: str = "dark") -> QIcon:
     trace.lineTo(44, 20)
     trace.lineTo(50, 15)
     pen = painter.pen()
-    pen.setColor(QColor("#F2994A"))
+    pen.setColor(QColor("#6B7889" if offline else "#F2994A"))
     pen.setWidth(5)
     pen.setCapStyle(Qt.RoundCap)
     pen.setJoinStyle(Qt.RoundJoin)
     painter.setPen(pen)
     painter.drawPath(trace)
+    if offline:                              # big: the tray shows it at 16 pixels
+        painter.setPen(QPen(QColor("#161C25"), 4))
+        painter.setBrush(QColor("#FFB020"))
+        painter.drawEllipse(26, 26, 35, 35)
+        painter.setPen(QPen(QColor("#161C25"), 6, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(37, 37, 50, 50)
+        painter.drawLine(50, 37, 37, 50)
     painter.end()
     return QIcon(pixmap)
 
@@ -85,6 +100,9 @@ class MainWindow(QMainWindow):
         self._last_poll: Optional[datetime] = db.last_ts()
         self._quitting = False
         self._offline_since: Optional[datetime] = None
+        self._notified = False           # of this outage
+        self._banner_wait = self._after(BANNER_AFTER_MS, self._show_offline)
+        self._notify_wait = self._after(NOTIFY_AFTER_MS, self._notify_offline)
         self._crawl_progress = ""
         self._crawling = ""              # the shop being crawled, by name
         self._delisting_note = ""        # shops where nothing is delisted any more
@@ -111,12 +129,23 @@ class MainWindow(QMainWindow):
         self._clock.timeout.connect(self._update_status)
         self._clock.start(20_000)
 
+    def _after(self, ms: int, slot) -> QTimer:
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(ms)
+        timer.timeout.connect(slot)
+        return timer
+
     # -- construction -----------------------------------------------------
     def _build_ui(self) -> None:
         self.backdrop = central = Backdrop()
         outer = QVBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+
+        self.banner = OfflineBanner()
+        self.banner.retry.connect(self._manual_poll)
+        outer.addWidget(self.banner)
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -278,6 +307,7 @@ class MainWindow(QMainWindow):
         self.tray.activated.connect(
             lambda reason: self.restore()
             if reason == QSystemTrayIcon.Trigger else None)
+        self.tray.messageClicked.connect(self.restore)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
 
@@ -322,6 +352,7 @@ class MainWindow(QMainWindow):
         self.fetcher.start()
 
     def _crawl_now(self) -> None:
+        self._show_trying()
         self._set_status("checking")
         self.fetcher.crawl_now()
 
@@ -330,7 +361,9 @@ class MainWindow(QMainWindow):
         self.settings_view.set_discovery(True)
         self.dashboard.refresh()
         self._crawl_now()
-        self.flash(f"Crawling {self.settings.shops_label()} - progress shows in the status bar")
+        if self._offline_since is None:
+            self.flash(f"Crawling {self.settings.shops_label()} - progress shows in the "
+                       "status bar")
 
     def _on_crawl_progress(self, shop: str, text: str) -> None:
         self._crawling = shop
@@ -340,8 +373,97 @@ class MainWindow(QMainWindow):
 
     def _on_connection(self, lost_at: str) -> None:
         """The connection went (when, as ISO) or is back ("")."""
-        self._offline_since = datetime.fromisoformat(lost_at) if lost_at else None
+        before, self._offline_since = (
+            self._offline_since, datetime.fromisoformat(lost_at) if lost_at else None)
+        if self._offline_since is not None:
+            self._notified = False
+            self.banner.start()
+            self._banner_wait.start()
+        else:
+            self._banner_wait.stop()
+            if not self.banner.isHidden():       # one never shown needs no all-clear
+                self.banner.hide()
+                away = (datetime.now(timezone.utc) - before).total_seconds()
+                self.flash(f"Connected again after {spell(away)} - checking prices now")
+            self.tray.setIcon(app_icon())
+            self.tray.setToolTip(APP_NAME)
+        self._watch_from_afar()
         self._update_status()
+
+    def _show_offline(self) -> None:
+        """The outage is no blip: the banner, and the tray's own icon and tooltip."""
+        if self._offline_since is None:
+            return
+        self._describe_outage()
+        self.banner.show()
+        self.tray.setIcon(app_icon(offline=True))
+
+    def _describe_outage(self) -> None:
+        self.banner.describe(self._offline_since, self._price_age())
+        self.tray.setToolTip(f"{APP_NAME} - no internet connection since "
+                             f"{moment(self._offline_since)}")
+
+    def _price_age(self) -> str:
+        """How old the prices on screen are: when each shop's latest crawl read them."""
+        now, read = datetime.now(timezone.utc), {}
+        for shop in self.settings.tracked_shops():
+            stamp = discovery.covered_since(self.db, shop)
+            if stamp:
+                read[scrape.shop_name(shop)] = parse_iso(stamp)
+        if not read:
+            last = self.db.last_ts()
+            if last is None:
+                return "No prices have been read yet."
+            read[""] = last
+
+        def old(when: datetime) -> str:
+            return f"{spell(max(60, (now - when).total_seconds()))} old"
+        first = min(read.values())
+        if max(read.values()) - first < timedelta(hours=1):                 # one round
+            source = "" if "" in read else "the crawl at "
+            return f"The prices on screen are from {source}{moment(first)}, {old(first)}."
+        return "Prices on screen: " + ", ".join(f"{shop}'s {old(when)}"
+                                                for shop, when in read.items()) + "."
+
+    def _show_trying(self) -> None:
+        """You asked for a try: the banner shows it, also before its time."""
+        if self._offline_since is not None:
+            self._banner_wait.stop()
+            self._show_offline()
+            self.banner.trying()
+
+    def _out_of_sight(self) -> bool:
+        return not self.isVisible() or self.isMinimized()
+
+    def _watch_from_afar(self) -> None:
+        """Time the notification: an outage, and nobody who could see the banner."""
+        if self._offline_since is None or self._notified or not self._out_of_sight():
+            self._notify_wait.stop()
+        elif not self._notify_wait.isActive():
+            self._notify_wait.start()
+
+    def _notify_offline(self) -> None:
+        if self._offline_since is None or self._notified or not self._out_of_sight():
+            return
+        self._notified = True
+        if self.settings.notifications and QSystemTrayIcon.supportsMessages():
+            self.tray.showMessage(
+                "No internet connection", f"Since {moment(self._offline_since)}. {self._price_age()} "
+                f"{APP_NAME} checks them as soon as it is back.",
+                app_icon(offline=True), 8000)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._watch_from_afar()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._watch_from_afar()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange:         # to the taskbar, or back
+            self._watch_from_afar()
 
     def _on_catalog_changed(self) -> None:
         self.refresh_all()
@@ -369,12 +491,16 @@ class MainWindow(QMainWindow):
             button.setText(f"To review ({waiting:,})" if waiting else "To review")
 
     def _manual_poll(self) -> None:
+        """Check now and Retry. Without a connection both are a real try at one."""
+        self._show_trying()
         self._set_status("checking")
         self.fetcher.poll_now()
 
     def _on_cycle(self, movements: List, source_label: str, error: str) -> None:
         if self._offline_since is None:              # nothing was checked without one
             self._last_poll = datetime.now(timezone.utc)
+        else:
+            self.banner.failed(datetime.now(timezone.utc))
         self._crawl_progress = ""
         self.dashboard.set_crawl_progress("")
         self._source_label = source_label
@@ -419,13 +545,12 @@ class MainWindow(QMainWindow):
                 self._last_poll.astimezone().strftime("%d %b %H:%M")))
         else:
             checked = "not checked yet"
-        if self._offline_since is not None:          # first, and through every retry
-            since = self._offline_since.astimezone()
-            today = since.date() == datetime.now().astimezone().date()
+        if self._offline_since is not None:          # the banner has the rest
             retry = min(self.settings.poll_seconds, OFFLINE_RETRY_SECONDS) // 60
-            text = (f"No internet connection since {since:{'%H:%M' if today else '%d %b %H:%M'}}"
-                    f" \u00b7 " + ("trying again now\u2026" if state == "checking" else
-                                   f"trying again every {retry} min") + f" \u00b7 {checked}")
+            text = "Offline \u00b7 " + ("trying now\u2026" if state == "checking" else
+                                       f"trying again every {retry} min")
+            if not self.banner.isHidden():
+                self._describe_outage()              # the prices get older
         else:
             text = f"{self._tracking()} \u00b7 {checked} \u00b7 "
             text += (detail if state == "error" and detail else
@@ -472,7 +597,7 @@ class MainWindow(QMainWindow):
         self.settings.save()
         self._sheet = stylesheet(theme)
         self.backdrop.set_colour(palette(theme)["bg"])
-        for part in (self.nav, self.status_strip, self.tray.contextMenu()):
+        for part in (self.banner, self.nav, self.status_strip, self.tray.contextMenu()):
             part.setStyleSheet(self._sheet)
         self._focus_ring.set_colour(palette(theme)["focus"])
         self._unstyled = list(self._views)

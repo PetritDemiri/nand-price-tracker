@@ -29,6 +29,9 @@ DARK: Dict[str, str] = {
     "focus": "#6C8CFF",
     "grid": "#1F2733",
     "select": "#22303F",
+    "warn": "#4A3208",
+    "warn_line": "#8A6420",
+    "warn_ink": "#FFE3B0",
 }
 
 LIGHT: Dict[str, str] = {
@@ -46,6 +49,9 @@ LIGHT: Dict[str, str] = {
     "focus": "#3D63E0",
     "grid": "#E4E9F0",
     "select": "#E3EBF6",
+    "warn": "#FFE9BF",
+    "warn_line": "#D9A441",
+    "warn_ink": "#573800",
 }
 
 UI_FONT = '"Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", sans-serif'
@@ -114,6 +120,21 @@ QToolTip {{
 #WordMark {{ font-size: 17px; font-weight: 700; letter-spacing: 0.2px; }}
 #WordMarkSub {{ color: {c['ink_faint']}; font-size: 11.5px; }}
 #NavGroup {{ color: {c['ink_faint']}; font-size: 11.5px; padding: 14px 14px 4px 17px; }}
+
+/* ---- the banner while there is no internet connection ---- */
+#OfflineBanner {{ background: {c['warn']}; border-bottom: 1px solid {c['warn_line']}; }}
+#BannerTitle {{ color: {c['warn_ink']}; font-weight: 650; }}
+#BannerText {{ color: {c['warn_ink']}; }}
+#BannerButton {{
+    background: transparent;
+    border: 1px solid {c['warn_line']};
+    color: {c['warn_ink']};
+    font-weight: 600;
+    padding: 6px 16px;
+}}
+#BannerButton:hover {{ border-color: {c['warn_ink']}; }}
+#BannerButton:pressed {{ background: {c['warn_line']}; }}
+#BannerButton:disabled {{ border-color: transparent; color: {c['warn_line']}; }}
 
 /* ---- cards and panels ---- */
 #Card, #Panel {{

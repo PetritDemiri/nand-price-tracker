@@ -33,14 +33,23 @@
   the names' column is wider where today's price stays in view beside it. Pointing
   at a name in either list now shows it in full. Sorting, search and exports use
   the full name, as before.
-- **Losing the internet connection is one line in the log**, and one more when it
-  is back, saying how long it was away; it used to be the same long warning every
-  two minutes. A crawl it interrupts is paused once in the log and in its own
-  record. The status bar says "No internet connection since 09:13" for as long as
-  it lasts, also while it tries again, and no longer calls a try without a
-  connection a check. The two-minute retry also holds when the connection goes
-  in the middle of a crawl or a setting is changed meanwhile; both used to put
-  the next try off to the next full check.
+- **A banner says when there is no internet connection.** It runs across the top of
+  every view, with since when, how old the prices on screen are and a Retry
+  button, and goes only when the connection is back. Browsing, searching, charts
+  and exports go on working under it. Windows tells the app within seconds when
+  the connection goes, instead of the next hourly check finding out; a drop of
+  under ten seconds shows nothing. Retry and Check now really try to connect,
+  whatever Windows says, and tell how it went. The tray icon and its tooltip show
+  the outage too, with one notification if it lasts five minutes with the window
+  out of sight; clicking a notification opens the window.
+- **Back online, prices are checked at once** and a paused crawl carries on.
+- **One shop that is down is never taken for the connection.** Before saying there
+  is none, the app tries every shop you track and the page Windows itself tests with.
+- **Losing the connection is one line in the log**, and one more when it is back,
+  saying how long it was away; it used to be the same long warning every two
+  minutes. A crawl it interrupts is paused once in the log and in its own record.
+  The two-minute retry also holds when the connection goes in the middle of a crawl
+  or a setting is changed meanwhile; both used to put it off to the next full check.
 - **A power cut can't make one crawl count twice towards delisting.** Counting
   the products a full crawl missed and closing that crawl are now saved in one
   step; cut off between the two, the next start counted them again.

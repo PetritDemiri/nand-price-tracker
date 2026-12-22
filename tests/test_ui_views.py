@@ -24,8 +24,8 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtCore import QEvent, Qt
-    from PySide6.QtWidgets import QApplication, QHeaderView
+    from PySide6.QtCore import QEvent, QObject, Qt, Signal
+    from PySide6.QtWidgets import QAbstractButton, QApplication, QHeaderView
     from nandtrack import discovery, market, marketdata, review
     from nandtrack.config import Settings
     from nandtrack.db import DELISTED, Database, iso
@@ -46,6 +46,20 @@ def cell(table, row: int, col: int, role=0):
     return table.model().index(row, col).data(role)
 
 
+if QApplication is not None:
+    class FakeWatch(QObject):
+        """Windows' word on the connection, said by the test. Nothing real is asked."""
+        changed = Signal(bool)
+        says = True
+
+        def online(self):
+            return self.says
+
+        def say(self, online: bool) -> None:
+            FakeWatch.says = online
+            self.changed.emit(online)
+
+
 @unittest.skipIf(QApplication is None, "PySide6 not installed")
 class ViewTest(unittest.TestCase):
     @classmethod
@@ -56,6 +70,13 @@ class ViewTest(unittest.TestCase):
         self.db = Database(str(Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"))
         self.settings = Settings()
         self._ids = 0
+        self.internet = [True]                   # what a try to connect finds
+        FakeWatch.says = True
+        for target, stand_in in (("net.reachable", lambda *a, **k: self.internet[0]),
+                                 ("fetcher.NetWatch", FakeWatch)):
+            patch = mock.patch(f"nandtrack.{target}", stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.addCleanup(self.delete_widgets)     # first in, so it runs last
 
     @staticmethod
@@ -517,10 +538,11 @@ class CatchUpTests(ViewTest):
         worker, source, errors = self.worker(), Source(), []
         worker.finished_cycle.connect(lambda _m, _l, error: errors.append(error))
         with mock.patch("nandtrack.fetcher.build_sources", lambda *a: [source]):
+            self.internet[0] = False
             worker.poll()
             self.assertLessEqual(worker._timer.remainingTime(), 120_000)
             self.assertIn("no internet connection", errors[-1])
-            source.offline = False
+            self.internet[0], source.offline = True, False
             worker.poll()
         self.assertGreater(worker._timer.remainingTime(), 3_500_000)
         self.assertEqual(errors[-1], "")
@@ -594,10 +616,11 @@ class OutageTests(ViewTest):
 
     def test_two_lines_for_an_hour_without_it(self) -> None:
         with self.assertLogs("nandtrack", "INFO") as said:
+            self.internet[0] = False
             for _ in range(34):
                 self.round()
                 self.assertLessEqual(self.worker._timer.remainingTime(), 120_000)
-            self.source.offline = False
+            self.internet[0], self.source.offline = True, False
             self.round()
         self.assertEqual([line.split(":", 2)[2] for line in said.output],
                          ["no internet connection; trying again every 2 min",
@@ -609,12 +632,13 @@ class OutageTests(ViewTest):
     def test_a_second_outage_is_told_again(self) -> None:
         with self.assertLogs("nandtrack", "INFO") as said:
             for offline in (True, False, False, True, True, False):
-                self.source.offline = offline
+                self.internet[0], self.source.offline = not offline, offline
                 self.round()
         self.assertEqual(len(said.output), 4)
 
     def test_lost_in_the_middle_of_a_crawl_it_is_lost(self) -> None:
         self.source = None
+        self.internet[0] = False
         self.crawled(("gjirafa50", 30, True), ("foleja", 1, True))
         with self.assertLogs("nandtrack.fetcher", "WARNING") as said:
             self.round()
@@ -628,35 +652,81 @@ class OutageTests(ViewTest):
         with self.assertLogs("nandtrack.fetcher", "WARNING") as said:
             self.round()
         self.assertEqual(len(said.output), 1)
-        self.assertIn("one shop's address could not be reached", said.output[0])
+        self.assertIn("a shop's address could not be reached", said.output[0])
         self.assertEqual(self.told, [])
 
-    def test_the_first_page_of_a_crawl_says_it_is_back(self) -> None:
+    def test_a_failed_page_alone_is_never_the_connection(self) -> None:
         self.source = None
+        self.internet[0] = True                          # it works: only the shop doesn't
+        for outcome in (("gjirafa50", 1, True), ("gjirafa50", 9, True)):
+            self.crawled(outcome)
+            with self.assertLogs("nandtrack.fetcher", "WARNING") as said:
+                self.round()
+            self.assertIn("a shop's address could not be reached", said.output[0])
+            self.assertGreater(self.worker._timer.remainingTime(), 3_500_000)
+        self.outcomes[0][2].offline = False              # it timed out, or cut us off
+        self.round()
+        self.assertEqual(self.told, [])
+        self.internet[0] = False                         # the same, and nothing else answers
+        self.round()
+        self.assertEqual(len(self.told), 1)
+
+    def test_offline_no_shop_is_asked_for_anything(self) -> None:
+        self.internet[0] = False
+        self.round()
+        with mock.patch.object(discovery, "run_shops") as crawl, \
+                mock.patch.object(self.source, "fetch") as pages:
+            self.round()
+        self.assertEqual((crawl.call_count, pages.call_count), (0, 0))
+
+    def test_back_the_same_round_checks_prices_and_crawls_on(self) -> None:
+        self.internet[0] = False
         self.crawled(("gjirafa50", 1, True))
         self.round()
-        seen = []
-
-        def crawl(*_, on_page, **__):
-            crawler = mock.Mock(shop="gjirafa50")
-            with mock.patch.object(discovery, "progress", lambda *a: "page 1"):
-                on_page(crawler, False)
-            seen.extend(self.told)
-            return self.outcomes
+        self.internet[0], self.source.offline = True, False
         self.crawled(("gjirafa50", 60, False))
-        with mock.patch.object(discovery, "run_shops", crawl):
+        with mock.patch.object(discovery, "run_shops", wraps=lambda *a, **k: self.outcomes) as crawl:
             self.round()
-        self.assertEqual(seen[-1], "", "told before the crawl is over")
+        self.assertEqual((self.told[-1], self.source.visited, crawl.call_count), ("", 4, 1))
 
-    def test_nothing_left_to_check_does_not_claim_it_is_back(self) -> None:
+    def test_a_crawl_asked_for_offline_is_kept_for_when_it_is_back(self) -> None:
+        self.settings.discovery = True
+        self.internet[0] = False
         self.round()
-        self.source = None
-        with self.assertLogs("nandtrack", "INFO") as said:
+        self.worker.crawl_now()
+        self.assertEqual(self.worker._force_crawl, ["gjirafa50"])
+        self.internet[0], self.source = True, None
+        with mock.patch.object(discovery, "run_shops", return_value=[]) as crawl:
             self.round()
-        self.assertEqual(len(said.output), 1)
-        self.assertNotIn("back", said.output[0])
+        self.assertEqual(crawl.call_args.kwargs["force"], ["gjirafa50"])
+
+    def test_windows_is_believed_only_after_a_try(self) -> None:
+        self.internet[0] = True
+        self.worker.doubt_connection()                   # Windows is wrong
+        self.assertEqual(self.told, [])
+        self.internet[0] = False
+        with self.assertLogs("nandtrack.fetcher", "WARNING") as said:
+            self.worker.doubt_connection()
+            self.worker.doubt_connection()
+        self.assertEqual((len(said.output), len(self.told)), (1, 1))
+        self.assertLessEqual(self.worker._timer.remainingTime(), 120_000)
+
+    def test_back_says_windows_a_little_early(self) -> None:
+        self.internet[0] = False
+        self.round()
+        self.worker.expect_connection()                  # names are not found yet
+        waits = []
+        for _ in range(5):
+            waits.append(self.worker._timer.interval() // 1000)
+            self.worker.poll()
+        self.assertEqual(waits, [3, 7, 15, 30, 120])
+        self.internet[0] = True
+        self.source.offline = False
+        self.worker.expect_connection()
         self.assertEqual(self.told[-1], "")
-        self.assertGreater(self.worker._timer.remainingTime(), 3_500_000)
+        with mock.patch.object(self.worker, "poll") as poll:
+            self.worker.expect_connection()              # nothing was lost: nothing to do
+        self.assertFalse(poll.called)
 
     def test_a_starred_products_page_adds_no_lines_of_its_own(self) -> None:
         import requests
@@ -672,9 +742,10 @@ class OutageTests(ViewTest):
         with mock.patch.object(self.source, "_ordered", lambda _p: [product]), \
              mock.patch("requests.get", side_effect=lost) as get, \
              self.assertLogs("nandtrack", "INFO") as said:
+            self.internet[0] = False
             for _ in range(5):
                 self.round()
-        self.assertEqual(get.call_count, 5, "tried every round")
+        self.assertEqual(get.call_count, 1, "the later rounds try to connect first")
         self.assertEqual(len(said.output), 1, said.output)
         self.assertIn("no internet connection", said.output[0])
 
@@ -3002,33 +3073,6 @@ class StatusBarTests(WindowTest):
         self.assertIn("Tracking Gjirafa50 and Foleja", window.status_text.text())
         self.assertIn("the shop did not answer", window.status_text.text())
 
-    def test_no_connection_is_said_first_and_through_every_retry(self) -> None:
-        self.two_shops()
-        window = self.window()
-        window._on_cycle([], "", "")
-        checked = window._last_poll = datetime.now(timezone.utc) - timedelta(minutes=30)
-        lost = datetime.now(timezone.utc)
-        says = f"No internet connection since {lost.astimezone():%H:%M} \u00b7 "
-        window._set_status("checking")
-        window._on_connection(lost.isoformat())
-        for _ in range(3):
-            window._set_status("checking")
-            self.assertEqual(window.status_text.text(),
-                             says + "trying again now\u2026 \u00b7 last checked 30 min ago")
-            window._on_cycle([], "", "no internet connection, trying again every 2 min")
-            self.assertEqual(window.status_text.text(),
-                             says + "trying again every 2 min \u00b7 last checked 30 min ago")
-        self.assertEqual(window._last_poll, checked, "a try without a connection checks nothing")
-        window._set_status("checking")
-        window._on_connection("")
-        window._on_crawl_progress("Foleja", "page 1")
-        self.assertNotIn("connection", window.status_text.text())
-        window._on_cycle([], "", "")
-        self.assertIn("last checked just now", window.status_text.text())
-        window._on_connection((lost - timedelta(days=2)).isoformat())
-        self.assertIn(f"since {(lost - timedelta(days=2)).astimezone():%d %b %H:%M}",
-                      window.status_text.text())
-
     def test_the_window_hears_it_from_the_worker(self) -> None:
         from nandtrack.fetcher import FetchController
         from nandtrack.ui.main_window import MainWindow
@@ -3038,15 +3082,277 @@ class StatusBarTests(WindowTest):
         window.tray.hide()
         window._clock.stop()
         window.fetcher.worker._connection_lost()
-        self.assertTrue(window.status_text.text().startswith("No internet connection since"))
+        self.assertEqual(window.status_text.text(), "Offline \u00b7 trying again every 2 min")
+        window._set_status("checking")
+        self.assertEqual(window.status_text.text(), "Offline \u00b7 trying now\u2026")
         window.fetcher.worker._connection_back()
-        self.assertNotIn("connection", window.status_text.text())
+        window._on_cycle([], "", "")
+        self.assertIn("last checked just now", window.status_text.text())
 
     def test_one_shop_or_none(self) -> None:
         self.assertTrue(self.window().status_text.text().startswith(
             "No shop is being tracked \u00b7 not checked yet"))
         self.settings.track("foleja", True)
         self.assertTrue(self.window().status_text.text().startswith("Tracking Foleja \u00b7"))
+
+
+class BannerTests(WindowTest):
+    """No internet connection, from the window's side. Time is not waited for: the
+    timers are asked whether they run, and fired by hand."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.two_shops()
+        self.win = self.window()
+        self.asked = []
+        self.win.fetcher = mock.Mock()
+        self.win.fetcher.poll_now.side_effect = lambda: self.asked.append("poll")
+        self.win.fetcher.crawl_now.side_effect = lambda: self.asked.append("crawl")
+        self.messages = []
+        for patch in (mock.patch.object(self.win.tray, "showMessage",
+                                        lambda *a: self.messages.append(a)),
+                      mock.patch("nandtrack.ui.main_window.QSystemTrayIcon.supportsMessages",
+                                 lambda: True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.win.show()
+        self.addCleanup(self.win.hide)
+        self.app.processEvents()
+        self.lost = datetime.now(timezone.utc) - timedelta(minutes=3)
+
+    def lose(self, shown: bool = True) -> None:
+        self.win._on_connection(self.lost.isoformat())
+        if shown:
+            self.fire(self.win._banner_wait)
+
+    def fire(self, timer) -> None:
+        self.assertTrue(timer.isActive())
+        timer.stop()
+        timer.timeout.emit()
+
+    def shown(self) -> bool:
+        return self.win.banner.isVisible()
+
+    def test_a_brief_drop_shows_nothing(self) -> None:
+        self.lose(shown=False)
+        self.assertFalse(self.shown())
+        self.assertEqual(self.win._banner_wait.interval(), 10_000)
+        self.assertEqual(self.win.tray.toolTip(), "NANDTrack")
+        self.win._on_connection("")
+        self.assertFalse(self.win._banner_wait.isActive())
+        self.assertEqual(self.win.flash_text.text(), "")
+
+    def test_it_says_since_when_and_how_old_the_prices_are(self) -> None:
+        now = datetime.now(timezone.utc)
+        for shop in ("gjirafa50", "foleja"):
+            for crawl in self.db.crawls(shop):
+                self.db.end_crawl(crawl["id"], "abandoned", False, iso(now), "{}")
+        read = now - timedelta(hours=1, minutes=8, seconds=5)
+        for shop, stamp in (("gjirafa50", read), ("foleja", read + timedelta(minutes=3))):
+            self.db.end_crawl(self.db.start_crawl(shop, "daily", iso(stamp), "{}"), "done", True,
+                              iso(stamp), "{}")
+        from nandtrack.ui.banner import moment
+        self.lose()
+        self.assertEqual(self.win.banner.title.text(),
+                         f"No internet connection since {moment(self.lost)}")
+        self.assertEqual(self.win.banner.detail.text(),
+                         f"The prices on screen are from the crawl at {moment(read)}, "
+                         "1 h 8 min old.")
+        late = now + timedelta(hours=5)                  # a shop that is days behind is named
+        self.db.end_crawl(self.db.start_crawl("foleja", "daily", iso(late), "{}"), "done", True,
+                          iso(late), "{}")
+        self.assertRegex(self.win._price_age(), "Prices on screen: Gjirafa50's 1 h 8 min old, Foleja's ")
+
+    def test_it_stays_on_every_view_and_blocks_none(self) -> None:
+        self.lose()
+        for key, view in self.win._views.items():
+            self.win.show_view(key)
+            self.app.processEvents()
+            self.assertTrue(self.shown(), key)
+            top = self.win.banner.mapToGlobal(self.win.banner.rect().bottomLeft()).y()
+            self.assertGreater(view.mapToGlobal(view.rect().topLeft()).y(), top, key)
+            self.assertTrue(view.isEnabled() and view.isVisible(), key)
+        self.win.show_view("ram")
+        view = self.win._views["ram"]
+        view.search.setText("nothing is called this")
+        view._apply_filters()
+        self.assertEqual(view.model.rowCount(), 0)       # search still answers
+        self.assertIsNone(QApplication.activeModalWidget())
+        self.assertIsNone(self.win.banner.findChild(QAbstractButton, "Close"))
+        self.assertEqual([b.text() for b in self.win.banner.findChildren(QAbstractButton)],
+                         ["Retry"])
+
+    def test_failed_rounds_leave_it_and_only_the_connection_takes_it_away(self) -> None:
+        self.lose()
+        for _ in range(3):
+            self.win._on_cycle([], "", "still no internet connection")
+            self.assertTrue(self.shown())
+        self.win._on_cycle([], "", "")                   # whatever a round says
+        self.assertTrue(self.shown())
+        self.win._on_connection("")
+        self.assertFalse(self.shown())
+        self.assertRegex(self.win.flash_text.text(), "^Connected again after 3 min")
+
+    def test_retry_and_check_now_try_and_say_how_it_went(self) -> None:
+        self.lose()
+        banner = self.win.banner
+        check = next(b for b in self.win.findChildren(QAbstractButton) if b.text() == "Check now")
+        for button in (banner.button, check):
+            self.asked.clear()
+            button.click()
+            self.assertEqual(self.asked, ["poll"])
+            self.assertEqual(banner.result.text(), "Trying to connect\u2026")
+            self.assertFalse(banner.button.isEnabled())
+            self.win._on_cycle([], "", "still no internet connection")
+            self.assertEqual(banner.result.text(), "Trying to connect\u2026", "seen, however fast")
+            self.fire(banner._hold)
+            self.assertRegex(banner.result.text(), r"^Tried at \d\d:\d\d: still no connection\.$")
+            self.assertTrue(banner.button.isEnabled())
+        banner.button.click()
+        self.win._on_connection("")
+        self.assertFalse(self.shown())
+        self.assertIn("Connected again", self.win.flash_text.text())
+        self.lose()
+        self.assertEqual(banner.result.text(), "", "a new outage starts clean")
+        self.assertTrue(banner.button.isEnabled())
+
+    def test_asking_before_the_banner_is_due_brings_it_at_once(self) -> None:
+        self.lose(shown=False)
+        self.win._manual_poll()
+        self.assertTrue(self.shown())
+        self.assertFalse(self.win._banner_wait.isActive())
+
+    def test_online_check_now_is_what_it_was(self) -> None:
+        self.win._manual_poll()
+        self.assertEqual((self.asked, self.shown()), (["poll"], False))
+
+    def test_retry_keeps_the_keyboard_where_it_was(self) -> None:
+        self.lose()
+        self.win.activateWindow()
+        banner = self.win.banner
+        banner.button.setFocus(Qt.TabFocusReason)
+        had = banner.button.hasFocus()
+        banner.button.click()
+        self.win._on_cycle([], "", "still no internet connection")
+        self.fire(banner._hold)
+        self.assertTrue(had and banner.button.hasFocus())
+
+    def test_the_tray_shows_it_for_as_long_as_it_lasts(self) -> None:
+        def icon():
+            return self.win.tray.icon().pixmap(16, 16).toImage()
+        before = icon()
+        self.lose()
+        self.assertTrue(icon() != before)
+        self.assertIn("no internet connection since", self.win.tray.toolTip())
+        self.win._on_connection("")
+        self.assertTrue(icon() == before)
+        self.assertEqual(self.win.tray.toolTip(), "NANDTrack")
+
+    def test_one_notification_an_outage_and_only_out_of_sight(self) -> None:
+        wait = self.win._notify_wait
+        self.assertEqual(wait.interval(), 300_000)
+        self.lose()
+        self.assertFalse(wait.isActive(), "the banner is in sight")
+        self.win.hide()
+        self.assertTrue(wait.isActive())
+        self.win.show()
+        self.assertFalse(wait.isActive())
+        self.win.showMinimized()
+        self.app.processEvents()
+        self.assertTrue(wait.isActive(), "minimised is out of sight too")
+        self.fire(wait)
+        self.assertEqual(len(self.messages), 1)
+        self.assertIn("No internet connection", self.messages[0][0])
+        self.win.showNormal()
+        self.win.hide()
+        self.assertFalse(wait.isActive(), "told once")
+        self.win._on_connection("")
+        self.lose()
+        self.assertTrue(wait.isActive(), "a new outage")
+        self.win._on_connection("")
+        self.assertFalse(wait.isActive(), "back in time")
+        self.settings.notifications = False
+        self.lose()
+        self.fire(wait)
+        self.assertEqual(len(self.messages), 1)
+
+    def test_clicking_the_notification_opens_the_window(self) -> None:
+        self.win.hide()
+        self.win.tray.messageClicked.emit()
+        self.assertTrue(self.win.isVisible())
+
+
+class OutageEndToEndTests(ViewTest):
+    """The real window, controller and worker thread; only the connection is played."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from nandtrack.ui import main_window
+        self.settings.track("gjirafa50", True)
+        self.crawls = []
+
+        def run_shops(db, shops, **_):
+            self.crawls.append(self.internet[0])
+            return []
+        for patch in (mock.patch.object(main_window, "BANNER_AFTER_MS", 150),
+                      mock.patch("nandtrack.fetcher.HINT_SETTLES_MS", 20),
+                      mock.patch("nandtrack.fetcher.build_sources", lambda *a: []),
+                      mock.patch.object(discovery, "run_shops", run_shops)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def open(self):
+        from nandtrack.ui.main_window import MainWindow
+        window = MainWindow(self.db, self.settings, at_logon=True)      # first round: in 1 min
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window.fetcher.shutdown)
+        window.show()
+        self.addCleanup(window.hide)
+        return window
+
+    def until(self, ready, why: str) -> None:
+        end = time.monotonic() + 8
+        while not ready():
+            self.assertLess(time.monotonic(), end, why)
+            self.app.processEvents()
+            time.sleep(0.005)
+
+    def test_the_cable_is_pulled_and_put_back(self) -> None:
+        window = self.open()
+        watch, banner = window.fetcher._watch, window.banner
+        with self.assertLogs("nandtrack.fetcher", "INFO") as said:
+            self.internet[0] = False
+            watch.say(False)
+            self.until(banner.isVisible, "the banner")
+            self.assertEqual(self.crawls, [])
+            banner.button.click()                        # Windows still says no
+            self.until(lambda: "still no connection" in banner.result.text(), "the answer")
+            self.internet[0] = True
+            watch.say(True)
+            self.until(lambda: not banner.isVisible(), "gone by itself")
+            self.until(lambda: self.crawls == [True], "a check straight away")
+        lines = [line for line in said.output if "connection" in line]
+        self.assertEqual(len(lines), 2, lines)
+
+    def test_retry_works_though_windows_says_there_is_no_internet(self) -> None:
+        FakeWatch.says = False                           # started without one
+        self.internet[0] = False
+        window = self.open()
+        self.until(window.banner.isVisible, "noticed at the start")
+        self.internet[0] = True
+        window.banner.button.click()
+        self.until(lambda: not window.banner.isVisible(), "connected")
+        self.until(lambda: self.crawls == [True], "the check goes on")
+
+    def test_windows_alone_can_not_bring_it_up(self) -> None:
+        window = self.open()
+        window.fetcher._watch.say(False)                 # wrong: a try gets through
+        end = time.monotonic() + 0.6
+        while time.monotonic() < end:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.assertFalse(window.banner.isVisible())
+        self.assertIsNone(window._offline_since)
 
 
 class TaskbarIdentityTests(unittest.TestCase):

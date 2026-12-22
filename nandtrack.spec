@@ -45,6 +45,12 @@ a = Analysis(
     cipher=block_cipher,
     noarchive=False,
 )
+
+# Without this plugin Qt can't ask Windows about the internet connection, and a
+# lost one is only noticed when a page can't be fetched. No error would say so.
+if os.name == "nt" and not any("qnetworklistmanager" in name.lower() for name, *_ in a.binaries):
+    raise SystemExit("nandtrack.spec: Qt's networkinformation plugin was not collected")
+
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 exe = EXE(

@@ -224,7 +224,7 @@ def due(db: Database, shop: str, now: Optional[datetime] = None,
 
 
 # -- running ---------------------------------------------------------------
-OFFLINE = "there is no internet connection"      # why a run stopped, as recorded
+OFFLINE = "nothing could be sent to the shop"      # why a run stopped, as recorded
 
 
 @dataclass

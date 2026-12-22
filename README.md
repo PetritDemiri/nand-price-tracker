@@ -108,9 +108,22 @@ since the last one, so whatever came due while the PC was off runs when the app
 next starts: a second or so after you open it, a minute after Windows starts it.
 Every start also checks the prices of starred products. If there is no internet
 connection yet, it tries again every two minutes, and so it does when the
-connection is lost later on. The status bar says since when for as long as it
-lasts, and the log gets one line when it goes and one when it is back. A day the
-PC never ran has no prices, though: they can't be read afterwards.
+connection is lost later on. A day the PC never ran has no prices, though: they
+can't be read afterwards.
+
+Windows tells NANDTrack within seconds when the connection goes. If it stays away
+for ten, a banner across the top says since when, how old the prices on screen
+are, and offers a Retry; everything saved can still be browsed, searched, charted
+and exported. It goes only when the connection is back, and prices are then
+checked at once and an unfinished crawl carried on. The tray icon and its tooltip
+show it too, and if the window is out of sight for five minutes of it there is one
+notification (Settings can switch those off). The log gets one line when the
+connection goes and one when it is back.
+
+Windows can be wrong, and a shop can be down by itself, so before saying anything
+NANDTrack really tries: the front pages of the shops you track, and
+`msftconnecttest.com`, the page Windows uses for its own test. One answer is
+enough. It asks only when a loss is suspected and at each try while offline.
 
 Every price a crawl records carries the crawl's start time, so any two crawls
 can be compared product by product. At Gjirafa50, a product found by the
@@ -381,7 +394,8 @@ nandtrack/
   rules/classify.json   what product names mean, the same for every shop (data, overridable)
   sources.py            product-page polling and the plug-in point for other sources
   fetcher.py            QThread worker: polls on a timer, carries crawls forward
-  net.py                tells being offline from a shop not answering
+  net.py                tells being offline from a shop not answering, by really trying
+  netwatch.py           hears from Windows when the connection goes or comes
   analytics.py          what each view shows: product stats, the chained index, the bill
   alerts.py             threshold rules
   market.py             the modelled category curve, drawn as context only
@@ -397,6 +411,7 @@ nandtrack/
     add_product.py      the Add product dialog
     settings_view.py    settings and alert management
     main_window.py      shell, navigation, status strip, tray
+    banner.py           the strip shown while there is no internet connection
 ```
 
 Design notes, since the colours carry meaning: rising prices read copper-warm

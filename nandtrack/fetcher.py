@@ -19,8 +19,9 @@ from typing import Dict, List, Optional
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 
-from . import discovery, scrape
+from . import discovery, net, scrape
 from .db import Database
+from .netwatch import NetWatch
 from .sources import apply_page_reads, build_sources
 
 log = logging.getLogger("nandtrack.fetcher")
@@ -28,6 +29,10 @@ log = logging.getLogger("nandtrack.fetcher")
 # With no internet connection - the PC may have just started - try again this
 # soon instead of a whole interval later. Nothing reaches a shop meanwhile.
 OFFLINE_RETRY_SECONDS = 120
+# Windows says the connection is back, but names may not be found for a moment yet.
+SOON_AFTER_HINT = (3, 7, 15, 30)
+# Windows says it is gone: give it this long to change its mind before trying.
+HINT_SETTLES_MS = 2000
 
 
 # Threads that were still waiting for a page when the app quit. Destroying one
@@ -89,9 +94,10 @@ class FetchWorker(QObject):
         self._timer: Optional[QTimer] = None
         self._db: Optional[Database] = None
         self._busy = False
-        # This round: a request that never left; pages read since; anything asked for at all.
-        self._offline = self._reached = self._asked = False
+        # This round: a request that never left; one that got no page; pages read since.
+        self._offline = self._failed = self._reached = False
         self._lost_since: Optional[datetime] = None
+        self._soon: List[int] = []                 # quick tries left, in seconds
         self._force_crawl: List[str] = []          # shops still owed a Crawl now
         # Set from the UI thread on shutdown. A queued stop() slot cannot run
         # while poll() is busy on this thread, so the round checks this instead
@@ -154,6 +160,26 @@ class FetchWorker(QObject):
             return min(self._interval, OFFLINE_RETRY_SECONDS)
         return self._interval
 
+    def _really_reachable(self) -> bool:
+        sites = [scrape.load_rules(shop).get("base_url", "") for shop in self._shops()]
+        return net.reachable(sites, self._cancel)
+
+    @Slot()
+    def doubt_connection(self) -> None:
+        """Windows says the connection went. Try it, and say so only if that fails."""
+        if self._db is None or self._lost_since is not None or self._really_reachable() \
+                or self._cancel.is_set():
+            return
+        self._connection_lost()
+        self._timer.start(self._next_wait() * 1000)
+
+    @Slot()
+    def expect_connection(self) -> None:
+        """Windows says it is back: a round now, and a few quick ones if that is early."""
+        if self._lost_since is not None:
+            self._soon = list(SOON_AFTER_HINT)
+            self.poll()
+
     def _connection_lost(self) -> None:
         if self._lost_since is None:
             self._lost_since = datetime.now(timezone.utc)
@@ -164,24 +190,20 @@ class FetchWorker(QObject):
     def _connection_back(self) -> None:
         if self._lost_since is not None:
             away = (datetime.now(timezone.utc) - self._lost_since).total_seconds()
-            self._lost_since = None
+            self._lost_since, self._soon = None, []
             log.info("the internet connection is back after %s", spell(away))
             self.connection_changed.emit("")
 
     def _judge_connection(self) -> None:
-        """What the round says about the connection. One log line when it goes and
-        one when it returns, however many rounds and requests lie between."""
-        if self._offline and not self._reached:
-            self._connection_lost()
-        elif self._asked:
-            self._connection_back()
-            if self._offline:
-                log.warning("one shop's address could not be reached, though other pages "
-                            "were read; trying again in %s", spell(self._interval))
-        elif self._lost_since is not None:       # shops switched off, stars removed
-            self._lost_since = None
-            log.info("nothing is left to check, so the connection is not tried any more")
-            self.connection_changed.emit("")
+        """What the round says about the connection: with no page read at the end of
+        it, a real try elsewhere decides. A shop that is down is only that."""
+        if (self._offline or self._failed) and not self._reached \
+                and not self._really_reachable():
+            if not self._cancel.is_set():
+                self._connection_lost()
+        elif self._offline:
+            log.warning("a shop's address could not be reached, though the internet "
+                        "connection works; trying again in %s", spell(self._interval))
 
     def _shops(self) -> List[str]:
         """The shops switched on, in crawling order."""
@@ -194,7 +216,6 @@ class FetchWorker(QObject):
             return ""
 
         def on_page(crawler, list_done: bool) -> None:
-            self._connection_back()             # a page came: no need to wait for the end
             self.crawl_progress.emit(scrape.shop_name(crawler.shop),
                                      discovery.progress(self._db, crawler))
             if list_done:                       # a category has new prices to show
@@ -210,14 +231,13 @@ class FetchWorker(QObject):
         for key, crawler, result in outcomes:
             shop = scrape.shop_name(key)
             if result is not None:
-                self._asked |= result.requests > 0
                 read = result.requests > (1 if result.unreachable else 0)
-                if result.offline:
-                    self._offline = True
-                    # Its own pages came until now: the connection went meanwhile.
-                    self._reached &= not read
-                else:
+                self._offline |= result.offline
+                self._failed |= result.unreachable
+                if not result.unreachable:
                     self._reached |= read
+                elif read:       # its own pages came until now: the connection may have gone
+                    self._reached = False
             if result is None:
                 notes.append(f"{shop}: the crawl failed - details in nandtrack.log")
             elif result.abandoned:
@@ -251,7 +271,7 @@ class FetchWorker(QObject):
         if self._busy or self._db is None:
             return
         self._busy = True
-        self._offline = self._reached = self._asked = False
+        self._offline = self._failed = self._reached = False
         # The timer is stopped for the round and restarted when it ends, so the
         # next automatic round is a full interval after this one finished. A
         # tick falling due mid-round was otherwise delivered the moment the
@@ -264,6 +284,13 @@ class FetchWorker(QObject):
         labels: List[str] = []
         movements: List[Movement] = []
         try:
+            if self._lost_since is not None:         # first of all, is it back?
+                if not self._really_reachable():
+                    error = "still no internet connection"
+                    return
+                if self._cancel.is_set():
+                    return
+                self._connection_back()              # and on with the round it held up
             rows = self._db.products(include_delisted=True)
             products = [
                 {"id": int(r["id"]), "sku": r["sku"], "category": r["category"],
@@ -296,7 +323,7 @@ class FetchWorker(QObject):
                     continue
                 offline = getattr(source, "offline", False)
                 self._offline |= offline
-                self._asked |= offline or getattr(source, "visited", 1) > 0
+                self._failed |= bool(getattr(source, "error", None)) and not batch
                 if batch:
                     self._reached = not offline       # offline: it went between two pages
                     quotes.extend(batch)
@@ -338,7 +365,7 @@ class FetchWorker(QObject):
 
             self._judge_connection()
             if self._lost_since is not None:
-                error = f"no internet connection, trying again every {spell(self._next_wait())}"
+                error = "no internet connection"
             index_note = self._maybe_refresh_index()
             if index_note:
                 labels.append(index_note)
@@ -347,8 +374,10 @@ class FetchWorker(QObject):
         finally:
             self._busy = False
             if self._timer and not self._cancel.is_set():
-                self._timer.start(self._next_wait() * 1000)
-        self.finished_cycle.emit(movements, " + ".join(dict.fromkeys(labels)), error)
+                soon = self._lost_since is not None and self._soon
+                self._timer.start((self._soon.pop(0) if soon else self._next_wait()) * 1000)
+            if not self._cancel.is_set():        # quitting: nobody is listening any more
+                self.finished_cycle.emit(movements, " + ".join(dict.fromkeys(labels)), error)
 
 
 class FetchController(QObject):
@@ -370,6 +399,8 @@ class FetchController(QObject):
     _interval_requested = Signal(int)
     _live_requested = Signal(bool)
     _crawl_requested = Signal()
+    _doubted = Signal()
+    _expected = Signal()
 
     def __init__(self, db_path: str, interval_seconds: int, use_live: bool,
                  settings=None, parent: Optional[QObject] = None,
@@ -397,9 +428,28 @@ class FetchController(QObject):
         self._interval_requested.connect(self.worker.set_interval)
         self._live_requested.connect(self.worker.set_live)
         self._crawl_requested.connect(self.worker.crawl_now)
+        self._doubted.connect(self.worker.doubt_connection)
+        self._expected.connect(self.worker.expect_connection)
+
+        self._watch: Optional[NetWatch] = None
+        self._settle = QTimer(self)                # a drop of a moment asks for nothing
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(HINT_SETTLES_MS)
+        self._settle.timeout.connect(self._doubted)
 
     def start(self) -> None:
         self.thread.start()
+        self._watch = NetWatch(self)
+        self._watch.changed.connect(self._on_windows_says)
+        if self._watch.online() is False:          # started without a connection
+            self._on_windows_says(False)
+
+    def _on_windows_says(self, online: bool) -> None:
+        if online:
+            self._settle.stop()
+            self._expected.emit()
+        else:
+            self._settle.start()
 
     def poll_now(self) -> None:
         self._poll_requested.emit()

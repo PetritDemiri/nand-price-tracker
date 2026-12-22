@@ -278,7 +278,7 @@ class HttpSource(PriceSource):
                                         headers=headers, timeout=timeout,
                                         stamp=stamp, requests=requests)
             if self.offline:                     # none of the others can be read either
-                stop_reason = "there is no internet connection"
+                stop_reason = "nothing could be sent to the shop"
                 break
             if quote is not None:
                 quotes.append(quote)
