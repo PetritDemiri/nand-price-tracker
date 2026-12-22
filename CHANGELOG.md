@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **What sells out at Gjirafa50 is out of stock the same day.** Only the weekly crawl
+  could tell; until then a product no longer among those in stock kept counting as
+  buyable: 71 of 1,162 on 22 December. A complete daily crawl that no longer finds it
+  now marks it. Only its stock changes: no price is written, the index and delisting
+  are as before, and any crawl or check that finds it in stock undoes it. If more
+  than 15 % of the products vanish at once, or 30 % of a category, nothing is marked
+  and the log says why.
 - **In stock only, in every category.** A tick beside the other filters hides the
   products marked as out of stock at the last check. It works together with the
   search and the other filters, is one choice for all five categories and is kept

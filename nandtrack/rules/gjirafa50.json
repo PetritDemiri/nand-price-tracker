@@ -160,6 +160,15 @@
     "sane_share": 0.8,
     "max_bad_tiles": 0.1,
     "delist_after": 3,
+    "_sold_out": [
+      "A complete crawl marks what was in stock and is no longer in the in-stock lists",
+      "as out of stock, unless more than these shares vanish at once: of all that was",
+      "in stock, or of one category. Measured on 8 crawls, 2026-12-16 to 22: two reads",
+      "within 81 minutes agreed to the last product (twice); between crawls one or two",
+      "days apart 0.3 to 4.6% went (at most 11% of a category), six days apart 9.7% (17%)."
+    ],
+    "max_sold_out": 0.15,
+    "max_sold_out_category": 0.3,
     "page_attempts": 3,
     "abandon_after_hours": 6
   }

@@ -402,6 +402,7 @@ class ListingPage:
     tiles: List[ListingTile] = field(default_factory=list)
     failures: List[ParseFailure] = field(default_factory=list)
     excluded: int = 0        # tiles found but unusable; each one is in failures
+    unread: List[str] = field(default_factory=list)      # their ids, "" where unreadable too
 
     @property
     def ok(self) -> bool:
@@ -588,7 +589,7 @@ def parse_listing(html: Html, rules: Dict, page_url: str = "") -> ListingPage:
 
     id_spec = spec["fields"].get("id")
     for number, node in enumerate(items, 1):
-        label = f"tile {number}"
+        label, ident = f"tile {number}", None
         if id_spec:
             ident, _, _ = _extract(node, id_spec, base)
             if ident:
@@ -597,6 +598,7 @@ def parse_listing(html: Html, rules: Dict, page_url: str = "") -> ListingPage:
         result.failures.extend(failures)
         if any(f.severity == "fail" for f in failures):
             result.excluded += 1
+            result.unread.append(str(ident or ""))
             log.error("%s: %s on %s excluded - %d required field(s) unreadable",
                       retailer, label, page,
                       sum(f.severity == "fail" for f in failures))

@@ -103,6 +103,16 @@ CREATE INDEX IF NOT EXISTS ix_prices_pid_price ON prices(product_id, price);
 -- A crawl's prices all carry its stamp: the real index reads them by it.
 CREATE INDEX IF NOT EXISTS ix_prices_ts ON prices(ts, source);
 
+-- A product that was in stock and that a complete crawl's in-stock list no longer
+-- had. No price was seen, so none is written: this is the stock alone, one row per
+-- time it sold out. It counts until a later reading in `prices` knows better.
+CREATE TABLE IF NOT EXISTS sold_out (
+    product_id INTEGER NOT NULL,
+    ts         TEXT NOT NULL,           -- the crawl's stamp
+    PRIMARY KEY (product_id, ts),
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS alerts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id  INTEGER NOT NULL,
@@ -145,7 +155,7 @@ CREATE INDEX IF NOT EXISTS ix_crawls_shop ON crawls(shop, id);
 """
 
 # -- derived tables -----------------------------------------------------------
-# What the views need from `prices`, kept so that opening one costs the same
+# What the views need from `prices` and `sold_out`, kept so that opening one costs the same
 # however long the history is. Nothing here is a source of truth: it can all be
 # dropped and worked out again, and is, when its definition below changes.
 #
@@ -158,19 +168,23 @@ INDEX_RULE_META_KEY = "index_rule"      # how the stored index links were made
 
 
 def _summary_of(pid: str) -> str:
-    """The price_summary row of one product, worked out from its prices. Every
-    part is a lookup in an index, so it costs the same for a long history.
+    """The price_summary row of one product, worked out from its prices and the
+    times it sold out unseen. Every part is a lookup in an index, so it costs the
+    same for a long history. A shop's own word wins over a silence of that moment.
 
     MIN(+price) where the moment is known: the plus keeps SQLite from walking
     the product's prices in order of price until one of them has that moment."""
     mine = f"FROM prices WHERE product_id = {pid}"
     last, first = f"(SELECT MAX(ts) {mine})", f"(SELECT MIN(ts) {mine})"
-    stock = f"(SELECT ts {mine} AND in_stock IS NOT NULL ORDER BY ts DESC LIMIT 1)"
+    said = f"(SELECT ts {mine} AND in_stock IS NOT NULL ORDER BY ts DESC LIMIT 1)"
+    gone = f"(SELECT MAX(ts) FROM sold_out WHERE product_id = {pid})"
+    newer = f"{gone} > COALESCE({said}, '')"          # NULL, so not true, if it never did
     return f"""
         SELECT {pid},
                {last}, (SELECT MIN(+price) {mine} AND ts = {last}),
                {first}, (SELECT MIN(+price) {mine} AND ts = {first}),
-               {stock}, (SELECT MAX(in_stock) {mine} AND ts = {stock}),
+               CASE WHEN {newer} THEN {gone} ELSE {said} END,
+               CASE WHEN {newer} THEN 0 ELSE (SELECT MAX(in_stock) {mine} AND ts = {said}) END,
                (SELECT MIN(price) {mine}), (SELECT MAX(price) {mine})"""
 
 
@@ -197,6 +211,11 @@ _TRIGGERS = {
     "tr_summary_delete": f"AFTER DELETE ON prices BEGIN {_summarise('OLD.product_id')} END",
     "tr_summary_update": f"AFTER UPDATE ON prices BEGIN {_summarise('OLD.product_id')} "
                          f"{_summarise('NEW.product_id')} END",
+    # ... and to when it sold out. No index link rests on that.
+    "tr_summary_gone_insert": f"AFTER INSERT ON sold_out BEGIN {_summarise('NEW.product_id')} END",
+    "tr_summary_gone_delete": f"AFTER DELETE ON sold_out BEGIN {_summarise('OLD.product_id')} END",
+    "tr_summary_gone_update": f"AFTER UPDATE ON sold_out BEGIN {_summarise('OLD.product_id')} "
+                              f"{_summarise('NEW.product_id')} END",
     # An index link rests on the prices of the crawls up to it and on which
     # products are in the category. Change one of those and the links from that
     # moment on go; the next reader works them out again. It rests on which
@@ -230,7 +249,8 @@ CREATE TABLE price_summary (
     last_price  REAL NOT NULL,
     first_ts    TEXT NOT NULL,          -- ... and its first
     first_price REAL NOT NULL,
-    stock_ts    TEXT,                   -- the latest reading that knew its stock
+    stock_ts    TEXT,                   -- the latest reading that knew its stock,
+                                        -- or the crawl that no longer found it
     in_stock    INTEGER,                -- in stock if any source said so then
     low         REAL NOT NULL,          -- lowest and highest price ever reported
     high        REAL NOT NULL
@@ -679,6 +699,8 @@ class Database:
                     conn.execute("UPDATE OR IGNORE prices SET product_id=? WHERE product_id=?",
                                  (product_id, merged))
                     conn.execute("DELETE FROM prices WHERE product_id=?", (merged,))
+                    conn.execute("UPDATE OR IGNORE sold_out SET product_id=? "
+                                 "WHERE product_id=?", (product_id, merged))
                     conn.execute("UPDATE alerts SET product_id=? WHERE product_id=?",
                                  (product_id, merged))
                     conn.execute(
@@ -731,6 +753,18 @@ class Database:
                               [DELISTED, *ids])
         return missed, ids
 
+    def in_stock_and_gone(self, shop: str, stamp: str) -> List[Tuple[int, str, str, bool]]:
+        """(id, category, the shop's id, whether the crawl at `stamp` missed it) for
+        each listed product of the shop that counts as in stock. One that no crawl
+        ever found is left out - a page of yours outside the lists says nothing by not
+        being in them - and one read elsewhere since the crawl began is not missed."""
+        return [(pid, category, shop_id, bool(gone)) for pid, category, shop_id, gone in
+                self.conn.execute(
+                    "SELECT p.id, p.category, p.shop_id, p.last_seen < ? AND s.stock_ts < ? "
+                    "FROM products p JOIN price_summary s ON s.product_id = p.id "
+                    "WHERE p.shop = ? AND p.status = ? AND p.last_seen IS NOT NULL "
+                    "AND s.in_stock = 1", (stamp, stamp, shop, LISTED))]
+
     # -- crawls -----------------------------------------------------------
     def start_crawl(self, shop: str, kind: str, stamp: str, cursor: str) -> int:
         with self._write_lock:
@@ -752,10 +786,25 @@ class Database:
             self.conn.commit()
 
     def end_crawl(self, crawl_id: int, state: str, complete: bool, finished: str,
-                  report: str) -> None:
+                  report: str, sold_out: Iterable[int] = ()) -> None:
+        """Close a crawl. `sold_out`: products that counted as in stock and that it
+        did not find so, marked in the same transaction."""
         with self._write_lock:
-            self._close_crawl(crawl_id, state, complete, finished, report)
-            self.conn.commit()
+            try:
+                self._mark_sold_out(crawl_id, sold_out)
+                self._close_crawl(crawl_id, state, complete, finished, report)
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+
+    def _mark_sold_out(self, crawl_id: int, product_ids: Iterable[int]) -> None:
+        """By id, from the crawl's stamp on; one removed meanwhile is passed over.
+        Not a price, and no absence: missed_crawls stays as it is. Not committed."""
+        self.conn.executemany(
+            "INSERT OR IGNORE INTO sold_out(product_id, ts) SELECT p.id, c.stamp "
+            "FROM products p, crawls c WHERE p.id = ? AND c.id = ?",
+            [(pid, crawl_id) for pid in product_ids])
 
     def _close_crawl(self, crawl_id: int, state: str, complete: bool, finished: str,
                      report: str) -> None:
@@ -764,7 +813,8 @@ class Database:
             "WHERE id=?", (state, 1 if complete else 0, finished, report, crawl_id))
 
     def end_full_crawl(self, crawl_id: int, shop: str, stamp: str, delist_after: int,
-                       complete: bool, finished: str, report: dict) -> Tuple[int, List[int]]:
+                       complete: bool, finished: str, report: dict,
+                       sold_out: Iterable[int] = ()) -> Tuple[int, List[int]]:
         """Close a crawl that saw everything the shop lists, and count what it missed,
         in one transaction. Cut off between the two, the crawl would be closed again
         by the next run and count twice towards delisting. The counts go into
@@ -773,6 +823,7 @@ class Database:
             try:
                 missed, ids = self._count_absences(shop, stamp, delist_after)
                 report.update(absent=missed, delisted=len(ids))
+                self._mark_sold_out(crawl_id, sold_out)
                 self._close_crawl(crawl_id, "done", complete, finished, json.dumps(report))
                 self.conn.commit()
             except Exception:
@@ -846,7 +897,8 @@ class Database:
                 for r in self.conn.execute(sql, args)]
 
     def stock_map(self) -> dict:
-        """product_id -> (timestamp, in_stock) from the latest row that knew its stock.
+        """product_id -> (timestamp, in_stock) from the latest row that knew its stock,
+        or from a later crawl that no longer found it in stock.
 
         Rows with unknown stock (the modelled curve, generic selectors) are
         ignored, so they can't mask the last real reading. If several shops

@@ -34,8 +34,10 @@ KIT = "Memorie Kingston Fury 32GB (2x16GB) DDR5 6000MHz nr"
 
 
 def true_summary(conn) -> dict:
-    """product -> what price_summary should say, from `prices` alone."""
-    rows = defaultdict(list)
+    """product -> what price_summary should say, from `prices` and `sold_out` alone."""
+    rows, gone = defaultdict(list), defaultdict(str)
+    for pid, ts in conn.execute("SELECT product_id, ts FROM sold_out"):
+        gone[pid] = max(gone[pid], ts)
     for pid, ts, price, stock in conn.execute(
             "SELECT product_id, ts, price, in_stock FROM prices"):
         rows[pid].append((ts, price, stock))
@@ -44,9 +46,12 @@ def true_summary(conn) -> dict:
         last, first = max(r[0] for r in mine), min(r[0] for r in mine)
         known = [r for r in mine if r[2] is not None]
         stock_ts = max((r[0] for r in known), default=None)
+        stock = max((s for ts, _, s in known if ts == stock_ts), default=None)
+        if gone[pid] > (stock_ts or ""):                     # a reading wins a tie
+            stock_ts, stock = gone[pid], 0
         out[pid] = (last, min(p for ts, p, _ in mine if ts == last),
                     first, min(p for ts, p, _ in mine if ts == first),
-                    stock_ts, max((s for ts, _, s in known if ts == stock_ts), default=None),
+                    stock_ts, stock,
                     min(r[1] for r in mine), max(r[1] for r in mine))
     return out
 
@@ -186,6 +191,39 @@ class EveryWriteTests(DerivedTest):
         self.assertEqual(self.other.link_shop_id(mine, row["shop"], row["shop_id"]), self.ram[1])
         self.check("the crawl's row for it merged in")
 
+    def test_selling_out_unseen(self) -> None:
+        pid = self.ram[1]                                    # last read in stock
+        with self.other.conn:
+            self.other._mark_sold_out(1, [self.ram[0]])      # long before its last reading
+        self.check("an old crawl that missed it")
+        self.assertTrue(self.db.stock_flags()[self.ram[0]])
+        stamp = iso(self.clock + timedelta(hours=1))
+        crawl = self.other.start_crawl(SHOPS[0], "daily", stamp, "{}")
+        self.other.end_crawl(crawl, "done", True, stamp, "{}", [pid, 10 ** 6])
+        self.assertFalse(self.db.stock_flags()[pid])
+        self.assertEqual(self.links(), 6)                    # none dropped
+        self.check("a crawl that missed it, and a product removed meanwhile")
+        mine = self.db.upsert_product({
+            "sku": "mine", "name": KIT, "category": "ram", "brand": "B", "capacity_gb": 32,
+            "form_factor": "", "interface": "", "custom": 1})
+        row = self.db.product(pid)
+        self.db.link_shop_id(mine, row["shop"], row["shop_id"])
+        self.assertFalse(self.db.stock_flags()[mine])
+        self.check("merged into yours")
+        for sql, still in (("UPDATE sold_out SET ts='2020' WHERE product_id=?", True),
+                           ("UPDATE sold_out SET ts='2030' WHERE product_id=?", False),
+                           ("DELETE FROM sold_out WHERE product_id=?", True)):
+            with self.other.conn:
+                self.other.conn.execute(sql, (mine,))
+            self.assertIs(self.db.stock_flags()[mine], still, sql)
+            self.check(sql)
+        self.db.insert_prices([(mine, stamp, 5.0, "gjirafa50", True)])
+        self.assertTrue(self.db.stock_flags()[mine])
+        self.check("a reading at that very moment")
+        with self.other.conn:
+            self.other.conn.execute("DELETE FROM sold_out")
+        self.check("forgotten")
+
     def test_prices_changed_behind_the_apps_back(self) -> None:
         at = (self.ram[4], self.stamps[2])
         for what, sql, args in (
@@ -271,6 +309,10 @@ class AnyOrderTests(DerivedTest):
             lambda db, shop, pid: (db.delete_product(pid), ids[shop].remove(pid)),
             sql("UPDATE OR IGNORE prices SET price=price*1.5 WHERE product_id=? AND ts>=?", one, stamp),
             sql("DELETE FROM prices WHERE product_id=? AND ts=?", one, stamp),
+            sql("INSERT OR IGNORE INTO sold_out VALUES(?,?)", one, stamp),
+            sql("INSERT OR IGNORE INTO sold_out VALUES(?,?)", one, stamp),
+            sql("UPDATE OR IGNORE sold_out SET ts=? WHERE product_id=?", stamp, one),
+            sql("DELETE FROM sold_out WHERE product_id=?", one),
             sql("UPDATE crawls SET complete=1-complete WHERE stamp=?", stamp),
             sql("UPDATE products SET category='gpu' WHERE id=?", one),
         ]

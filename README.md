@@ -132,6 +132,15 @@ can be compared product by product. At Gjirafa50, a product found by the
 in-stock pass is in stock; one found only by the full pass is out of stock. Its price is still
 recorded — it is what the shop is asking — but flagged.
 
+A daily crawl reads only what is in stock at Gjirafa50, so a product that sold out
+is one it no longer finds. After a crawl that read every list in full, with nothing
+on two pages, those are marked out of stock too. Only the stock changes: no price is
+written, since none was seen, and it is no step towards delisting. Any later crawl
+or check that finds the product in stock undoes it. If more than 15 % of what was in
+stock vanishes at once, or 30 % of one category, the page has changed or the crawl
+went wrong: nothing is marked and the log says so. (Between past crawls one or two
+days apart it was never more than 4.6 %.) Foleja's crawls don't do this yet.
+
 Products you starred and the latest crawl did not price have their own product
 page read in between, so the watchlist stays fresh.
 

@@ -577,6 +577,226 @@ class DelistingTests(CrawlTest):
         self.assertEqual(self.product("203")["status"], DELISTED)
 
 
+class SoldOutTests(CrawlTest):
+    """What was in stock and a complete crawl no longer finds is out of stock - the
+    stock alone: no price, no absence, nothing in the index."""
+
+    RAM = "memorie-operative-per-kompjuter"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.shop.feeds[self.RAM] += [self.shop.item(400 + i, ram(i), 50 + i, True)
+                                      for i in range(80)]
+        self.crawl(WEEKLY)
+        self.when += timedelta(days=1)
+
+    def sell_out(self, *ids: str) -> None:
+        for items in self.shop.feeds.values():
+            for i in items:
+                if i["id"] in ids:
+                    i["in_stock"] = False
+
+    def in_stock(self, shop_id: str):
+        return self.db.stock_flags().get(self.product(shop_id)["id"])
+
+    def daily(self, **run):
+        result = self.crawl(DAILY, **run)
+        self.when += timedelta(days=1)
+        return result
+
+    def table(self) -> int:
+        return self.db.conn.execute("SELECT COUNT(*) FROM sold_out").fetchone()[0]
+
+    def test_a_daily_crawl_that_misses_it_marks_the_stock_and_nothing_else(self) -> None:
+        self.assertTrue(self.in_stock("400"))
+        had = self.rows("gjirafa50:400")
+        self.sell_out("400")
+        with self.assertLogs("nandtrack.discovery", "INFO") as logs:
+            result = self.daily()
+        self.assertEqual(result.report["sold_out"], 1)
+        self.assertIn("did not find 1 of ", "\n".join(logs.output))
+        self.assertFalse(self.in_stock("400"))
+        self.assertTrue(self.in_stock("401"))
+        self.assertEqual(self.rows("gjirafa50:400"), had, "no price was seen, none is written")
+        self.assertEqual((self.product("400")["missed_crawls"], self.product("400")["status"]),
+                         (0, LISTED))
+        self.daily()
+        self.assertEqual(self.table(), 1, "one row for each time it sells out")
+
+    def test_back_in_stock_by_a_crawl_even_an_incomplete_one(self) -> None:
+        self.sell_out("400")
+        self.daily()
+        for items in self.shop.feeds.values():
+            for i in items:
+                i["in_stock"] = i["in_stock"] or i["id"] == "400"
+        self.shop.feeds["per-kompjuter-disk"].clear()                # that list reads as broken
+        result = self.daily()
+        self.assertFalse(result.complete)
+        self.assertTrue(self.in_stock("400"))
+
+    def test_back_in_stock_by_its_own_page(self) -> None:
+        self.sell_out("400")
+        self.daily()
+        pid = self.product("400")["id"]
+        self.db.insert_prices([(pid, self.stamp(), 51.0, "gjirafa50", True)])
+        self.assertTrue(self.in_stock("400"))
+
+    def test_a_page_read_since_the_crawl_began_knows_better(self) -> None:
+        self.sell_out("400")
+        pid = self.product("400")["id"]
+        later = (self.when + timedelta(minutes=5)).isoformat()
+        self.db.insert_prices([(pid, later, 51.0, "gjirafa50", True)])
+        self.daily()
+        self.assertTrue(self.in_stock("400"))
+        self.assertEqual(self.table(), 0)
+
+    def test_an_incomplete_crawl_marks_nothing(self) -> None:
+        self.sell_out("400")
+        self.shop.feeds["per-kompjuter-disk"].clear()
+        result = self.daily()
+        self.assertFalse(result.complete)
+        self.assertNotIn("sold_out", result.report)
+        self.assertTrue(self.in_stock("400"))
+
+    def test_a_crawl_with_a_repeat_marks_nothing(self) -> None:
+        self.sell_out("400")
+        items = self.shop.feeds[self.RAM]
+        items.append(next(i for i in items if i["id"] == "401"))
+        with self.assertLogs("nandtrack.discovery", "WARNING") as logs:
+            result = self.daily()
+        self.assertTrue(result.complete)
+        self.assertIsNone(result.report["sold_out"])
+        self.assertIn("came up on two pages", logs.output[-1])
+        self.assertTrue(self.in_stock("400"))
+
+    def test_a_tile_it_could_not_read_is_not_a_missing_product(self) -> None:
+        page = self.shop.page
+
+        def unreadable(items, number, pages) -> bytes:
+            html = page(items, number, pages)
+            for i in items:
+                if i["id"] == "400":                                 # no price on its tile
+                    html = html.replace(b'<span class="price main">%.2f' % i["price"],
+                                        b'<span class="gone">%.2f' % i["price"], 1) \
+                        if items[0]["id"] == "400" else html
+            return html
+        items = self.shop.feeds[self.RAM]
+        first = next(i for i in items if i["id"] == "400")
+        items.remove(first)
+        items.insert(0, first)
+        self.sell_out("401")
+        self.shop.page = unreadable
+        rules = json.loads(json.dumps(RULES))
+        rules["discovery"]["max_bad_tiles"] = 0.6                    # small pages here
+        c = self.crawler(rules)
+        c.start(DAILY)
+        result = c.run()
+        self.assertTrue(result.complete)
+        self.assertEqual(result.report["in_stock/ram"]["unread"], ["400"])
+        self.assertTrue(self.in_stock("400"))
+        self.assertFalse(self.in_stock("401"))
+
+    def test_too_many_at_once_marks_none_however_often(self) -> None:
+        with self.assertNoLogs("nandtrack.discovery", "WARNING"):
+            self.daily()                                             # nothing gone
+            items = self.shop.feeds[self.RAM]
+            items.append(items[-1])                                  # nor held back: no word
+            self.assertIsNone(self.daily().report["sold_out"])
+            items.pop()
+        self.sell_out(*(str(400 + i) for i in range(16)))            # 16 of 89: 18 %
+        for _ in range(2):
+            with self.assertLogs("nandtrack.discovery", "WARNING") as logs:
+                result = self.daily()
+            self.assertTrue(result.complete)
+            self.assertIsNone(result.report["sold_out"])
+            self.assertIn("more than 15% of what was in stock", logs.output[-1])
+            self.assertEqual((self.table(), self.in_stock("400")), (0, True))
+
+    def test_as_many_as_a_long_gap_brings_are_marked(self) -> None:
+        self.sell_out(*(str(400 + i) for i in range(12)))            # 12 of 89: 13 %
+        self.assertEqual(self.daily().report["sold_out"], 12)
+
+    def test_too_many_of_one_category_marks_none(self) -> None:
+        cards = [self.shop.item(600 + i, gpu(i % 4), 700 + i, True) for i in range(30)]
+        self.shop.feeds["kartela-grafike-per-kompjuter"] += cards
+        self.shop.feeds[self.RAM] += [self.shop.item(700 + i, ram(i % 7), 50 + i, True)
+                                      for i in range(60)]
+        self.daily()
+        rules = json.loads(json.dumps(RULES))
+        rules["discovery"]["sane_share"] = 0.5
+        self.sell_out(*(str(600 + i) for i in range(12)))            # 12 of 33 cards, 7 % of all
+        c = self.crawler(rules)
+        c.start(DAILY)
+        with self.assertLogs("nandtrack.discovery", "WARNING") as logs:
+            result = c.run()
+        self.assertTrue(result.complete)
+        self.assertIsNone(result.report["sold_out"])
+        self.assertIn("in gpu, more than 30% of a category", logs.output[-1])
+        self.assertEqual(self.table(), 0)
+
+    def test_a_product_no_crawl_ever_found_is_left_alone(self) -> None:
+        """One of yours from the shop, outside the lists it reads."""
+        mine = self.db.upsert_product({
+            "sku": "mine", "name": "Laptop", "category": "ram", "brand": "", "capacity_gb": None,
+            "form_factor": "", "interface": "", "custom": 1})
+        self.db.link_shop_id(mine, "gjirafa50", "999")
+        self.db.insert_prices([(mine, T0.isoformat(), 900.0, "gjirafa50", True)])
+        self.sell_out("400")
+        self.assertEqual(self.daily().report["sold_out"], 1)
+        self.assertTrue(self.db.stock_flags()[mine])
+
+    def test_a_weekly_crawl_marks_what_is_on_neither_list(self) -> None:
+        items = self.shop.feeds[self.RAM]
+        items.remove(next(i for i in items if i["id"] == "400"))
+        self.sell_out("401")                                         # on the full list still
+        result = self.crawl(WEEKLY)
+        self.assertEqual((result.report["sold_out"], result.report["absent"]), (1, 1))
+        self.assertEqual((self.in_stock("400"), self.in_stock("401")), (False, False))
+        self.assertEqual(self.product("400")["missed_crawls"], 1)    # once, as before
+
+    def test_a_power_cut_while_closing_marks_all_or_nothing(self) -> None:
+        self.sell_out("400")
+        c = self.crawler()
+        c.start(DAILY)
+        real = self.db.conn
+        self.db._local.conn = CutConnection(real, "UPDATE crawls SET state")
+        with self.assertRaises(PowerCut):
+            c.run()
+        real.close()
+        self.db = Database(str(self.path))
+        self.assertEqual((self.table(), self.in_stock("400")), (0, True))
+        self.assertEqual(self.crawler().run().report["sold_out"], 1)
+        self.assertFalse(self.in_stock("400"))
+
+    def test_the_index_does_not_change(self) -> None:
+        from nandtrack import analytics
+
+        def points():
+            return {k: {s: [(p.when, p.value, p.matched) for p in v] for s, v in d.items()}
+                    for k, d in analytics.all_shop_indexes(self.db).items()}
+        self.daily()
+        before = points()
+        self.assertTrue(before["ram"]["gjirafa50"])
+        links = self.db.conn.execute("SELECT COUNT(*) FROM index_links").fetchone()[0]
+        later = self.db.start_crawl("gjirafa50", DAILY, self.stamp(), "{}")
+        self.db.end_crawl(later, "done", False, self.stamp(), "{}", [self.product("400")["id"]])
+        self.assertFalse(self.in_stock("400"))
+        self.assertEqual(self.db.conn.execute(
+            "SELECT COUNT(*) FROM index_links").fetchone()[0], links)
+        self.assertEqual(points(), before)
+
+    def test_a_shop_whose_rules_give_no_limit_is_left_as_it_was(self) -> None:
+        from nandtrack import scrape
+        self.assertIsNone(discovery.config(scrape.load_rules("foleja")).max_sold_out)
+        rules = json.loads(json.dumps(RULES))
+        del rules["discovery"]["max_sold_out"]
+        self.sell_out("400")
+        c = self.crawler(rules)
+        c.start(DAILY)
+        self.assertNotIn("sold_out", c.run().report)
+        self.assertTrue(self.in_stock("400"))
+
+
 class IdentityTests(CrawlTest):
     def mine(self, sku="nvme-9100pro-1tb", watched=0) -> int:
         pid = self.db.upsert_product({

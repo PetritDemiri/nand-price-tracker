@@ -9,8 +9,8 @@ Two kinds of crawl, both stamped with their start time on every price they
 record, so any two crawls can be compared product by product:
 
 * daily  - the in-stock pass: each feed with the in-stock filter. A product
-           seen there is in stock. Absence means nothing: it may only be out
-           of stock, and that is learnt on the weekly crawl.
+           seen there is in stock. One missing may only be out of stock, so
+           its absence says nothing about whether the shop still lists it.
 * weekly - the in-stock pass, then the full pass over every page. A product in
            the full pass but not the in-stock one is out of stock - recorded
            as such only if that feed's in-stock pass was read in full, unknown
@@ -40,6 +40,17 @@ the next crawl finds the same. Nor does absence count when a full pass met a
 product on two pages: pages that overlap can also leave a product on neither
 (the shop's default order did so every week until `sort_param`, 2026-12-19).
 The in-stock pass never decides presence.
+
+Selling out is learnt from absence too, at a shop whose rules give `max_sold_out`:
+a product that counted as in stock and that a crawl no longer finds is marked out
+of stock (Database.sold_out) - the stock alone, with no price, and no step towards
+delisting. Any later reading that finds it in stock undoes it. One crawl is enough,
+so the crawl must be complete, with no repeat on any list, and more missing than
+`max_sold_out` of what was in stock, or `max_sold_out_category` of one category, is
+taken for a changed page or a crawl gone wrong: then nothing is marked, and the log
+says so. No second crawl overrules that, since a changed page would agree with itself;
+the weekly crawl's full pass still sees for itself what is out of stock.
+
 After `delist_after` counted absences in a row a product is delisted; its
 history stays, and seeing it again lists it again under the same row.
 
@@ -79,6 +90,7 @@ FULL_ONLY = {DAILY: (ALL,)}              # a shop without an in-stock filter
 DAILY_SPACING = timedelta(hours=20)
 WEEKLY_SPACING = timedelta(days=7)
 
+_FEW = 10                # products missing at once that are too few for a share to mean much
 _EXAMPLES = 8            # names kept per reason in a report, for a reviewer
 
 
@@ -110,6 +122,8 @@ class Config:
     page_attempts: int
     abandon_after: timedelta
     delay: Tuple[float, float]
+    max_sold_out: Optional[float] = None             # None: absence says nothing of stock
+    max_sold_out_category: float = 1.0
 
     @property
     def passes(self) -> Dict[str, Tuple[str, ...]]:
@@ -184,6 +198,9 @@ def config(rules: Dict) -> Config:
         page_attempts=number("page_attempts", 1, 20, int),
         abandon_after=timedelta(hours=number("abandon_after_hours", 1, 72)),
         delay=(max(0.0, float(low)), max(float(low), float(high))),
+        max_sold_out=(number("max_sold_out", 0.0, 1.0) if "max_sold_out" in d else None),
+        max_sold_out_category=(number("max_sold_out_category", 0.0, 1.0)
+                               if "max_sold_out_category" in d else 1.0),
     )
 
 
@@ -462,17 +479,18 @@ class Crawler:
             report["absent"] = None                       # not counted: incomplete
             log.warning("%s: %s crawl %d did not read every listing in full - no product's "
                         "absence counts towards delisting", self.shop, kind, crawl_id)
+        gone = self._sold_out(kind, crawl_id, steps, report, stamp) if complete else []
         report["seconds"] = round(report.get("seconds", 0) + self._clock() - save.mark, 1)
         if presence and not repeats:
             _, delisted = self.db.end_full_crawl(
                 crawl_id, self.shop, stamp, self.cfg.delist_after, complete, iso(self._now()),
-                report)
+                report, gone)
             if delisted:
                 log.info("%s: %d product(s) delisted after %d complete crawls without them",
                          self.shop, len(delisted), self.cfg.delist_after)
         else:
             self.db.end_crawl(crawl_id, "done", complete, iso(self._now()),
-                              json.dumps(report))
+                              json.dumps(report), gone)
         paused = len(report.get("stops", []))
         log.info("%s: %s crawl %d done - %s; %d request(s), %.1f MB, %.0f s%s", self.shop,
                  kind, crawl_id, "complete" if complete else "INCOMPLETE",
@@ -481,6 +499,45 @@ class Crawler:
                  "" if not paused else f", paused {paused} time(s) on the way")
         result.finished, result.complete = True, complete
         return result
+
+    def _sold_out(self, kind: str, crawl_id: int, steps, report: Dict, stamp: str) -> List[int]:
+        """The products a complete crawl shows to have sold out: in stock until now,
+        and not found by it. None if it can't be trusted that far; see the docstring."""
+        if self.cfg.max_sold_out is None:
+            return []
+        report["sold_out"] = None                          # not applied, until it is
+        lists = [report[f"{pass_}/{feed.name}"] for pass_, feed in steps]
+        unread = {i for entry in lists for i in entry.get("unread", ())}
+        had, gone = {}, {}
+        for pid, category, shop_id, missing in self.db.in_stock_and_gone(self.shop, stamp):
+            had[category] = had.get(category, 0) + 1
+            if missing and shop_id not in unread:
+                gone.setdefault(category, []).append(pid)
+        ids = [pid for some in gone.values() for pid in some]
+        repeats = sum(entry.get("repeats", 0) for entry in lists)
+        why = ""
+        if repeats:
+            why = f"{repeats} came up on two pages, so as many may have been on none"
+        elif "" in unread:
+            why = "it met products it could not read"
+        elif len(ids) >= _FEW and len(ids) > self.cfg.max_sold_out * sum(had.values()):
+            why = (f"more than {self.cfg.max_sold_out:.0%} of what was in stock at once means "
+                   "the shop's page changed or the crawl went wrong")
+        else:
+            for category, some in gone.items():
+                if len(some) >= _FEW and len(some) > self.cfg.max_sold_out_category * had[category]:
+                    why = (f"{len(some)} of them are among the {had[category]} in {category}, more "
+                           f"than {self.cfg.max_sold_out_category:.0%} of a category at once")
+        found = (f"{self.shop}: %s crawl %d did not find {len(ids):,} of {sum(had.values()):,} "
+                 "product(s) that were in stock")
+        if why:
+            if ids:                                        # else nothing was held back
+                log.warning(found + "; their stock is left as it was - %s", kind, crawl_id, why)
+            return []
+        report["sold_out"] = len(ids)
+        if ids:
+            log.info(found + "; marked out of stock", kind, crawl_id)
+        return ids
 
     # -- pages ------------------------------------------------------------
     def _read_page(self, html: bytes, url: str, pass_: str, feed: Feed, cursor: Dict,
@@ -516,6 +573,8 @@ class Crawler:
         found = len(listing.tiles) + listing.excluded
         entry["tiles"] += len(listing.tiles)
         entry["excluded"] += listing.excluded
+        if listing.unread:
+            entry.setdefault("unread", []).extend(listing.unread)
         if not listing.tiles and not listing.excluded or \
                 found and listing.excluded / found > self.cfg.max_bad_tiles:
             _fail(entry, f"page {page}: {len(listing.tiles)} readable tile(s) of {found}")
