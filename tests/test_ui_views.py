@@ -2653,7 +2653,7 @@ class KeyboardFocusTests(WindowTest):
         board, gpu = self.main.dashboard, self.main._views["gpu"]
         for key, widgets in (
                 ("dashboard", [*board._range_buttons.values(), *board._shop_buttons.values()]),
-                ("gpu", [gpu.show_gone, gpu.watch_only, gpu.log_toggle, gpu.shop]),
+                ("gpu", [gpu.show_gone, gpu.watch_only, gpu.in_stock, gpu.log_toggle, gpu.shop]),
                 ("settings", [self.main.settings_view.notify]),
                 ("dashboard", list(self.main._buttons.values()))):
             self.main.show_view(key)
@@ -3055,6 +3055,198 @@ class ProductTableTests(ViewTest):
         products = {call.args[0].id for call in asked.call_args_list}
         self.assertGreater(len(products), 5)
         self.assertLess(len(products), 60)
+
+
+class InStockOnlyTests(WindowTest):
+    """"In stock only" hides what carries the out-of-stock mark, from the tables alone."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.here = self.product("Memorie Kingston 32GB DDR5 6000MHz", "ram", 300.0,
+                                 capacity_gb=32, interface="DDR5-6000", brand="Kingston")
+        self.sold = self.product("Memorie Corsair 32GB DDR5 6000MHz", "ram",
+                                 capacity_gb=32, interface="DDR5-6000", brand="Corsair")
+        self.old = self.product("Memorie Corsair 16GB DDR4 3200MHz", "ram", 90.0,
+                                capacity_gb=16, interface="DDR4-3200", brand="Corsair")
+        self.unsaid = self.product("Memorie Patriot 16GB DDR4 3200MHz", "ram",
+                                   capacity_gb=16, interface="DDR4-3200", brand="Patriot")
+        self.price(self.sold, 250.0, False)
+        self.price(self.unsaid, 80.0, None)
+        self.card = self.product("Kartelë grafike MSI GeForce RTX 5070 12GB", "gpu")
+        self.price(self.card, 700.0, False)
+        self.main = self.window()
+        self.main.show_view("ram")
+        self.view = self.main._views["ram"]
+
+    def price(self, pid: int, price: float, stock, days: int = 0) -> None:
+        self.db.insert_prices([(pid, iso(NOW + timedelta(days=days)), price, "gjirafa50", stock)])
+
+    def shown(self, view=None) -> set:
+        return {s.id for s in (view or self.view).model.rows}
+
+    def test_off_at_first_and_then_only_what_has_no_mark(self) -> None:
+        from nandtrack.ui.category import OUT_OF_STOCK_ROLE, PRICE_COLUMN
+        self.assertFalse(self.view.in_stock.isChecked())
+        self.assertEqual(self.view.count.text(), "4 of 4")
+        marked = {self.view.model.rows[r].id for r in range(4)
+                  if cell(self.view.table, r, PRICE_COLUMN, OUT_OF_STOCK_ROLE)}
+        self.assertEqual(marked, {self.sold})
+        self.view.in_stock.setChecked(True)
+        self.assertEqual(self.shown(), {self.here, self.old, self.unsaid})
+        self.assertEqual(self.view.count.text(), "3 of 4")
+        self.view.in_stock.setChecked(False)
+        self.assertEqual(len(self.shown()), 4)
+
+    def test_it_combines_with_the_other_filters(self) -> None:
+        view = self.view
+        view.in_stock.setChecked(True)
+        view.capacity.setCurrentIndex(view.capacity.findText("32 GB"))
+        self.assertEqual((self.shown(), view.count.text()), ({self.here}, "1 of 4"))
+        view.capacity.setCurrentIndex(0)
+        view.search.setText("corsair")
+        view._apply_filters()
+        self.assertEqual(self.shown(), {self.old})
+        view._clear_filters()
+        view._apply_filters()
+        self.assertEqual(len(self.shown()), 4)
+        self.assertFalse(self.settings.in_stock_only)
+
+    def test_one_choice_for_every_category_kept_after_a_restart(self) -> None:
+        self.view.in_stock.setChecked(True)
+        self.assertTrue(Settings.load().in_stock_only)
+        for key in ("ram_sodimm", "gpu", "sata_ssd", "nvme_ssd"):
+            self.main.show_view(key)
+            self.assertTrue(self.main._views[key].in_stock.isChecked(), key)
+        self.assertEqual(self.shown(self.main._views["gpu"]), set())
+        self.main.show_view("gpu")
+        self.main._views["gpu"].in_stock.setChecked(False)
+        self.main.show_view("ram")
+        self.assertFalse(self.view.in_stock.isChecked())
+        self.assertEqual(len(self.shown()), 4)
+        self.view.in_stock.setChecked(True)
+        self.settings = Settings.load()
+        again = self.window()
+        again.show_view("ram")
+        self.assertEqual(self.shown(again._views["ram"]), {self.here, self.old, self.unsaid})
+
+    def test_the_watchlist_has_none_and_hides_nothing(self) -> None:
+        self.db.set_watched(self.sold, True)
+        self.view.in_stock.setChecked(True)
+        self.main.show_view("watchlist")
+        watchlist = self.main._views["watchlist"]
+        self.assertFalse(watchlist.in_stock.isVisibleTo(watchlist))
+        self.assertFalse(watchlist.count.isVisibleTo(watchlist))
+        self.assertEqual(self.shown(watchlist), {self.sold})
+
+    def test_a_message_where_nothing_matches(self) -> None:
+        view = self.view
+        self.assertFalse(view.nothing.isVisible())
+        view.search.setText("no such thing")
+        view._apply_filters()
+        self.assertTrue(view.nothing.isVisible())
+        self.assertEqual((view.nothing.text(), view.count.text()),
+                         ("No product matches these filters.", "0 of 4"))
+        self.assertEqual(view.nothing.geometry(), view.table.viewport().geometry())
+        view.search.clear()
+        view._apply_filters()
+        self.assertFalse(view.nothing.isVisible())
+        view.in_stock.setChecked(True)
+        self.main.show_view("gpu")
+        gpu = self.main._views["gpu"]
+        self.assertTrue(gpu.nothing.isVisible())
+        self.assertIn("1 product is hidden as out of stock", gpu.nothing.text())
+        self.main.show_view("sata_ssd")
+        self.assertEqual(self.main._views["sata_ssd"].nothing.text(), "No products here yet.")
+
+    def test_no_figure_follows_it(self) -> None:
+        def figures() -> list:
+            from PySide6.QtWidgets import QLabel
+            self.main.show_view("dashboard")
+            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            said = sorted(w.text() for w in self.main.dashboard.findChildren(QLabel))
+            self.main.show_view("ram")
+            return [said, self.view.summary.text()]
+        before = figures()
+        self.view.in_stock.setChecked(True)
+        self.assertEqual(figures(), before)
+        self.assertIn("4 products", before[1])
+
+    def test_the_chart_and_the_export_follow_the_table_as_with_any_filter(self) -> None:
+        for hide, show in (
+                (lambda: self.view.in_stock.setChecked(True),
+                 lambda: self.view.in_stock.setChecked(False)),
+                (lambda: self.view.brand.setCurrentIndex(self.view.brand.findText("Kingston")),
+                 lambda: self.view.brand.setCurrentIndex(0))):
+            self.view._select_ids([self.here, self.sold])
+            self.assertEqual(len(self.view.chart._series), 2)
+            hide()
+            self.assertEqual(self.view._selected_ids(), [self.here])
+            self.assertEqual(len(self.view.chart._series), 1)
+            show()
+            self.assertEqual(self.view._selected_ids(), [self.here])
+
+    def test_a_check_that_changes_only_the_stock_shows_at_once(self) -> None:
+        """No price moved, so the end of the round says nothing changed."""
+        self.view.in_stock.setChecked(True)
+        reading = [True]
+        later = iter(range(1, 9))
+
+        class Page:
+            name, error = "page", None
+
+            def fetch(source, _products):
+                stamp = iso(NOW + timedelta(days=next(later)))
+                return [(self.sold, stamp, 250.0, "gjirafa50", reading[0])]
+
+            def describe(source):
+                return "page"
+        worker = FetchWorker(self.db.path, 3600, False, self.settings, first_round_ms=600_000)
+        worker.start()
+        self.addCleanup(worker.stop)
+        told = []
+        worker.catalog_changed.connect(lambda: told.append(1))
+        worker.catalog_changed.connect(self.main._on_catalog_changed)
+        with mock.patch("nandtrack.fetcher.build_sources", lambda *a: [Page()]):
+            worker.poll()
+            self.assertIn(self.sold, self.shown())
+            self.assertEqual(self.view.count.text(), "4 of 4")
+            worker.poll()                                    # still in stock: nothing to redraw
+            self.assertEqual(len(told), 1)
+            reading[0] = False
+            worker.poll()
+            self.assertNotIn(self.sold, self.shown())
+            self.assertEqual(len(told), 2)
+
+    def test_opening_a_hidden_product_shows_that_one(self) -> None:
+        """From the dashboard: the first row used to be selected in its place."""
+        self.view.in_stock.setChecked(True)
+        self.view.brand.setCurrentIndex(self.view.brand.findText("Corsair"))
+        self.main._open_product(self.sold)                   # the tick alone hides it
+        self.assertEqual(self.view._selected_ids(), [self.sold])
+        self.assertFalse(self.settings.in_stock_only)
+        self.assertEqual(self.view.brand.currentText(), "Corsair")
+        self.assertIn("In stock only", self.main.flash_text.text())
+        self.main._open_product(self.here)                   # the brand hides it
+        self.assertEqual(self.view._selected_ids(), [self.here])
+        self.assertEqual(self.view.brand.currentIndex(), 0)
+        self.view.in_stock.setChecked(True)
+        self.main._open_product(self.old)                    # nothing does
+        self.assertTrue(self.settings.in_stock_only)
+
+    def test_no_word_in_the_filters_is_cut_at_any_size(self) -> None:
+        from PySide6.QtWidgets import QAbstractButton, QBoxLayout
+        view, ways = self.view, set()
+        bar = view._filter_bar
+        for width in (self.main.minimumWidth(), 1200, 1360, 1900, self.main.minimumWidth()):
+            self.main.resize(width, 640)
+            for _ in range(3):
+                self.app.processEvents()
+            ways.add(view._second_row.direction())
+            for w in (view.count, *bar.findChildren(QAbstractButton)):
+                if w.isVisible():
+                    self.assertGreaterEqual(w.width(), w.sizeHint().width(), (width, w.text()))
+            self.assertEqual((self.main.width(), self.main.height()), (width, 640))
+        self.assertEqual(ways, {QBoxLayout.LeftToRight, QBoxLayout.TopToBottom})
 
 
 class StatusBarTests(WindowTest):

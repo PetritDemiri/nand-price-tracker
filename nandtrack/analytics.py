@@ -96,10 +96,16 @@ class ProductStat:
         return self.status != "delisted"
 
     @property
+    def out_of_stock(self) -> bool:
+        """The shop said so at the last check. A source that never reports stock
+        leaves it unknown, which is not this."""
+        return self.in_stock is False
+
+    @property
     def available(self) -> bool:
         """A price that is not known to be out of stock, from a product the
         shop still lists."""
-        return self.current is not None and self.in_stock is not False and self.listed
+        return self.current is not None and not self.out_of_stock and self.listed
 
     @property
     def per_gb(self) -> Optional[float]:

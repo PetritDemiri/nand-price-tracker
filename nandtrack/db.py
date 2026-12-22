@@ -938,6 +938,11 @@ class Database:
             f"AND product_id IN ({','.join('?' * len(product_ids))})",
             (stamp, shop, *product_ids))}
 
+    def stock_flags(self) -> dict:
+        """product_id -> in stock at the latest reading that knew it."""
+        return {pid: bool(stock) for pid, stock in self.conn.execute(
+            "SELECT product_id, in_stock FROM price_summary WHERE stock_ts IS NOT NULL")}
+
     def last_in_stock(self, product_ids: Sequence[int]) -> Optional[datetime]:
         """When any of these was last reported in stock; None if never."""
         these = f"product_id IN ({','.join('?' * len(product_ids))})"

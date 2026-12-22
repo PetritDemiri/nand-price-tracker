@@ -273,7 +273,9 @@ SSDs) — a sortable table with the latest price, the change since the product w
 first seen, its 7-day change and its peak. Filter by name, shop, brand, capacity
 and by what the names say: DDR generation for RAM, GPU chip for graphics cards,
 form factor for drives. *No longer listed* shows delisted products too, greyed
-in italic. Select up to ten rows and the chart overlays their prices; switch
+in italic. *In stock only* hides what was out of stock at the last check: one
+choice for all five categories, kept after a restart, that changes the table and
+no figure. Beside it stands how much is shown, "1,008 of 1,901". Select up to ten rows and the chart overlays their prices; switch
 between price and change since the first price, turn on a log scale (kept, for
 every chart), drag to pan, scroll to zoom, double-click to fit everything back
 in, hover for the nearest price. Export the prices as CSV or save the chart as a

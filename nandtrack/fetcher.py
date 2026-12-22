@@ -331,7 +331,10 @@ class FetchWorker(QObject):
                 if getattr(source, "error", None):
                     error = str(source.error)
 
+            stock = self._db.stock_flags() if quotes else {}
             self._db.insert_prices(quotes)
+            if quotes and self._db.stock_flags() != stock:
+                self.catalog_changed.emit()      # a table may be showing what is in stock
             for source in live:
                 linked = apply_page_reads(self._db, getattr(source, "page_reads", []))
                 if linked:

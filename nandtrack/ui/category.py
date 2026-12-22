@@ -10,7 +10,7 @@ from typing import Iterable, List, Optional
 from PySide6.QtCore import (QAbstractTableModel, QCollator, QEvent, QItemSelection,
                             QItemSelectionModel, QModelIndex, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog,
                                QMenu, QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSplitter, QStyle,
@@ -94,6 +94,8 @@ class CategoryView(QWidget):
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([640, 600])
         root.addWidget(splitter, 1)
+        for resized in (self._filter_bar, self.table.viewport()):
+            resized.installEventFilter(self)
         self._loading = False
 
     # -- construction -----------------------------------------------------
@@ -122,10 +124,18 @@ class CategoryView(QWidget):
         rows = QVBoxLayout(bar)
         rows.setContentsMargins(12, 9, 12, 9)
         rows.setSpacing(8)
-        layout, actions = QHBoxLayout(), QHBoxLayout()      # what to show; what to do
-        for row in (layout, actions):
+        # What to show, in two parts, and what to do. The last two share a row where
+        # there is the width for both (_fit_filters).
+        layout, self._ticks, actions = QHBoxLayout(), QHBoxLayout(), QHBoxLayout()
+        self._second_row = QBoxLayout(QBoxLayout.LeftToRight)
+        self._actions = actions
+        for row in (layout, self._ticks, actions, self._second_row):
             row.setSpacing(9)
-            rows.addLayout(row)
+        rows.addLayout(layout)
+        rows.addLayout(self._second_row)
+        self._second_row.addLayout(self._ticks)
+        self._second_row.addLayout(actions)
+        ticks = self._ticks
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter by name")
@@ -156,13 +166,23 @@ class CategoryView(QWidget):
         self.show_gone.setToolTip("Also show products the shop has stopped listing")
         self.show_gone.toggled.connect(lambda: self.refresh())
 
+        # One choice for every category, kept in the settings. The watchlist has none.
+        self.in_stock = QCheckBox("In stock only")
+        self.in_stock.setToolTip("Hide what was out of stock at the last check. One choice for "
+                                 "every category; no figure or index follows it.")
+        self.in_stock.toggled.connect(self._on_in_stock)
+        self.count = QLabel()
+        self.count.setObjectName("SubHeading")
+        self.count.setToolTip("Products in the table, of all in this category")
+
         layout.addWidget(self.search, 1)
         layout.addWidget(self.shop)
         layout.addWidget(self.brand)
         layout.addWidget(self.capacity)
         layout.addWidget(self.form)
-        actions.addWidget(self.watch_only)
-        actions.addWidget(self.show_gone)
+        for widget in (self.watch_only, self.show_gone, self.in_stock, self.count):
+            ticks.addWidget(widget)
+        ticks.addStretch(1)
         actions.addStretch(1)
 
         reset = QPushButton("Clear filters")
@@ -203,7 +223,19 @@ class CategoryView(QWidget):
             self.watch_only.setChecked(True)
             self.watch_only.setVisible(False)
             self.show_gone.setVisible(False)          # the watchlist keeps them anyway
+            self.in_stock.setVisible(False)
+            self.count.setVisible(False)
+        self._filter_bar = bar
         return bar
+
+    def _fit_filters(self) -> None:
+        """The buttons go under the ticks where the two would cut each other's words."""
+        need = (self._ticks.sizeHint().width() + self._actions.sizeHint().width()
+                + self._second_row.spacing())
+        room = self._filter_bar.contentsRect().width() - 24          # its margins
+        way = QBoxLayout.TopToBottom if need > room else QBoxLayout.LeftToRight
+        if way != self._second_row.direction():
+            self._second_row.setDirection(way)
 
     def _build_table(self) -> QWidget:
         wrapper = QWidget()
@@ -234,8 +266,15 @@ class CategoryView(QWidget):
         header.setSectionResizeMode(QHeaderView.Fixed)
         header.setStretchLastSection(False)
         self.table.setColumnWidth(0, STAR_WIDTH)
-        self.table.viewport().installEventFilter(self)
         layout.addWidget(self.table, 1)
+        # Over the rows' place, not in it: what is in the viewport scrolls with them.
+        self.nothing = QLabel(self.table)
+        self.nothing.setObjectName("SubHeading")
+        self.nothing.setAlignment(Qt.AlignCenter)
+        self.nothing.setWordWrap(True)
+        self.nothing.setMargin(16)
+        self.nothing.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.nothing.hide()
 
         hint = QLabel("Select several rows to overlay them; double-click one for its shop "
                       "page. The star follows a product on the dashboard. Greyed italic: a "
@@ -320,17 +359,27 @@ class CategoryView(QWidget):
             self.settings.log_scale = on
             self.settings.save()
 
-    def _follow_chart_settings(self) -> None:
-        """Take up what changed elsewhere since this view was last shown: the log
-        scale is one choice for every chart, and "Charts open in" replaces the
+    def _on_in_stock(self, on: bool) -> None:
+        if on != self.settings.in_stock_only:
+            self.settings.in_stock_only = on
+            self.settings.save()
+        self._apply_filters()
+
+    def _follow_settings(self) -> None:
+        """Take up what changed elsewhere since this view was last shown: "In stock
+        only" is one choice for every category, the log scale one for every chart, and "Charts open in" replaces the
         mode picked here only when that setting itself changes."""
         if self._opens_in != self.settings.default_chart_mode:
             self._opens_in = self.settings.default_chart_mode
             self.mode.setCurrentIndex(max(self.mode.findData(self._opens_in), 0))
         self.log_toggle.setChecked(self.settings.log_scale)
+        if self.category is not None:
+            self.in_stock.blockSignals(True)          # refresh() filters once, at its end
+            self.in_stock.setChecked(self.settings.in_stock_only)
+            self.in_stock.blockSignals(False)
 
     def refresh(self, keep_selection: bool = True) -> None:
-        self._follow_chart_settings()
+        self._follow_settings()
         selected = self._selected_ids() if keep_selection else []
         gone = self.show_gone.isChecked()
         self._stats = analytics.product_stats(
@@ -380,7 +429,7 @@ class CategoryView(QWidget):
         form = self.form.currentData()
         watch_only = self.watch_only.isChecked()
 
-        self._visible = [
+        matching = [
             s for s in self._stats
             if (not text or text in s.name.lower() or text in s.interface.lower())
             and (shop is None or s.shop == shop)
@@ -390,7 +439,29 @@ class CategoryView(QWidget):
             and (form is None or self._kinds.get(s.id) == form)
             and (not watch_only or s.watched)
         ]
+        self._visible = ([s for s in matching if not s.out_of_stock]
+                         if self.in_stock.isChecked() else matching)
         self._fill_table(restore or self._selected_ids())
+        self._say_how_many(len(matching) - len(self._visible))
+
+    def _say_how_many(self, out_of_stock: int) -> None:
+        """How much of the category the table shows, and why when that is nothing."""
+        if self.category is None:
+            return
+        self.count.setText(f"{len(self._visible):,} of {len(self._stats):,}")
+        self._fit_filters()
+        why = ""
+        if not self._stats:
+            why = "No products here yet."
+        elif not self._visible:
+            why = "No product matches these filters."
+            if out_of_stock:
+                why = (f"Nothing in stock matches.\n{out_of_stock:,} "
+                       f"{'product is' if out_of_stock == 1 else 'products are'} hidden as "
+                       "out of stock.")
+        self.nothing.setText(why)
+        self.nothing.setGeometry(self.table.viewport().geometry())
+        self.nothing.setVisible(bool(why))
 
     def _fill_table(self, reselect: List[int]) -> None:
         self._filling = True
@@ -424,6 +495,9 @@ class CategoryView(QWidget):
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         if watched is self.table.viewport() and event.type() == QEvent.Resize:
             self._fit_name_column()
+            self.nothing.setGeometry(self.table.viewport().geometry())
+        elif watched is self._filter_bar and event.type() == QEvent.Resize:
+            self._fit_filters()
         return super().eventFilter(watched, event)
 
     def _update_summary(self) -> None:
@@ -470,6 +544,19 @@ class CategoryView(QWidget):
         self._on_selection()
 
     def select_product(self, product_id: int) -> None:
+        """Show this one, taking off the filters if they hide it: "In stock only" by
+        itself when that is enough. The first row would pass for it otherwise."""
+        stat = next((s for s in self._stats if s.id == product_id), None)
+        if stat is not None and stat not in self._visible:
+            if stat.out_of_stock and self.in_stock.isChecked():
+                self.in_stock.setChecked(False)
+                said = "\u201cIn stock only\u201d is off, to show a product that is out of stock"
+            if stat not in self._visible:
+                self._clear_filters()
+                self._search_pause.stop()
+                self._apply_filters()
+                said = "Filters cleared, to show the product you opened"
+            self.alert_created.emit(said)
         self._select_ids([product_id])
 
     def _on_selection(self, *_changed) -> None:
@@ -527,6 +614,7 @@ class CategoryView(QWidget):
         if self.category is not None:
             self.watch_only.setChecked(False)
             self.show_gone.setChecked(False)
+            self.in_stock.setChecked(False)
 
     # -- actions ----------------------------------------------------------
     def _sync_remove_button(self, ids: List[int]) -> None:
@@ -769,7 +857,7 @@ class ProductModel(QAbstractTableModel):
                        "and its alerts are paused"))
         if col == 2 and not s.shop:
             return "Added by you"
-        if col == 4 and s.in_stock is False:
+        if col == 4 and s.out_of_stock:
             return "Out of stock at the last check - left out of \u201ccheapest available\u201d"
         return None
 
@@ -778,7 +866,7 @@ class ProductModel(QAbstractTableModel):
             dark = self.settings.theme == "dark"
             return ("#E8C547" if dark else "#B07A00") if s.watched else \
                 ("#7F8B9B" if dark else "#6B7888")
-        if (col == 1 and not s.listed) or (col == 4 and s.in_stock is False):
+        if (col == 1 and not s.listed) or (col == 4 and s.out_of_stock):
             return DIM_INK
         if col in (5, 6):                            # by direction, in the theme's colours
             return change_colour(self.settings.theme, s.since_first if col == 5 else s.week)
@@ -823,7 +911,7 @@ class ProductModel(QAbstractTableModel):
         if role == Qt.UserRole and col < 2:
             return s.id
         if role == OUT_OF_STOCK_ROLE and col == PRICE_COLUMN:
-            return s.in_stock is False
+            return s.out_of_stock
         if col == 0 and role == WATCHED_ROLE:
             return s.watched
         if col == 0 and role == Qt.AccessibleTextRole:

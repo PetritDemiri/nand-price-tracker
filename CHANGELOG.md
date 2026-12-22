@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **In stock only, in every category.** A tick beside the other filters hides the
+  products marked as out of stock at the last check. It works together with the
+  search and the other filters, is one choice for all five categories and is kept
+  after a restart. It changes what the table lists and nothing else: no index,
+  card, "cheapest available" or memory bill. The watchlist has none.
+- **How much the table shows**, as "1,008 of 1,901", beside the filters, and a short
+  message where nothing matches instead of an empty table.
+- **A product whose stock changed but not its price shows at once.** The open table
+  and the dashboard used to wait for the next crawl or for the view to be opened again.
+- **Opening one of the dashboard's movers always shows that product.** Where a
+  filter hid it, its category selected the first row instead. The filter in the way
+  is now taken off, and the status bar says so.
+- **Smaller windows give the category buttons a row of their own**, so no filter or
+  button is cut short.
+
 ## v2.4.0
 
 A banner for a lost internet connection, shop pages one click away, and names that
