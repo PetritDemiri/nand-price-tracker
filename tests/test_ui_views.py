@@ -1245,6 +1245,177 @@ class LongNameTests(WindowTest):
         self.assertLessEqual(chart.readout.textItem.boundingRect().width(), plot.width() + 1)
 
 
+class TableNameTests(WindowTest):
+    """The tables draw a short name and hold the full one."""
+
+    XFX = "Kartelë grafike XFX Swift AMD Radeon RX 9070XT, 16GB GDDR6, PCI Express 5.0, e zezë"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ids = [self.product(self.XFX.replace("XFX", f"{maker} {n:03}"), "gpu", 500.0 + n,
+                                 brand=maker)
+                    for n in range(150) for maker in ("XFX", "Asus")]
+        self.main = self.window()
+        self.main.resize(1360, 860)
+        self.main.show_view("gpu")
+        self.view = self.main._views["gpu"]
+        self.settle()
+
+    def settle(self) -> None:
+        for _ in range(6):
+            self.app.processEvents()
+
+    def counted(self, act) -> int:
+        """How many names are worked out for it, painting included."""
+        from nandtrack.ui import widgets
+        with mock.patch.object(widgets, "brief", side_effect=widgets.brief) as brief:
+            act()
+            self.settle()
+        return brief.call_count
+
+    @staticmethod
+    def drawn(table, row: int, column: int):
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        option = QStyleOptionViewItem()
+        table.initViewItemOption(option)
+        index = table.model().index(row, column)
+        option.rect = table.visualRect(index)
+        table.itemDelegateForIndex(index).initStyleOption(option, index)
+        return option
+
+    def test_the_repeated_words_go_and_the_core_stays(self) -> None:
+        from PySide6.QtWidgets import QStyle
+        for width in (1040, 1360, 1900):
+            self.main.resize(width, 860)
+            self.settle()
+            for row in range(8):
+                option = self.drawn(self.view.table, row, 1)
+                name = self.view.model.rows[row].name
+                maker, number = name.split()[2:4]
+                if width < 1900:
+                    self.assertTrue(option.text.startswith(f"\u2026{maker}"), option.text)
+                    self.assertIn("16GB" if width == 1360 else "RX 9070XT", option.text)
+                # Qt has nothing left to cut off the end.
+                room = option.widget.style().subElementRect(
+                    QStyle.SE_ItemViewItemText, option, option.widget).width()
+                self.assertEqual(option.fontMetrics.elidedText(
+                    option.text, Qt.ElideRight, room), option.text)
+
+    def test_only_the_rows_in_view_are_worked_out_and_once(self) -> None:
+        table = self.view.table
+        in_view = table.viewport().height() // table.rowHeight(0) + 2
+        self.assertLess(in_view, 40)
+        self.assertLessEqual(self.counted(lambda: table.sortByColumn(4, Qt.AscendingOrder)), in_view)
+        self.assertLessEqual(self.counted(lambda: table.sortByColumn(4, Qt.DescendingOrder)), in_view)
+        for again in (self.view.refresh, table.viewport().update,
+                      lambda: self.main.apply_theme("light"),
+                      lambda: table.sortByColumn(4, Qt.AscendingOrder),
+                      lambda: self.main.resize(1360, 820)):
+            self.assertEqual(self.counted(again), 0)
+        self.assertLessEqual(self.counted(lambda: self.main.resize(1700, 820)), in_view)
+
+        def type_in() -> None:
+            self.view.search.setText("asus")
+            self.view._apply_filters()
+        self.assertLessEqual(self.counted(type_in), in_view)
+        self.assertEqual(len(self.view.model.rows), 150)
+
+    def test_the_names_kept_do_not_pile_up(self) -> None:
+        delegate = self.view.table.itemDelegateForColumn(1)
+        with mock.patch.object(type(delegate), "KEPT", 30):
+            bar = self.view.table.verticalScrollBar()
+            for page in range(8):
+                bar.setValue(page * bar.pageStep())
+                self.settle()
+            self.assertLessEqual(len(delegate._texts), 30)
+
+    def test_sorting_searching_export_and_a_screen_reader_have_the_full_name(self) -> None:
+        import csv
+        import tempfile
+        view = self.view
+        view.table.sortByColumn(1, Qt.AscendingOrder)
+        names = [s.name for s in view.model.rows]
+        # Not assertEqual: working out how 300 names differ takes it minutes.
+        self.assertTrue(names == sorted(names))
+        self.assertTrue([view.model.index(r, 1).data() for r in range(300)] == names)
+        for word, found in (("kartelë grafike", 300), ("pci express 5.0", 300), ("xfx 007", 1)):
+            view.search.setText(word)
+            view._apply_filters()
+            self.assertEqual(len(view.model.rows), found, word)
+        view._select_rows([0])
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "out.csv")
+            with mock.patch("nandtrack.ui.category.QFileDialog.getSaveFileName",
+                            return_value=(path, "")):
+                view._export_csv()
+            with open(path, encoding="utf-8", newline="") as handle:
+                rows = list(csv.reader(handle))
+        self.assertEqual({row[1] for row in rows[1:]}, {view.model.rows[0].name})
+
+    def test_alike_names_are_not_numbered(self) -> None:
+        twins = [self.product(self.XFX.replace("16GB GDDR6", spelled), "sata_ssd", 9.0)
+                 for spelled in ("16GB GDDR6", "16GB, GDDR6")]
+        self.main.show_view("sata_ssd")
+        self.settle()
+        view = self.main._views["sata_ssd"]
+        self.assertEqual({s.id for s in view.model.rows}, set(twins))
+        self.assertFalse(any("(2)" in self.drawn(view.table, r, 1).text for r in (0, 1)))
+
+    def test_the_pointer_shows_the_full_name(self) -> None:
+        tip = self.view.model.index(0, 1).data(Qt.ToolTipRole)
+        self.assertEqual(tip.splitlines()[0], self.view.model.rows[0].name)
+
+    def test_the_price_stays_in_view_beside_a_wider_name(self) -> None:
+        from nandtrack.ui.category import NAME_GOOD_WIDTH, NAME_MIN_WIDTH, PRICE_COLUMN
+        table = self.view.table
+        for width in range(1040, 2200, 40):
+            self.main.resize(width, 860)
+            self.settle()
+            name = table.columnWidth(1)
+            self.assertGreaterEqual(name, NAME_MIN_WIDTH)
+            if width == 1360:                             # as the window opens
+                self.assertGreater(name, NAME_MIN_WIDTH + 40)
+            if name > NAME_MIN_WIDTH:
+                price = table.columnViewportPosition(PRICE_COLUMN) + table.columnWidth(PRICE_COLUMN)
+                self.assertLessEqual(price, table.viewport().width(), width)
+        self.assertGreater(name, NAME_GOOD_WIDTH)
+
+    def test_the_movers_and_the_watchlist_line(self) -> None:
+        import re
+        from nandtrack.ui.dashboard import WATCH_NAME_MOST
+        today = datetime.now(timezone.utc)           # a 7-day change is judged from now
+        for days, price in ((8, 900.0), (0, 1400.0)):
+            stamp = iso(today - timedelta(days=days))
+            crawl = self.db.start_crawl("gjirafa50", "daily", stamp, "{}")
+            self.db.insert_prices([(pid, stamp, price, "gjirafa50", True)
+                                   for pid in self.ids[:6]])
+            self.db.end_crawl(crawl, "done", True, stamp, "{}")
+        there = self.product(self.XFX, "gpu", 700.0, shop="foleja")
+        here = self.product(self.XFX, "gpu", 700.0)
+        other = self.product(self.XFX.replace("e zezë", "e bardhë"), "gpu", 700.0)
+        for pid in (there, here, other):
+            self.db.set_watched(pid, True)
+        self.main.show_view("dashboard")
+        self.settle()
+        board = self.main.dashboard
+        self.assertEqual(board.movers.rowCount(), 6)
+        for row in range(board.movers.rowCount()):
+            full = board.movers.item(row, 0)
+            self.assertTrue(full.text().startswith("Kartelë grafike "))
+            self.assertEqual(full.toolTip().splitlines()[0], full.text())
+            if board.movers.visualItemRect(full).isValid():
+                self.assertRegex(self.drawn(board.movers, row, 0).text, "^\u2026(XFX|Asus)")
+        line = board.watch_note.text()
+        names = re.split(", (?=\u2026)", line.removeprefix("On your watchlist: "))
+        self.assertEqual(len(names), 3, line)
+        self.assertLessEqual(max(map(len, names)), WATCH_NAME_MOST)
+        self.assertEqual(len(set(names)), 3, line)
+        self.assertEqual(sum("(Foleja)" in n for n in names), 1, line)
+        self.assertEqual(sum("(Gjirafa50)" in n for n in names), 1, line)
+        self.assertEqual(sum("bardhë" in n for n in names), 1, line)
+        self.assertEqual(board.watch_note.toolTip().count(self.XFX[:-6]), 3)
+
+
 class StarTests(WindowTest):
     """The watchlist star is drawn, like the out-of-stock mark, and the whole of
     its cell takes the click."""

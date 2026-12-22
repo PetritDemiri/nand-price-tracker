@@ -6,6 +6,10 @@ Cut at the end, or always in the middle, they would read as one product. So a na
 that doesn't fit keeps what tells it from the others beside it, then as much of its
 start - the maker, the model, mostly the capacity - as there is room for. Only the name is ever cut: what stands around
 it - the shop, a price - is not.
+
+shorten() is for the few names side by side in a chart, each compared with the rest.
+brief() is for a table's: a row's name goes by itself alone, so it reads the same
+however the rows are sorted, and costs the same however many there are.
 """
 
 from __future__ import annotations
@@ -28,12 +32,20 @@ _PIECE = re.compile(r"""(?:
     )[)\],;:]* | \S+""", re.X | re.I)
 _LONG_WORD = 12                             # a part number is cut at its dashes
 _MEASURE = re.compile(r"\d(?:gb|tb|mhz|mb/s|gb/s)$")
+_CHIP = re.compile(r"(?:rtx|gtx|gt|rx|arc)[a-z]?\d{3,4}|\d{3,4}(?:ti|super|xtx|xt|gre)$")
+_CAPACITY = re.compile(r"\d(?:gb|tb)$")
+_SPEED = re.compile(r"\d(?:mhz|mb/s|gb/s)$")
+_CORE = 4                                   # the maker, the model, the capacity, the speed
 _EDGE = " ,;:/-\u2013\u00b7&+"
 
 # They say what kind of thing it is, which its category does already: the first to
 # go, and "Kartë" beside "Kartelë" is not a difference anybody would look for.
-_KIND = frozenset("""kartë kartelë kartel karte grafike graphics card memorie memorje memory
-    ram operative për laptop pc kompjuter desktop disk disku ssd hdd""".split())
+_KIND = frozenset("""kartë kartelë kartel karte karta grafike graphics card memorie memorje
+    memory memories memorjes ram modul module moduli të tëmemories operative për per laptop
+    laptopi laptopë notebook pc kompjuter desktop disk disku dysk disqe hard ssd hdd intern
+    interne ibrendshëm ibrendshem ebrendshme brendshëm ijashtëm ejashtme""".split())
+# Before the maker in some names, where others have it at the end: "SSD M.2 Kingston".
+_FORM = frozenset("m.2 msata nvme sata ddr3 ddr4 ddr5 dimm udimm sodimm so-dimm".split())
 
 
 class Label(NamedTuple):
@@ -135,6 +147,48 @@ def shorten(labels: Sequence[Label], fits: Callable[[int, str], bool]) -> List[s
     return [label.lead + name + label.tail for label, name in zip(labels, names)]
 
 
+def brief(name: str, fits: Callable[[str], bool]) -> str:
+    """The name whole if it fits; else without its words for the kind of thing; else
+    the maker, the model, the capacity and the speed, and what more there is room for."""
+    if fits(name):
+        return name
+    pieces, order = _pieces(name), _by_worth(name)
+    best, low, high = "", 0, len(order)
+    while low < high:                       # how many of them fit, in a few tries
+        count = (low + high + 1) // 2
+        text = _drawn(name, pieces, set(order[:count]))
+        if fits(text):
+            best, low = text, count
+        else:
+            high = count - 1
+    kept = set(order[:low])
+    for k in order[low + 1:_CORE] if low else ():       # one too long: perhaps the next
+        text = _drawn(name, pieces, kept | {k})
+        if fits(text):
+            best = text
+            kept.add(k)
+    return best or _cut_letters(name, fits)
+
+
+@lru_cache(maxsize=4096)
+def _by_worth(name: str) -> Tuple[int, ...]:
+    """A name's pieces, the last to go first. Not the words for the kind of thing."""
+    pieces = _pieces(name)
+    rest = list(range(_start(pieces), len(pieces)))
+    first = next((k for k in rest if pieces[k].key not in _FORM), rest[0]) if rest else 0
+    chip = next((k for k in rest if _CHIP.match(pieces[k].key)), None)
+    size = next((k for k in rest if _CAPACITY.search(pieces[k].key)), None)
+    speed = next((k for k in rest if _SPEED.search(pieces[k].key)), None)
+    model = chip if chip is not None else first + 1 if first + 1 < len(pieces) else None
+    return tuple(dict.fromkeys(
+        [k for k in (first, model, size, speed) if k is not None] + rest))
+
+
+def _start(pieces: Sequence[_Piece]) -> int:
+    """Where a name begins, past "Kartelë grafike" or "Memorie RAM"."""
+    return next((k for k, p in enumerate(pieces) if p.key not in _KIND), 0)
+
+
 def _cut(name: str, others: Sequence[str], fits: Callable[[str], bool]) -> str:
     pieces = _pieces(name)
     tells = [new for other in others if (new := _tells(name, other))]
@@ -160,7 +214,7 @@ def _fill(name: str, pieces: Sequence[_Piece], must: Set[int],
           fits: Callable[[str], bool]) -> Set[int]:
     """`must`, then the name from its start while it fits, then from its end."""
     kept = set(must)
-    first = next((k for k, p in enumerate(pieces) if p.key not in _KIND), 0)
+    first = _start(pieces)
     for way in (range(first, len(pieces)), range(len(pieces) - 1, first, -1)):
         for k in way:
             if k not in kept and not fits(_drawn(name, pieces, kept | {k})):

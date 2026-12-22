@@ -26,6 +26,13 @@
   keeps the maker and model, and whatever tells it from the others in the chart
   (a capacity, a colour, the end of a part number). The pointer on it shows it
   whole. The chart's hover box follows the same rule.
+- **The product table, "Moved most this week" and the dashboard's watchlist line
+  shorten names too.** At the end is where they differ, so rows in a row read
+  "Kartelë grafike PNY …". Words like "Kartelë grafike" and "Memorie RAM" now go
+  first, and the maker, model, capacity and speed stay as long as there is room;
+  the names' column is wider where today's price stays in view beside it. Pointing
+  at a name in either list now shows it in full. Sorting, search and exports use
+  the full name, as before.
 - **An SSD quoting more than 600 MB/s is placed as NVMe**, since SATA III can't
   go faster. Foleja names many drives only by speed ("SSD Lexar NM620, 1 TB,
   M.2, 3300 MB/s"); they no longer wait for review. A name saying SATA and a

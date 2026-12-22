@@ -9,11 +9,12 @@ from typing import Callable, Iterable, List, Optional, Sequence, Union
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
                            QPen, QPixmap, QPolygonF)
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QPushButton,
-                               QSizePolicy, QTableView, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton,
+                               QSizePolicy, QStyle, QTableView, QVBoxLayout, QWidget)
 
 from .. import scrape
-from .names import GAP, Label, shorten
+from .focus import Cells
+from .names import GAP, Label, brief, shorten
 from .theme import NUM_FAMILIES, change_colour, palette
 
 
@@ -286,6 +287,37 @@ class ElidedLabel(QLabel):
         self.style().drawItemText(painter, self.rect(), int(self.alignment()), self.palette(),
                                   self.isEnabled(), text, QPalette.WindowText)
         painter.end()
+
+
+class NameDelegate(Cells):
+    """A table's product names, each cut to its column by itself (names.brief). Done
+    as a cell is drawn, so only for the rows in view, and once for each width. The
+    table goes on holding the full name: to sort, search, export and read aloud."""
+
+    KEPT = 4000                                 # texts, before starting over
+
+    def __init__(self, table: QTableView) -> None:
+        super().__init__(table)
+        self._texts: dict = {}
+
+    def initStyleOption(self, option, index) -> None:  # noqa: N802
+        super().initStyleOption(option, index)
+        name, width = option.text, option.rect.width()
+        if not name or width <= 0:              # measured, not drawn
+            return
+        key = (name, width, option.font.key())
+        text = self._texts.get(key)
+        if text is None:
+            style = option.widget.style() if option.widget else QApplication.style()
+            margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, option.widget) + 1
+            room = (style.subElementRect(QStyle.SE_ItemViewItemText, option, option.widget).width()
+                    - 2 * margin)
+            across = option.fontMetrics.horizontalAdvance
+            text = brief(name, lambda part: across(part) <= room)
+            if len(self._texts) >= self.KEPT:
+                self._texts.clear()
+            self._texts[key] = text
+        option.text = text
 
 
 class NameLabel(QLabel):

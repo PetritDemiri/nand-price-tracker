@@ -26,8 +26,8 @@ from .charts import SERIES_COLOURS, PriceChart, Series
 from .focus import Cells
 from .names import Label
 from .theme import change_colour
-from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, NameLabel, StockMark, at_shop, fit_columns,
-                      format_change, num_font, open_shop_page, paint_star, paint_stock_mark)
+from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, NameDelegate, NameLabel, StockMark, at_shop,
+                      fit_columns, format_change, num_font, open_shop_page, paint_star, paint_stock_mark)
 
 DIM_INK = "#8996A8"
 OUT_OF_STOCK_ROLE = Qt.UserRole + 2      # the price cell: out of stock at the last check
@@ -37,6 +37,7 @@ STAR_WIDTH = 30                          # the whole cell takes the click, not j
 
 COLUMNS = ["", "Product", "Shop", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
 NAME_MIN_WIDTH = 180
+NAME_GOOD_WIDTH = 260                    # nineteen names in twenty keep model, size and speed
 
 # The third filter: whatever splits a category best, read from the product.
 _DDR = re.compile(r"^(DDR\d)", re.I)
@@ -225,6 +226,7 @@ class CategoryView(QWidget):
         self.table.doubleClicked.connect(self._on_double_click)
         self.table.setItemDelegateForColumn(PRICE_COLUMN, PriceDelegate(self.table))
         self.table.setItemDelegateForColumn(0, StarDelegate(self.table))
+        self.table.setItemDelegateForColumn(1, NameDelegate(self.table))
 
         # The numbers are sized when the table is filled (fit_columns), and the
         # names get the room they leave (_fit_name_column).
@@ -408,13 +410,14 @@ class CategoryView(QWidget):
         """Give the names whatever the numbers leave, but never less than a name.
 
         A stretched name column shrinks to nothing once the number columns
-        widen. Below NAME_MIN_WIDTH the table scrolls sideways instead.
+        widen. Below NAME_MIN_WIDTH the table scrolls sideways instead; and up to
+        NAME_GOOD_WIDTH as long as the price of today stays in view.
         """
         header = self.table.horizontalHeader()
-        numbers = sum(header.sectionSize(c)
-                      for c in range(len(COLUMNS)) if c != 1)
-        spare = self.table.viewport().width() - numbers
-        width = max(NAME_MIN_WIDTH, spare)
+        room = self.table.viewport().width()
+        others = [header.sectionSize(c) for c in range(len(COLUMNS)) if c != 1]
+        width = max(NAME_MIN_WIDTH, room - sum(others),
+                    min(NAME_GOOD_WIDTH, room - sum(others[:PRICE_COLUMN])))
         if header.sectionSize(1) != width:
             self.table.setColumnWidth(1, width)
 
@@ -757,7 +760,7 @@ class ProductModel(QAbstractTableModel):
         if col == 0:
             return "Follow this product on the dashboard"
         if col == 1:
-            return (f"{s.brand} \u00b7 {s.interface or s.form_factor}\n"
+            return (f"{s.name}\n{s.brand} \u00b7 {s.interface or s.form_factor}\n"
                     + (f"First seen {s.first_seen.astimezone().strftime('%d %b %Y')} at "
                        f"{money(s.first)}\n" if s.first_seen else "")
                     + (f"Last shop price {s.updated.astimezone().strftime('%d %b %Y, %H:%M')}"

@@ -22,10 +22,10 @@ from ..paths import exports_dir
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..market import LAST_REPORTED, MODEL_OF
 from .charts import PriceChart, Series
+from .names import Label, shorten
 from .theme import change_colour, palette
-from .widgets import (CategoryCard, NoteLabel, StatBlock, ToggleButton, at_shop, format_change,
-                      open_shop_page,
-                      num_font)
+from .widgets import (CategoryCard, NameDelegate, NoteLabel, StatBlock, ToggleButton, at_shop,
+                      format_change, open_shop_page, num_font)
 
 
 # The meta key that remembers "Not now".
@@ -37,6 +37,7 @@ SHOP_DASHES = ((1, 3), (7, 3, 1, 3), (1, 2, 1, 6), (10, 3, 1, 3, 1, 3))
 # with room for a product's name.
 CHART_MIN_HEIGHT = 160
 MOVERS_MIN_WIDTH = 300
+WATCH_NAME_MOST = 48                    # letters of each of the three names under the movers
 MARGIN, GAP, SCROLL_BAR = 20, 14, 10
 RANGE_WIDTH = 83                        # the short ones too: easy to hit, in one rhythm
 
@@ -339,6 +340,7 @@ class Dashboard(QWidget):
 
         self.movers = QTableWidget(0, 3)
         self.movers.setHorizontalHeaderLabels(["Product", "Now", "7 days"])
+        self.movers.setItemDelegateForColumn(0, NameDelegate(self.movers))
         self.movers.verticalHeader().setVisible(False)
         self.movers.setAlternatingRowColors(True)
         self.movers.setSelectionBehavior(QTableWidget.SelectRows)
@@ -592,7 +594,8 @@ class Dashboard(QWidget):
         for r, (stat, change) in enumerate(rows):
             name = QTableWidgetItem(stat.name)
             name.setData(Qt.UserRole, stat.id)
-            name.setToolTip(f"{at_shop(stat.brand, stat.shop)} \u00b7 {stat.interface}\n"
+            name.setToolTip(f"{stat.name}\n{at_shop(stat.brand, stat.shop)} \u00b7 "
+                            f"{stat.interface}\n"
                             "Double-click to open the chart")
             dot = QColor(CATEGORIES[stat.category]["colour"])
             name.setForeground(QBrush(dot.lighter(120)))
@@ -612,10 +615,18 @@ class Dashboard(QWidget):
 
         watched = self.db.products(watched_only=True)
         if watched:
-            names = ", ".join(w["name"].split("(")[0].strip() for w in watched[:3])
-            self.watch_note.setText(f"On your watchlist: {names}"
+            first = [w["name"] for w in watched[:3]]
+            # The same product at two shops: the shop tells which is which.
+            names = [Label("", w["name"], f" ({scrape.shop_name(w['shop'])})"
+                           if w["shop"] and first.count(w["name"]) > 1 else "")
+                     for w in watched[:3]]
+            texts = shorten(names, lambda _, text: len(text) <= WATCH_NAME_MOST)
+            self.watch_note.setText("On your watchlist: " + ", ".join(texts)
                                     + (f" and {len(watched) - 3} more" if len(watched) > 3 else ""))
+            self.watch_note.setToolTip("" if texts == [str(name) for name in names]
+                                       else "\n".join(map(str, names)))
         else:
+            self.watch_note.setToolTip("")
             self.watch_note.setText("Nothing on your watchlist yet. Star a product in any "
                                     "category view to follow it here.")
 

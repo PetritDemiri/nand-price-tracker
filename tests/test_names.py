@@ -2,7 +2,7 @@
 
 import unittest
 
-from nandtrack.ui.names import Label, shorten
+from nandtrack.ui.names import Label, brief, shorten
 
 LONGEST = ("Kartë grafike ASUS Prime Radeon RX 9060 XT OC 16GB GDDR6 (PRIME-RX9060XT-O16G), "
            "PCIe 5.0, 1x HDMI 2.1b, 2x DisplayPort 2.1a, e zezë")
@@ -130,6 +130,57 @@ class ShortenTests(unittest.TestCase):
         text, = shorten([Label("", "KF560C36BBEAK232KF560C36BBEAK264")], within(12))
         self.assertLessEqual(len(text), 12)
         self.assertRegex(text, "^KF56.*…")
+
+
+class BriefTests(unittest.TestCase):
+    """A table's names: each by itself."""
+
+    KIT = "Memorie RAM Kingston Fury Beast KF560C30BWE-16, DDR5, 16GB 6000MHz CL30, e bardhë"
+
+    def at(self, name: str, room: int) -> str:
+        text = brief(name, lambda part: len(part) <= room)
+        self.assertLessEqual(len(text), room)
+        return text
+
+    def test_whole_when_it_fits(self) -> None:
+        self.assertEqual(self.at(self.KIT, len(self.KIT)), self.KIT)
+
+    def test_the_words_for_its_kind_go_first(self) -> None:
+        for name, rest in (
+                (self.KIT, self.KIT[len("Memorie RAM "):]),
+                ("Kartelë grafike PNY RTX A1000 8GB GDDR6", "PNY RTX A1000 8GB GDDR6"),
+                ("Memorie RAM për laptop AFOX DDR4, 16GB, 3200MHz", "AFOX DDR4, 16GB, 3200MHz"),
+                ("SSD i brendshëm ADATA SU650 512GB", "ADATA SU650 512GB")):
+            self.assertEqual(self.at(name, len(name) - 1), "\u2026" + rest)
+
+    def test_then_the_maker_the_model_the_capacity_and_the_speed_stay(self) -> None:
+        for name, room, parts in (
+                (self.KIT, 33, ("Kingston", "Fury", "16GB", "6000MHz")),
+                ("Memorie G.Skill Ripjaws M5 RGB, DDR5, 32 GB, 6000 MHz, CL30, F5-6000J3040F16GX2-RM5RK",
+                 33, ("G.Skill", "Ripjaws", "32 GB", "6000 MHz")),
+                ("Kartelë grafike PowerColor Red Devil Radeon RX 9070 XT Spectral White, 16GB GDDR6, "
+                 "e bardhë", 32, ("PowerColor", "RX 9070 XT", "16GB")),
+                ("Kartelë grafike Gainward RTX 5070Ti Phoenix-S 16GB GDDR7, PCI Express 5.0",
+                 28, ("Gainward", "RTX 5070Ti", "16GB")),
+                ("SSD M.2 Transcend MTE260S 2TB, PCIe Gen5 x4 NVMe, M.2 2280, 9000 MB/s, me heatsink",
+                 34, ("Transcend", "MTE260S", "2TB", "9000 MB/s"))):
+            text = self.at(name, room)
+            for part in parts:
+                self.assertIn(part, text)
+
+    def test_one_too_long_does_not_cost_the_next(self) -> None:
+        name = "Kartelë grafike PowerColor Hellhound Radeon RX 9070 XT, 16GB GDDR6, PCIe 5.0"
+        self.assertEqual(self.at(name, 18), "\u2026PowerColor\u202616GB\u2026")
+
+    def test_never_numbered_and_never_empty(self) -> None:
+        for room in range(4, 80):
+            self.assertNotIn("(2)", self.at(self.KIT, room))
+            self.assertRegex(self.at(self.KIT, room), "[A-Z]")
+
+    def test_a_few_tries_do(self) -> None:
+        tries = []
+        brief(self.KIT, lambda part: tries.append(part) or len(part) <= 30)
+        self.assertLess(len(tries), 11)
 
 
 if __name__ == "__main__":
