@@ -11,6 +11,16 @@
   Japanese font's: a 6-pixel ring with a one-pixel line, unreadable in grey.
   It is now a 12-pixel ring and slash drawn in the screen's own pixels, with
   its own line in the table's key.
+- **The watchlist stars are drawn too**: gold and filled for a product you
+  follow, a grey outline for the rest, on selected rows as well, where both
+  used to turn the colour of the text. A darker gold in the light theme, where
+  the old one hardly showed. The whole cell still takes the click.
+- **Prices in tables are in Consolas**, or Cascadia Mono where it is installed.
+  Only the first font of the list was ever asked for, so on a PC without it
+  Windows chose Courier New, and Tahoma in the chart's hover box. The cards and
+  the memory bill already had the right one.
+- **The chart's hover box fits a narrow chart**: long product names are cut to
+  the room there is, never the price.
 - **An SSD quoting more than 600 MB/s is placed as NVMe**, since SATA III can't
   go faster. Foleja names many drives only by speed ("SSD Lexar NM620, 1 TB,
   M.2, 3300 MB/s"); they no longer wait for review. A name saying SATA and a

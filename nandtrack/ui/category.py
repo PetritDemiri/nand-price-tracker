@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QMenu, QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSplitter, QStyle,
-                               QStyledItemDelegate, QStyleOptionViewItem,
+                               QStyleOptionViewItem,
                                QTableView, QVBoxLayout, QWidget, QFileDialog)
 
 from .. import analytics, classify, review, scrape
@@ -23,15 +23,16 @@ from ..catalog import CATEGORIES
 from ..paths import exports_dir
 from .add_product import AddProductDialog
 from .charts import SERIES_COLOURS, PriceChart, Series
+from .focus import Cells
 from .theme import change_colour
-from .widgets import (STOCK_MARK_SIZE, StockMark, at_shop, fit_columns, format_change,
-                      num_font, open_shop_page, paint_stock_mark)
+from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, StockMark, at_shop, fit_columns,
+                      format_change, num_font, open_shop_page, paint_star, paint_stock_mark)
 
-STAR_ON = "\u2605"
-STAR_OFF = "\u2606"
 DIM_INK = "#8996A8"
 OUT_OF_STOCK_ROLE = Qt.UserRole + 2      # the price cell: out of stock at the last check
+WATCHED_ROLE = Qt.UserRole + 3           # the star's cell: on your watchlist
 PRICE_COLUMN = 4
+STAR_WIDTH = 30                          # the whole cell takes the click, not just the star
 
 COLUMNS = ["", "Product", "Shop", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
 NAME_MIN_WIDTH = 180
@@ -223,13 +224,14 @@ class CategoryView(QWidget):
         self.table.clicked.connect(self._on_cell_clicked)
         self.table.doubleClicked.connect(self._on_double_click)
         self.table.setItemDelegateForColumn(PRICE_COLUMN, PriceDelegate(self.table))
+        self.table.setItemDelegateForColumn(0, StarDelegate(self.table))
 
         # The numbers are sized when the table is filled (fit_columns), and the
         # names get the room they leave (_fit_name_column).
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Fixed)
         header.setStretchLastSection(False)
-        self.table.setColumnWidth(0, 30)
+        self.table.setColumnWidth(0, STAR_WIDTH)
         self.table.viewport().installEventFilter(self)
         layout.addWidget(self.table, 1)
 
@@ -663,7 +665,24 @@ class CategoryView(QWidget):
         self.table.viewport().update()
 
 
-class PriceDelegate(QStyledItemDelegate):
+class StarDelegate(Cells):
+    """The watchlist star, drawn in the middle of its cell. In its own colour on
+    a selected row too, so that filled and hollow never lose the gold and grey."""
+
+    def sizeHint(self, option, index) -> QSize:  # noqa: N802
+        return QSize(STAR_SIZE + 4, STAR_SIZE + 4)
+
+    def paint(self, painter, option, index) -> None:
+        super().paint(painter, option, index)
+        cell = option.rect
+        painter.save()
+        paint_star(painter, cell.left() + (cell.width() - STAR_SIZE) / 2,
+                   cell.top() + cell.height() / 2, index.data(Qt.ForegroundRole).color(),
+                   index.data(WATCHED_ROLE))
+        painter.restore()
+
+
+class PriceDelegate(Cells):
     """The price cell, with the out-of-stock mark drawn just left of the price,
     in the price's own ink. Room for the mark is kept in every row, so a column
     sized to its longest price never cuts one off for want of it."""
@@ -714,7 +733,7 @@ class ProductModel(QAbstractTableModel):
     # -- what a cell says ---------------------------------------------------
     def text(self, s: ProductStat, col: int) -> str:
         if col == 0:
-            return STAR_ON if s.watched else STAR_OFF
+            return ""                                # StarDelegate draws it
         if col == 1:
             return s.name
         if col == 2:
@@ -752,7 +771,9 @@ class ProductModel(QAbstractTableModel):
 
     def _ink(self, s: ProductStat, col: int) -> Optional[str]:
         if col == 0:
-            return "#E8C547" if s.watched else "#6B7787"
+            dark = self.settings.theme == "dark"
+            return ("#E8C547" if dark else "#B07A00") if s.watched else \
+                ("#7F8B9B" if dark else "#6B7888")
         if (col == 1 and not s.listed) or (col == 4 and s.in_stock is False):
             return DIM_INK
         if col in (5, 6):                            # by direction, in the theme's colours
@@ -799,6 +820,10 @@ class ProductModel(QAbstractTableModel):
             return s.id
         if role == OUT_OF_STOCK_ROLE and col == PRICE_COLUMN:
             return s.in_stock is False
+        if col == 0 and role == WATCHED_ROLE:
+            return s.watched
+        if col == 0 and role == Qt.AccessibleTextRole:
+            return "On your watchlist" if s.watched else "Not on your watchlist"
         return None
 
     # -- order --------------------------------------------------------------
@@ -807,7 +832,7 @@ class ProductModel(QAbstractTableModel):
         compared as Windows sorts names: whatever the case, "ë" beside "e".
         A change not known yet is no 0%: it goes below the rest either way."""
         col, order = self._order
-        number = {3: "capacity_gb", 4: "current", 5: "since_first", 6: "week",
+        number = {0: "watched", 3: "capacity_gb", 4: "current", 5: "since_first", 6: "week",
                   7: "peak"}.get(col)
         if number:
             def key(s):

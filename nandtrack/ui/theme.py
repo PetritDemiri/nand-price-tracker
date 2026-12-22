@@ -49,7 +49,10 @@ LIGHT: Dict[str, str] = {
 }
 
 UI_FONT = '"Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", sans-serif'
-NUM_FONT = '"Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace'
+# The numbers' font: the first of these that is installed. The one list for both
+# the stylesheet and widgets.num_font, which is for what a stylesheet can't reach.
+NUM_FAMILIES = ("Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Courier New")
+NUM_FONT = ", ".join(f'"{family}"' for family in NUM_FAMILIES) + ", monospace"
 
 
 def palette(theme: str) -> Dict[str, str]:

@@ -34,12 +34,12 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pyqtgraph as pg
 from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPixmap
+from PySide6.QtGui import QColor, QFontMetricsF, QPixmap
 from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
 
 from ..market import BASELINE_DATE
 from .theme import palette
-from .widgets import FlowLayout
+from .widgets import FlowLayout, num_font
 
 pg.setConfigOption("antialias", True)
 pg.setConfigOption("foreground", "#8996A8")
@@ -63,6 +63,8 @@ MONTH_REACH_SECONDS = 16 * 86400
 MARKER_LIMIT = 250
 # Most lines in the readout: five categories, each with two shops' own lines.
 READOUT_LINES = 15
+# A name in the readout, in letters: never more, and never less however long its price.
+READOUT_NAME_MOST, READOUT_NAME_LEAST = 34, 8
 # Pixels kept between the readout and the legend.
 READOUT_GAP = 6
 # Empty space pyqtgraph's axis title has around its text.
@@ -286,9 +288,7 @@ class PriceChart(QWidget):
         self.readout.setColor(QColor(c["ink"]))
         self.readout.fill = pg.mkBrush(QColor(c["panel_hi"]))
         self.readout.border = pg.mkPen(QColor(c["line"]))
-        font = QFont("Cascadia Mono")
-        font.setPointSize(9)
-        self.readout.setFont(font)
+        self.readout.setFont(num_font(9))
         self._relabel_axis()
         if self._series:
             self._rebuild()                     # hollow markers are filled with the panel colour
@@ -618,6 +618,11 @@ class PriceChart(QWidget):
         self.vline.setPos(x)
         self.vline.show()
 
+        # The box is as wide as its longest line, and the font is fixed-width: a
+        # name is cut to what its own line has left, so the box stays in the plot.
+        item = self.readout.textItem
+        across = int((view.sceneBoundingRect().width() - 2 * item.document().documentMargin())
+                     / QFontMetricsF(item.font()).horizontalAdvance("0"))
         lines: List[str] = []
         stamp = month = ""
         for label, s in self._series.items():
@@ -641,7 +646,6 @@ class PriceChart(QWidget):
                 shown = prefix + f"{(value - ref) / ref * 100.0:+.1f}%"
             else:
                 shown = prefix + self._money(value)
-            name = label if len(label) <= 34 else label[:33] + "\u2026"
             if near and s.stock[idx] is False:
                 shown += "  out of stock"
             if not near:
@@ -651,10 +655,11 @@ class PriceChart(QWidget):
                     about.append(month)
                 if about:
                     shown += f"  ({', '.join(about)})"
-            if s.monthly and not near:
-                lines.append(f"{name}  {shown}")
-                continue
+            most = max(READOUT_NAME_LEAST, min(READOUT_NAME_MOST, across - len(shown) - 2))
+            name = label if len(label) <= most else label[:most - 1].rstrip() + "\u2026"
             lines.append(f"{name}  {shown}")
+            if s.monthly and not near:
+                continue
             # A real price is stamped to the minute; a model value is a day.
             fmt = "%d %b %Y, %H:%M" if near else "%d %b %Y"
             stamp = datetime.fromtimestamp(at, tz=timezone.utc).strftime(fmt)

@@ -2,25 +2,27 @@
 
 from __future__ import annotations
 
-from typing import Callable, Iterable, List, Optional, Sequence
-
+import math
 from functools import lru_cache
+from typing import Callable, Iterable, List, Optional, Sequence
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
-                           QPen, QPixmap)
+                           QPen, QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QPushButton,
                                QSizePolicy, QTableView, QVBoxLayout, QWidget)
 
 from .. import scrape
-from .theme import NUM_FONT, change_colour, palette
+from .theme import NUM_FAMILIES, change_colour, palette
 
 
 def num_font(size: int = 13, weight: int = QFont.Normal) -> QFont:
+    """The numbers' font, for cells and chart text. The whole list goes to Qt,
+    which takes the first that is installed: asked for one that isn't, Windows
+    picks a stand-in of its own (it was Courier New for the missing Cascadia
+    Mono, and Tahoma, not even fixed-width, in the chart's hover box)."""
     font = QFont()
-    for family in ("Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Courier New"):
-        font.setFamily(family)
-        break
+    font.setFamilies(list(NUM_FAMILIES))
     font.setPointSize(size)
     font.setWeight(QFont.Weight(weight) if isinstance(weight, int) else weight)
     font.setStyleHint(QFont.Monospace)
@@ -41,12 +43,56 @@ def open_shop_page(url: str) -> bool:
     return bool(QDesktopServices.openUrl(QUrl(url)))
 
 
-# -- the out-of-stock mark --------------------------------------------------
-# Drawn, not typed. The character it was (U+2298) is in neither Segoe UI nor the
-# number font, so Windows borrowed MS UI Gothic's: a 6-pixel ring with a
-# one-pixel stroke and the slash inside it, in a dim grey - no telling what it
-# was. Drawn in the screen's own pixels it is the same at any scaling.
+# -- marks drawn, not typed -------------------------------------------------
+# The characters they were (U+2298, U+2605, U+2606) are in neither Segoe UI nor
+# the number font, so Windows borrowed MS UI Gothic's: the out-of-stock mark was
+# a 6-pixel ring with a one-pixel stroke and the slash inside it, no telling what
+# it was. Drawn in the screen's own pixels they are the same at any scaling.
 STOCK_MARK_SIZE = 12                     # logical pixels, a little over a digit's height
+STAR_SIZE = 16                           # more, to leave the empty one a hollow
+
+
+def _paint_drawn(painter: QPainter, draw: Callable[[int, int], QPixmap], left: float,
+                 centre_y: float, colour, size: int) -> None:
+    """What `draw(rgba, pixels)` makes, `size` logical pixels square, its left edge
+    at `left`, centred on `centre_y`, at the device's resolution. A pixmap of the
+    device's own ratio is put on whole pixels as it is (measured at 100-200% with
+    smooth scaling on), so it is never resampled."""
+    scale = painter.deviceTransform().m11() or 1.0
+    pixels = max(9, round(size * scale))
+    image = QPixmap(draw(QColor(colour).rgba(), pixels))
+    image.setDevicePixelRatio(scale)
+    painter.drawPixmap(QPointF(left, centre_y - pixels / scale / 2), image)
+
+
+@lru_cache(maxsize=32)
+def _star(rgba: int, pixels: int, filled: bool) -> QPixmap:
+    """A five-pointed star, filled or hollow, with the same outline either way."""
+    image = QPixmap(pixels, pixels)
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    colour = QColor.fromRgba(rgba)
+    stroke = max(1.5, pixels / 11)       # 16 px: 1.5, 24 px (150%): 2.2
+    outer = (pixels - stroke) / 2
+    # Its points reach further up than down: lower the centre to even that out.
+    centre = QPointF(pixels / 2, pixels / 2 + outer * (1 - math.cos(math.pi / 5)) / 2)
+    star = QPolygonF()
+    for i in range(10):                  # a little fuller than the pentagram's 0.38
+        reach, angle = outer * (0.46 if i % 2 else 1.0), math.pi * (i / 5 - 0.5)
+        star.append(centre + QPointF(math.cos(angle), math.sin(angle)) * reach)
+    painter.setPen(QPen(colour, stroke, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.setBrush(colour if filled else Qt.NoBrush)
+    painter.drawPolygon(star)
+    painter.end()
+    return image
+
+
+def paint_star(painter: QPainter, left: float, centre_y: float, colour, filled: bool,
+               size: int = STAR_SIZE) -> None:
+    """The watchlist star: filled for a product you follow, hollow for the rest."""
+    _paint_drawn(painter, lambda rgba, pixels: _star(rgba, pixels, filled), left, centre_y,
+                 colour, size)
 
 
 @lru_cache(maxsize=32)
@@ -73,15 +119,8 @@ def _stock_mark(rgba: int, pixels: int) -> QPixmap:
 
 def paint_stock_mark(painter: QPainter, left: float, centre_y: float, colour,
                      size: int = STOCK_MARK_SIZE) -> None:
-    """The mark, `size` logical pixels square, its left edge at `left`, centred on
-    `centre_y`, drawn at the device's resolution. A pixmap of the device's own
-    ratio is put on whole pixels as it is (measured at 100-200% with smooth
-    scaling on), so it is never resampled."""
-    scale = painter.deviceTransform().m11() or 1.0
-    pixels = max(9, round(size * scale))
-    image = QPixmap(_stock_mark(QColor(colour).rgba(), pixels))
-    image.setDevicePixelRatio(scale)
-    painter.drawPixmap(QPointF(left, centre_y - pixels / scale / 2), image)
+    """The out-of-stock mark: a ring with a slash through it."""
+    _paint_drawn(painter, _stock_mark, left, centre_y, colour, size)
 
 
 class StockMark(QWidget):

@@ -960,6 +960,215 @@ class StockMarkTests(WindowTest):
             self.assertIn(ink.rgb(), colours, theme)
 
 
+class NumberFontTests(WindowTest):
+    """One list of families for the numbers, and the first that is installed is
+    what is drawn. num_font() asked for the first alone: on a PC without it,
+    Windows chose Courier New for the tables and Tahoma for the hover box."""
+
+    FIGURES = "\u20ac1,234.56 \u22120.3% +12.0% ~99.8 \u2014"
+
+    def first_installed(self) -> str:
+        from PySide6.QtGui import QFontDatabase
+        from nandtrack.ui.theme import NUM_FAMILIES
+        installed = set(QFontDatabase.families())
+        return next((f for f in NUM_FAMILIES if f in installed), "none of the list")
+
+    def drawn_with(self, font) -> set:
+        """The families that really draw the figures, not the one asked for."""
+        from PySide6.QtGui import QTextLayout
+        layout = QTextLayout(self.FIGURES, font)
+        layout.beginLayout()
+        layout.createLine()
+        layout.endLayout()
+        return {run.rawFont().familyName() for run in layout.glyphRuns()}
+
+    def test_the_number_font_is_always_one_of_its_own_list(self) -> None:
+        from PySide6.QtGui import QFont, QFontInfo
+        from nandtrack.ui.theme import NUM_FAMILIES
+        from nandtrack.ui.widgets import num_font
+        for size in (9, 10, 13):
+            for weight in (QFont.Normal, QFont.DemiBold):
+                with self.subTest(size=size, weight=weight):
+                    font = num_font(size, weight)
+                    self.assertIn(QFontInfo(font).family(), NUM_FAMILIES)
+                    self.assertEqual(QFontInfo(font).family(), self.first_installed())
+                    self.assertEqual(self.drawn_with(font), {self.first_installed()})
+                    self.assertTrue(QFontInfo(font).fixedPitch())
+
+    def test_a_family_that_is_not_installed_is_passed_over(self) -> None:
+        # Whatever this PC has: Cascadia Mono comes with Windows Terminal.
+        from PySide6.QtGui import QFontInfo
+        from nandtrack.ui import widgets
+        real = self.first_installed()
+        with mock.patch.object(widgets, "NUM_FAMILIES", ("No Such Font", "Nor This One", real)):
+            self.assertEqual(QFontInfo(widgets.num_font(10)).family(), real)
+
+    def test_every_number_in_the_app_is_in_it(self) -> None:
+        self.two_shops()
+        self.product("Memorie RAM Foo 16GB", "unclassified", 50.0, reason="no DDR generation")
+        main = self.window()
+        for key in ("review", "gpu", "dashboard"):
+            main.show_view(key)
+        self.app.processEvents()
+        gpu, review, board = (main._views[k] for k in ("gpu", "review", "dashboard"))
+        fonts = {f"gpu column {c}": gpu.model.index(0, c).data(Qt.FontRole) for c in range(4, 8)}
+        fonts["review price"] = review.table.item(0, 3).font()
+        fonts["hover box"] = gpu.chart.readout.textItem.font()
+        fonts["dashboard hover box"] = board.chart.readout.textItem.font()
+        fonts["memory bill"] = board.basket.value.font()
+        for name, card in board._cards.items():
+            fonts[f"{name} card"] = card.value.font()
+        for where, font in fonts.items():
+            self.assertEqual(self.drawn_with(font), {self.first_installed()}, where)
+
+    def test_no_font_is_asked_for_by_one_name(self) -> None:
+        """The same mistake anywhere else: a family named outside the shared lists."""
+        root = Path(__file__).resolve().parent.parent / "nandtrack"
+        for path in root.rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call):
+                    name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+                    self.assertNotEqual(name, "setFamily", f"{path.name}:{node.lineno}")
+                    if name == "QFont":
+                        self.assertEqual(node.args, [], f"{path.name}:{node.lineno}")
+
+    def test_the_hover_box_stays_inside_a_narrow_plot(self) -> None:
+        from PySide6.QtCore import QPointF, QRectF
+        from nandtrack.ui.charts import PriceChart
+        when = [NOW, NOW + timedelta(days=4)]
+        for width in (340, 420, 700):
+            with self.subTest(width=width):
+                chart = PriceChart("dark")
+                self.addCleanup(chart.deleteLater)
+                chart.set_money_formatter(self.settings.money)
+                chart.resize(width, 320)
+                chart.show()
+                chart.set_series([
+                    ("Kartelë grafike NVIDIA RTX PRO 6000 Blackwell Server Edition 96GB",
+                     [(t, 42268.0, False) for t in when], "#F2994A"),
+                    ("Kartelë grafike MSI GeForce RTX 5070 Ventus 2X OC 12GB",
+                     [(t, 700.0, True) for t in when], "#6C8CFF")])
+                for _ in range(4):
+                    self.app.processEvents()
+                plot = chart.plot.getPlotItem().vb.sceneBoundingRect()
+                item = chart.readout.textItem
+                for i in range(1, 20):
+                    chart._on_move(QPointF(plot.left() + plot.width() * i / 20, plot.center().y()))
+                    self.assertTrue(chart.readout.isVisible())
+                    box = QRectF(item.mapToScene(item.boundingRect().topLeft()),
+                                 item.boundingRect().size())
+                    self.assertGreaterEqual(box.left(), plot.left() - 1)
+                    self.assertLessEqual(box.right(), plot.right() + 1)
+                lines = item.toPlainText().splitlines()
+                self.assertIn("\u20ac42,268.00  out of stock", lines[1])   # never the price
+                self.assertTrue(lines[2].startswith("Kartelë"), lines[2])
+                if width == 700:                          # with room, as much as ever
+                    self.assertEqual(lines[2].index("\u2026"), 33)
+
+
+class StarTests(WindowTest):
+    """The watchlist star is drawn, like the out-of-stock mark, and the whole of
+    its cell takes the click."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ids = [self.product(f"Kartelë grafike MSI GeForce RTX 5070 {i}", "gpu", 700.0 + i)
+                    for i in range(4)]
+        self.db.set_watched(self.ids[2], True)
+        self.main = self.window()
+        self.main.show_view("gpu")
+        self.view = self.main._views["gpu"]
+        for _ in range(4):
+            self.app.processEvents()
+
+    @staticmethod
+    def stamp(scale: float, filled: bool, offset: float = 0.0) -> dict:
+        """Its ink, as {(x, y): alpha} from the ink's own top-left corner."""
+        from PySide6.QtGui import QImage, QPainter
+        from nandtrack.ui.widgets import paint_star
+        image = QImage(round(40 * scale), round(40 * scale), QImage.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(scale)
+        image.fill(0)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.translate(offset, offset / 3)
+        paint_star(painter, 5.3, 17.7, "#E8C547", filled)
+        painter.end()
+        ink = {(x, y): image.pixel(x, y) >> 24 for y in range(image.height())
+               for x in range(image.width()) if image.pixel(x, y) >> 24}
+        left, top = min(x for x, _ in ink), min(y for _, y in ink)
+        return {(x - left, y - top): a for (x, y), a in ink.items()}
+
+    def test_filled_and_hollow_differ_in_the_middle_and_only_there(self) -> None:
+        for scale in (1.0, 1.25, 1.5, 2.0):
+            with self.subTest(scale=scale):
+                full, hollow = self.stamp(scale, True), self.stamp(scale, False)
+                across = max(x for x, _ in full) + 1
+                self.assertGreaterEqual(across, round(15 * scale))
+                self.assertEqual(across, max(x for x, _ in hollow) + 1)     # the same outline
+                self.assertEqual(max(y for _, y in full), max(y for _, y in hollow))
+                solid = sum(a >= 250 for a in full.values())
+                gap = sum(hollow.get(at, 0) < 40 for at, a in full.items() if a >= 250)
+                self.assertGreater(gap / solid, 0.2, "the hollow one is open inside")
+                for offset in (0.17, 0.5, 3.33):                            # never resampled
+                    self.assertEqual(self.stamp(scale, True, offset), full)
+                    self.assertEqual(self.stamp(scale, False, offset), hollow)
+
+    def test_the_whole_cell_takes_the_click(self) -> None:
+        from PySide6.QtTest import QTest
+        table = self.view.table
+        cell = table.visualRect(self.view.model.index(1, 0))
+        self.assertGreaterEqual(cell.width(), 30)
+        self.assertGreaterEqual(cell.height(), 30)
+        for corner in (cell.topLeft(), cell.topRight(), cell.bottomLeft(), cell.bottomRight(),
+                       cell.center()):
+            before = {s.id for s in self.view.model.rows if s.watched}
+            QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, corner)
+            after = {s.id for s in self.view.model.rows if s.watched}
+            self.assertEqual(len(before ^ after), 1, corner)
+
+    def test_each_row_shows_its_state_in_both_themes_selected_or_not(self) -> None:
+        from PySide6.QtGui import QColor
+        for theme in ("dark", "light"):
+            self.main.apply_theme(theme)
+            for picked in ([], self.ids):
+                self.view.table.clearSelection()
+                if picked:
+                    self.view._select_ids(picked)
+                for _ in range(4):
+                    self.app.processEvents()
+                image = self.view.table.viewport().grab().toImage()
+                for row, stat in enumerate(self.view.model.rows):
+                    index = self.view.model.index(row, 0)
+                    middle = self.view.table.visualRect(index).center()
+                    ink = QColor(index.data(Qt.ForegroundRole).color())
+                    inked = image.pixelColor(middle).rgb() == ink.rgb()
+                    self.assertEqual(inked, stat.watched, (theme, bool(picked), stat.name))
+
+    def test_its_colours_stand_out_on_every_row(self) -> None:
+        from nandtrack.ui.theme import palette
+
+        def light(colour) -> float:
+            parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            r, g, b = [p / 12.92 if p <= 0.03928 else ((p + 0.055) / 1.055) ** 2.4 for p in parts]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+        for theme in ("dark", "light"):
+            self.settings.theme = theme
+            for stat in self.view.model.rows:
+                ink = self.view.model._ink(stat, 0)
+                for ground in ("panel", "panel_hi", "select"):
+                    low, high = sorted((light(ink), light(palette(theme)[ground])))
+                    self.assertGreaterEqual((high + 0.05) / (low + 0.05), 3.0,
+                                            (theme, ground, stat.watched))
+
+    def test_the_followed_come_first_and_a_screen_reader_hears_which(self) -> None:
+        rows = self.view.model.rows
+        self.assertEqual([s.watched for s in rows], [True, False, False, False])
+        self.assertEqual([self.view.model.index(r, 0).data(Qt.AccessibleTextRole)
+                          for r in (0, 1)], ["On your watchlist", "Not on your watchlist"])
+
+
 class ChartGestureTests(WindowTest):
     """Double-click fits everything back into view, on every chart; right-click
     says so. pyqtgraph's "A" button is gone. At the smallest window."""
@@ -1816,6 +2025,30 @@ class KeyboardFocusTests(WindowTest):
         view.table.setFocus(Qt.MouseFocusReason)
         self.press(Qt.Key_Down)
         self.assertEqual(view.table.currentIndex().row(), row + 1)
+
+    def test_no_column_outlines_a_clicked_cell(self) -> None:
+        """Columns with a delegate of their own (the star, the price) included."""
+        import numpy as np
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QTableView
+        from nandtrack.ui.focus import Cells
+        for table in self.main.findChildren(QTableView):
+            for column in range(table.model().columnCount()):
+                delegate = table.itemDelegateForColumn(column) or table.itemDelegate()
+                self.assertIsInstance(delegate, Cells, f"{table} column {column}")
+        self.main.show_view("gpu")
+        table = self.main._views["gpu"].table
+        self.main.resize(1900, 800)
+        self.settle()
+        for column in range(1, table.model().columnCount()):        # a click on 0 stars it
+            where = table.visualRect(table.model().index(1, column)).center()
+            QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, where)
+            self.settle()
+            self.assertEqual(table.currentIndex().column(), column)
+            focused = self.pixels(table.viewport())
+            table.clearFocus()
+            self.settle()
+            self.assertTrue(np.array_equal(focused, self.pixels(table.viewport())), column)
 
     def test_by_key_the_current_cell_is_outlined(self) -> None:
         import numpy as np

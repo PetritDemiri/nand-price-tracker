@@ -40,7 +40,7 @@ def focus_by_tab(root: QWidget) -> None:
         area.setFocusPolicy(Qt.ClickFocus)
     for table in root.findChildren(QTableView):
         table.setTabKeyNavigation(False)            # or Tab goes round its cells for ever
-        table.setItemDelegate(_Cells(table))
+        table.setItemDelegate(Cells(table))
 
 
 def _stop_if_selected(button: QAbstractButton, selected: bool) -> None:
@@ -49,8 +49,9 @@ def _stop_if_selected(button: QAbstractButton, selected: bool) -> None:
     button.setFocusPolicy(Qt.TabFocus if selected else Qt.NoFocus)
 
 
-class _Cells(QStyledItemDelegate):
-    """Outlines a table's current cell only while the keyboard is in use."""
+class Cells(QStyledItemDelegate):
+    """Outlines a table's current cell only while the keyboard is in use. A column
+    with a delegate of its own builds on this one, or it would lose that."""
 
     def initStyleOption(self, option, index) -> None:  # noqa: N802
         super().initStyleOption(option, index)
