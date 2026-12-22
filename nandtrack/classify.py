@@ -233,9 +233,9 @@ def classify(name: str, rules: Classifier) -> Classification:
 _KIT = re.compile(r"\b(\d{1,2})\s?x\s?(\d{1,3})\s?gb?\b", re.I)
 _GB = re.compile(r"(?<![\w.,])(\d{1,5}(?:[.,]\d{1,2})?)\s?(tb|gb|g)(?![\w])", re.I)
 _DDR = re.compile(r"\bddr\s?([2-5])\b", re.I)
-# The generation a speed implies when no DDR is named - 1600 DDR3, 3200/3600
+# The generation a speed implies when no DDR is named - 1600 DDR3, 2666/3200/3600
 # DDR4, 5600 and up DDR5 - as the rules use it. Generation only, never the form.
-_SPEED_GEN = re.compile(r"\b(?:(1600)|(3200|3600)|(5[6-9]\d\d|[6-9]\d{3}|1[0-2]\d{3}))(?:\s?(?:mhz|mt/?s|hz))?\b(?!\s?(?:mah|wh|rpm|gb|tb|mb|w|v)\b)", re.I)
+_SPEED_GEN = re.compile(r"\b(?:(1600)|(2666|3200|3600)|(5[6-9]\d\d|[6-9]\d{3}|1[0-2]\d{3}))(?:\s?(?:mhz|mt/?s|hz))?\b(?!\s?(?:mah|wh|rpm|gb|tb|mb|w|v)\b)", re.I)
 _RAM_SPEED = re.compile(r"\b(\d{4,5})\s?(?:mhz|mt/s)|\bddr[45]-(\d{4,5})\b", re.I)
 _CL = re.compile(r"\bcl\s?(\d{2})\b", re.I)
 _SODIMM = re.compile(r"\bc?so[\s-]?dimm\b|\blaptop", re.I)

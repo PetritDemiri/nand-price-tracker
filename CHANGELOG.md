@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **An SSD quoting more than 600 MB/s is placed as NVMe**, since SATA III can't
+  go faster. Foleja names many drives only by speed ("SSD Lexar NM620, 1 TB,
+  M.2, 3300 MB/s"); they no longer wait for review. A name saying SATA and a
+  faster speed goes to review. SAS drives pass 600 MB/s too, so their line
+  rates (12, 22.5 and 24 Gbit/s) now mark them as SAS, set aside as before.
+- **2666 MHz names DDR4**, like 3200: DDR5 has no such grade. As with every
+  speed, it gives the generation only; desktop or laptop still has to be said.
+
 ## v2.3.2
 
 Charts fit closely on a double-click, and the dashboard saves and exports its chart.

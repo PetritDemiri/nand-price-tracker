@@ -474,8 +474,9 @@ class SeparatorTests(unittest.TestCase):
 
 
 class SpeedGenerationTests(unittest.TestCase):
-    """A speed names the generation when the name doesn't (1600 DDR3, 3200/3600
-    DDR4, 5600+ DDR5) - and never decides desktop or laptop (2026-12-18)."""
+    """A speed names the generation when the name doesn't (1600 DDR3, 2666/3200/3600
+    DDR4, 5600+ DDR5) - and never decides desktop or laptop (2026-12-18). 2666 since
+    2026-12-22: DDR5 has no such grade."""
 
     def test_speed_gives_the_generation_with_a_stated_form(self) -> None:
         for name, category, spec in (
@@ -483,7 +484,11 @@ class SpeedGenerationTests(unittest.TestCase):
                 ("Memorie RAM desktop Kingston 16GB 5600MHz", "ram", "DDR5-5600"),
                 ("Memorie operative Patriot Signature Line CORE për laptop, 16GB, 5600 MT/s",
                  "ram_sodimm", "DDR5-5600"),
-                ("Memorie RAM Kingston 16GB, SO DIMM, 3600MHz", "ram_sodimm", "DDR4-3600")):
+                ("Memorie RAM Kingston 16GB, SO DIMM, 3600MHz", "ram_sodimm", "DDR4-3600"),
+                # Foleja, 2026-12-18: the name had only the speed for its generation.
+                ("RAM memorje Teamgroup Team Elite 8GB 2666MHz SODIMM", "ram_sodimm",
+                 "DDR4-2666"),
+                ("Memorie RAM Kingston 16GB, DIMM, 2666 MHz", "ram", "DDR4-2666")):
             with self.subTest(name=name):
                 self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, category))
                 self.assertEqual(C.attributes(name, category).interface, spec)
@@ -491,7 +496,9 @@ class SpeedGenerationTests(unittest.TestCase):
     def test_speed_never_makes_it_desktop(self) -> None:
         # Fury Impact is a laptop line whose names never say so.
         for name in ("Memorie RAM Kingston Fury Impact, 16GB, 3200 MHz, e zezë",
-                     "Memorie operative Klevv Bolt X, 8GB, 3600"):
+                     "Memorie operative Klevv Bolt X, 8GB, 3600",
+                     # A 288-pin desktop DIMM by its page; the name says neither.
+                     "RAM Memorje Innovation IT 2666 16GB CL19-19-19 1.20V LD 8-Chip"):
             with self.subTest(name=name):
                 result = C.classify(name)
                 self.assertEqual(result.status, UNCLASSIFIED)
@@ -517,6 +524,48 @@ class NvmeInModelCodeTests(unittest.TestCase):
         name = "SSD Gigabyte G3NVME512G, M.2, 512GB"
         self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, "nvme_ssd"))
         self.assertEqual(C.attributes(name, "nvme_ssd").interface, "PCIe")
+
+
+class SataCeilingTests(unittest.TestCase):
+    """SATA III tops out near 600 MB/s, so an SSD quoting more is NVMe - unless it
+    is SAS, which passes 600 MB/s too and is set aside first (2026-12-22)."""
+
+    def test_a_speed_past_sata_is_nvme(self) -> None:
+        # Real Foleja names: no NVMe or PCIe in them, only the speed.
+        for name in ("SSD Western Digital Blue SN5000, 2 TB, M.2, 5150 MB/s",
+                     "SSD Lexar NM620, 1 TB, M.2, 3300 MB/s",
+                     "SSD Intenso 3835460, 1 TB, M.2, 2100 MB/s",
+                     "SSD Kingston KC3000, 2.05 TB, M.2, 7000 MB/s",
+                     "SSD Samsung 990 PRO, 2 TB, M.2, 7,450 MB/s",
+                     "SSD Foo, 1 TB, M.2, 601MB/s"):
+            with self.subTest(name=name):
+                self.assertEqual(C.classify(name), classify.Classification(CLASSIFIED, "nvme_ssd"))
+
+    def test_a_speed_sata_can_reach_settles_nothing(self) -> None:
+        for name in ('SSD Samsung 870 EVO, 4 TB, 2.5", 560 MB/s, 6 Gbit/s, e zezë',
+                     "SSD Foo, 1 TB, M.2, 600 MB/s",
+                     'SSD Foo, 1 TB, 2.5", 6 Gb/s'):              # a line rate, not a speed
+            with self.subTest(name=name):
+                result = C.classify(name)
+                self.assertEqual(result.status, UNCLASSIFIED)
+                self.assertIn("doesn't settle which", result.reason)
+
+    def test_sata_and_a_speed_past_it_is_for_a_reviewer(self) -> None:
+        result = C.classify('SSD Foo SATA III, 1 TB, 2.5", 1050 MB/s')
+        self.assertEqual(result.status, UNCLASSIFIED)
+        self.assertIn("a speed above SATA's 600 MB/s", result.reason)
+
+    def test_sas_is_set_aside_before_the_speed_is_asked(self) -> None:
+        for name in ('SSD Samsung PM1653, 1.92 TB, 2.5", 4200 MB/s, 24 Gbit/s',
+                     'SSD i brendshëm KIOXIA PM7-V, 1.6TB, 2.5", SAS4 22.5Gb/s, SED, argjendtë',
+                     'Disk SSD Foo, 960GB, 2.5", 1100 MB/s, 12 Gbit/s',
+                     'SSD Samsung PM1643a, 3.84 TB, 2.5"'):
+            with self.subTest(name=name):
+                self.assertEqual(C.classify(name).status, IGNORED)
+
+    def test_an_external_drive_stays_out(self) -> None:
+        result = C.classify("SSD i jashtëm Samsung T7, 1 TB, USB 3.2, 1050 MB/s")
+        self.assertEqual(result.status, IGNORED)
 
 
 class ServerPartNumberTests(unittest.TestCase):
