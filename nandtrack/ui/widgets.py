@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import Callable, Iterable, List, Optional, Sequence
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
+from functools import lru_cache
+
+from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
+                           QPen, QPixmap)
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QPushButton,
                                QSizePolicy, QTableView, QVBoxLayout, QWidget)
 
@@ -29,6 +32,71 @@ def format_change(value: Optional[float], decimals: int = 1) -> str:
         return "\u2014"
     sign = "+" if value > 0 else ("\u2212" if value < 0 else "")
     return f"{sign}{abs(value):.{decimals}f}%"
+
+
+def open_shop_page(url: str) -> bool:
+    """The product's page at its shop, in the browser. False when there is none."""
+    if not url:
+        return False
+    return bool(QDesktopServices.openUrl(QUrl(url)))
+
+
+# -- the out-of-stock mark --------------------------------------------------
+# Drawn, not typed. The character it was (U+2298) is in neither Segoe UI nor the
+# number font, so Windows borrowed MS UI Gothic's: a 6-pixel ring with a
+# one-pixel stroke and the slash inside it, in a dim grey - no telling what it
+# was. Drawn in the screen's own pixels it is the same at any scaling.
+STOCK_MARK_SIZE = 12                     # logical pixels, a little over a digit's height
+
+
+@lru_cache(maxsize=32)
+def _stock_mark(rgba: int, pixels: int) -> QPixmap:
+    """The ring and slash at `pixels` square, drawn in those pixels."""
+    image = QPixmap(pixels, pixels)
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    stroke = max(2, round(pixels / 6))   # 12 px: 2, 18 px (150%): 3, 24 px: 4
+    pen = QPen(QColor.fromRgba(rgba))
+    pen.setWidthF(stroke)
+    pen.setCapStyle(Qt.FlatCap)
+    painter.setPen(pen)
+    centre = pixels / 2
+    radius = centre - stroke / 2         # the ring's outer edge on the square's edge
+    painter.drawEllipse(QPointF(centre, centre), radius, radius)
+    reach = radius * 0.7071              # the slash ends on the ring, lower left to upper right
+    painter.drawLine(QPointF(centre - reach, centre + reach),
+                     QPointF(centre + reach, centre - reach))
+    painter.end()
+    return image
+
+
+def paint_stock_mark(painter: QPainter, left: float, centre_y: float, colour,
+                     size: int = STOCK_MARK_SIZE) -> None:
+    """The mark, `size` logical pixels square, its left edge at `left`, centred on
+    `centre_y`, drawn at the device's resolution. A pixmap of the device's own
+    ratio is put on whole pixels as it is (measured at 100-200% with smooth
+    scaling on), so it is never resampled."""
+    scale = painter.deviceTransform().m11() or 1.0
+    pixels = max(9, round(size * scale))
+    image = QPixmap(_stock_mark(QColor(colour).rgba(), pixels))
+    image.setDevicePixelRatio(scale)
+    painter.drawPixmap(QPointF(left, centre_y - pixels / scale / 2), image)
+
+
+class StockMark(QWidget):
+    """The mark on its own, for a legend: in the ink of the label beside it."""
+
+    def __init__(self, ink_of: QWidget, parent=None) -> None:
+        super().__init__(parent)
+        self._ink_of = ink_of
+        self.setFixedSize(STOCK_MARK_SIZE + 2, STOCK_MARK_SIZE + 4)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        paint_stock_mark(painter, 1, self.height() / 2,
+                         self._ink_of.palette().color(QPalette.WindowText))
+        painter.end()
 
 
 def at_shop(price: str, shop: str) -> str:

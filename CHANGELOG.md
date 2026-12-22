@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Open shop page in the categories, the watchlist and the dashboard's movers**,
+  as the review list has it: a button for the one product selected, and in the
+  categories and the watchlist a double-click on its row (not on the star). On
+  the dashboard a double-click still opens the product in its category.
+- **The out-of-stock mark is drawn, sharp at any display scaling.** It was a
+  character (⊘) that neither of the app's fonts has, so Windows borrowed a
+  Japanese font's: a 6-pixel ring with a one-pixel line, unreadable in grey.
+  It is now a 12-pixel ring and slash drawn in the screen's own pixels, with
+  its own line in the table's key.
 - **An SSD quoting more than 600 MB/s is placed as NVMe**, since SATA III can't
   go faster. Foleja names many drives only by speed ("SSD Lexar NM620, 1 TB,
   M.2, 3300 MB/s"); they no longer wait for review. A name saying SATA and a

@@ -24,6 +24,7 @@ from ..market import LAST_REPORTED, MODEL_OF
 from .charts import PriceChart, Series
 from .theme import change_colour, palette
 from .widgets import (CategoryCard, NoteLabel, StatBlock, ToggleButton, at_shop, format_change,
+                      open_shop_page,
                       num_font)
 
 
@@ -321,7 +322,20 @@ class Dashboard(QWidget):
         title = QLabel("Moved most this week")
         title.setObjectName("Heading")
         title.setStyleSheet("font-size:15px;")
-        layout.addWidget(title)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(title)
+        head.addStretch(1)
+        # As in the review list and the categories. Double-click still opens the
+        # product in its category, as it always has.
+        self.mover_page_btn = QPushButton("Open shop page")
+        self.mover_page_btn.setObjectName("Ghost")
+        self.mover_page_btn.setToolTip("The selected product's page at its shop, in your "
+                                       "browser. Double-click a row to see it in its category.")
+        self.mover_page_btn.setEnabled(False)
+        self.mover_page_btn.clicked.connect(self._open_mover_page)
+        head.addWidget(self.mover_page_btn)
+        layout.addLayout(head)
 
         self.movers = QTableWidget(0, 3)
         self.movers.setHorizontalHeaderLabels(["Product", "Now", "7 days"])
@@ -335,6 +349,7 @@ class Dashboard(QWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.movers.cellDoubleClicked.connect(self._on_mover_activated)
+        self.movers.itemSelectionChanged.connect(self._sync_mover_page)
         layout.addWidget(self.movers, 1)
 
         self.movers_empty = QLabel("Nothing to compare yet: a product\u2019s 7-day change "
@@ -603,6 +618,22 @@ class Dashboard(QWidget):
         else:
             self.watch_note.setText("Nothing on your watchlist yet. Star a product in any "
                                     "category view to follow it here.")
+
+    def _selected_mover(self):
+        rows = {i.row() for i in self.movers.selectedIndexes()}
+        item = self.movers.item(rows.pop(), 0) if len(rows) == 1 else None
+        return int(item.data(Qt.UserRole)) if item else None
+
+    def _mover_url(self) -> str:
+        pid = self._selected_mover()
+        row = self.db.product(pid) if pid is not None else None
+        return (row["url"] or "") if row else ""
+
+    def _sync_mover_page(self) -> None:
+        self.mover_page_btn.setEnabled(bool(self._mover_url()))
+
+    def _open_mover_page(self) -> None:
+        open_shop_page(self._mover_url())
 
     def _on_mover_activated(self, row: int, _column: int) -> None:
         item = self.movers.item(row, 0)

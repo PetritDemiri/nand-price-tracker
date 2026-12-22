@@ -8,12 +8,13 @@ from functools import cmp_to_key
 from typing import Iterable, List, Optional
 
 from PySide6.QtCore import (QAbstractTableModel, QCollator, QEvent, QItemSelection,
-                            QItemSelectionModel, QModelIndex, Qt, QTimer, Signal)
-from PySide6.QtGui import QBrush, QColor, QFont
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QMenu,
-                               QFrame,
+                            QItemSelectionModel, QModelIndex, QSize, Qt, QTimer, Signal)
+from PySide6.QtGui import QBrush, QColor, QFont, QPalette
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
+                               QMenu, QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QMessageBox, QPushButton, QSplitter,
+                               QLineEdit, QMessageBox, QPushButton, QSplitter, QStyle,
+                               QStyledItemDelegate, QStyleOptionViewItem,
                                QTableView, QVBoxLayout, QWidget, QFileDialog)
 
 from .. import analytics, classify, review, scrape
@@ -23,12 +24,14 @@ from ..paths import exports_dir
 from .add_product import AddProductDialog
 from .charts import SERIES_COLOURS, PriceChart, Series
 from .theme import change_colour
-from .widgets import at_shop, fit_columns, format_change, num_font
+from .widgets import (STOCK_MARK_SIZE, StockMark, at_shop, fit_columns, format_change,
+                      num_font, open_shop_page, paint_stock_mark)
 
 STAR_ON = "\u2605"
 STAR_OFF = "\u2606"
-OUT_OF_STOCK_MARK = "\u2298"          # circled slash, matches the chart's hollow marker
 DIM_INK = "#8996A8"
+OUT_OF_STOCK_ROLE = Qt.UserRole + 2      # the price cell: out of stock at the last check
+PRICE_COLUMN = 4
 
 COLUMNS = ["", "Product", "Shop", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
 NAME_MIN_WIDTH = 180
@@ -185,6 +188,15 @@ class CategoryView(QWidget):
         self.remove_btn.setEnabled(False)
         self.remove_btn.clicked.connect(self._remove_product)
         actions.addWidget(self.remove_btn)
+
+        # As in the review list: the shop's own page, for the one product selected.
+        self.open_btn = QPushButton("Open shop page")
+        self.open_btn.setObjectName("Ghost")
+        self.open_btn.setToolTip("The selected product's page at its shop, in your browser "
+                                 "(or double-click its row)")
+        self.open_btn.setEnabled(False)
+        self.open_btn.clicked.connect(self._open_page)
+        actions.addWidget(self.open_btn)
         if self.category is None:
             self.watch_only.setChecked(True)
             self.watch_only.setVisible(False)
@@ -209,6 +221,8 @@ class CategoryView(QWidget):
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.selectionModel().selectionChanged.connect(self._on_selection)
         self.table.clicked.connect(self._on_cell_clicked)
+        self.table.doubleClicked.connect(self._on_double_click)
+        self.table.setItemDelegateForColumn(PRICE_COLUMN, PriceDelegate(self.table))
 
         # The numbers are sized when the table is filled (fit_columns), and the
         # names get the room they leave (_fit_name_column).
@@ -219,12 +233,21 @@ class CategoryView(QWidget):
         self.table.viewport().installEventFilter(self)
         layout.addWidget(self.table, 1)
 
-        hint = QLabel("Select several rows to overlay them. The star follows a product "
-                      "on the dashboard. \u2298 marks a price that was out of stock at "
-                      "the last check; greyed italic, a product the shop no longer lists.")
+        hint = QLabel("Select several rows to overlay them; double-click one for its shop "
+                      "page. The star follows a product on the dashboard. Greyed italic: a "
+                      "product the shop no longer lists.")
         hint.setObjectName("CardFoot")
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        legend = QHBoxLayout()
+        legend.setContentsMargins(0, 0, 0, 0)
+        legend.setSpacing(5)
+        words = QLabel("a price that was out of stock at the last check")
+        words.setObjectName("CardFoot")
+        self.stock_legend = StockMark(words)
+        legend.addWidget(self.stock_legend)
+        legend.addWidget(words, 1)
+        layout.addLayout(legend)
         return wrapper
 
     def _build_chart_panel(self) -> QWidget:
@@ -504,6 +527,20 @@ class CategoryView(QWidget):
         custom = [pid for pid in ids if pid in self._custom_ids]
         self.remove_btn.setEnabled(len(ids) == 1 and len(custom) == 1)
         self.move_btn.setEnabled(bool(ids))
+        self.open_btn.setEnabled(len(ids) == 1 and bool(self._url(ids[0])))
+
+    def _url(self, product_id: int) -> str:
+        row = self.db.product(product_id)
+        return (row["url"] or "") if row else ""
+
+    def _open_page(self) -> None:
+        ids = self._selected_ids()
+        if len(ids) == 1:
+            open_shop_page(self._url(ids[0]))
+
+    def _on_double_click(self, index: QModelIndex) -> None:
+        if index.column() != 0:                  # the star's column toggles the star
+            open_shop_page(self._url(self.model.rows[index.row()].id))
 
     def _show_move_menu(self) -> None:
         menu = QMenu(self)
@@ -626,6 +663,37 @@ class CategoryView(QWidget):
         self.table.viewport().update()
 
 
+class PriceDelegate(QStyledItemDelegate):
+    """The price cell, with the out-of-stock mark drawn just left of the price,
+    in the price's own ink. Room for the mark is kept in every row, so a column
+    sized to its longest price never cuts one off for want of it."""
+
+    GAP = 4
+
+    def sizeHint(self, option, index) -> QSize:  # noqa: N802
+        hint = super().sizeHint(option, index)
+        return QSize(hint.width() + STOCK_MARK_SIZE + self.GAP,
+                     max(hint.height(), STOCK_MARK_SIZE + 2))
+
+    def paint(self, painter, option, index) -> None:
+        super().paint(painter, option, index)
+        if not index.data(OUT_OF_STOCK_ROLE):
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        widget = opt.widget
+        style = widget.style() if widget else QApplication.style()
+        text = style.subElementRect(QStyle.SE_ItemViewItemText, opt, widget)
+        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, widget) + 1
+        price_left = text.right() + 1 - margin - opt.fontMetrics.horizontalAdvance(opt.text)
+        ink = opt.palette.color(QPalette.HighlightedText if opt.state & QStyle.State_Selected
+                                else QPalette.Text)
+        painter.save()
+        paint_stock_mark(painter, price_left - self.GAP - STOCK_MARK_SIZE,
+                         text.top() + text.height() / 2, ink)
+        painter.restore()
+
+
 class ProductModel(QAbstractTableModel):
     """The table's rows. A cell is worked out when it is drawn, so 2,000 products
     cost what the twenty on screen do; as 15,000 ready-made items they took over
@@ -653,10 +721,10 @@ class ProductModel(QAbstractTableModel):
             return scrape.shop_name(s.shop) or "\u2014"
         if col == 3:
             return capacity_label(s.capacity_gb) if s.capacity_gb else "\u2014"
-        if col == 4:
+        if col == PRICE_COLUMN:
             # Out of stock: kept and shown, never hidden, just not buyable right now.
-            mark = f"{OUT_OF_STOCK_MARK} " if s.in_stock is False else ""
-            return mark + self.settings.money(s.current)
+            # PriceDelegate draws the mark beside it.
+            return self.settings.money(s.current)
         if col == 7:
             return self.settings.money(s.peak)
         return format_change(s.since_first if col == 5 else s.week)
@@ -729,6 +797,8 @@ class ProductModel(QAbstractTableModel):
             return self._tip(s, col)
         if role == Qt.UserRole and col < 2:
             return s.id
+        if role == OUT_OF_STOCK_ROLE and col == PRICE_COLUMN:
+            return s.in_stock is False
         return None
 
     # -- order --------------------------------------------------------------

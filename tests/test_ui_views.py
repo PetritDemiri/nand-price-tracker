@@ -757,6 +757,209 @@ class WindowTest(ViewTest):
 
 
 
+class ShopPageTests(WindowTest):
+    """Open shop page wherever products are listed, as the review list has it:
+    a button for the one product selected, and double-click in the categories
+    and the watchlist. The movers' double-click keeps opening the category."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ids = []
+        today = datetime.now(timezone.utc)           # a 7-day change is judged from now
+        for i in range(3):
+            pid = self.product(f"Kartelë grafike MSI GeForce RTX 5070 {i}", "gpu")
+            self.ids.append(pid)
+            for days, price in ((8, 700.0 + 10 * i), (0, 730.0 + 30 * i)):
+                stamp = iso(today - timedelta(days=days))
+                crawl = self.db.start_crawl("gjirafa50", "daily", stamp, "{}")
+                self.db.insert_prices([(pid, stamp, price, "gjirafa50", True)])
+                self.db.end_crawl(crawl, "done", True, stamp, "{}")
+        self.settings.track("gjirafa50", True)
+        self.db.set_watched(self.ids[1], True)
+        self.main = self.window()
+        self.opened = []
+        patch = mock.patch("nandtrack.ui.widgets.QDesktopServices.openUrl",
+                           side_effect=lambda url: self.opened.append(url.toString()) or True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def url(self, pid: int) -> str:
+        return self.db.product(pid)["url"]
+
+    def view(self, key: str):
+        self.main.show_view(key)
+        self.app.processEvents()
+        return self.main._views[key]
+
+    def double_click(self, view, row: int, col: int) -> None:
+        from PySide6.QtTest import QTest
+        # As a mouse does it: an item view takes a double-click only on the row
+        # it saw pressed, and QTest.mouseDClick sends no press of its own.
+        where = view.table.visualRect(view.model.index(row, col)).center()
+        QTest.mouseClick(view.table.viewport(), Qt.LeftButton, Qt.NoModifier, where)
+        QTest.mouseDClick(view.table.viewport(), Qt.LeftButton, Qt.NoModifier, where)
+
+    def test_a_category_opens_the_selected_products_page(self) -> None:
+        view = self.view("gpu")
+        view._select_ids([])
+        view.table.clearSelection()
+        self.assertFalse(view.open_btn.isEnabled())
+        view._select_ids([self.ids[2]])
+        self.assertTrue(view.open_btn.isEnabled())
+        view.open_btn.click()
+        self.assertEqual(self.opened, [self.url(self.ids[2])])
+        view._select_ids(self.ids[:2])                   # several: which one?
+        self.assertFalse(view.open_btn.isEnabled())
+
+    def test_double_click_opens_it_but_not_on_the_star(self) -> None:
+        view = self.view("gpu")
+        row = next(r for r, s in enumerate(view.model.rows) if s.id == self.ids[0])
+        self.double_click(view, row, 1)
+        self.assertEqual(self.opened, [self.url(self.ids[0])])
+        self.double_click(view, row, 0)                  # the star toggles; no page
+        self.assertEqual(len(self.opened), 1)
+
+    def test_no_page_no_button(self) -> None:
+        self.db.update_discovered(self.ids[0], {"url": ""})
+        view = self.view("gpu")
+        view._select_ids([self.ids[0]])
+        self.assertFalse(view.open_btn.isEnabled())
+        row = next(r for r, s in enumerate(view.model.rows) if s.id == self.ids[0])
+        self.double_click(view, row, 1)
+        self.assertEqual(self.opened, [])
+
+    def test_the_watchlist_opens_it_too(self) -> None:
+        view = self.view("watchlist")
+        self.assertEqual([s.id for s in view.model.rows], [self.ids[1]])
+        view._select_ids([self.ids[1]])
+        view.open_btn.click()
+        self.double_click(view, 0, 2)
+        self.assertEqual(self.opened, [self.url(self.ids[1])] * 2)
+
+    def test_the_movers_open_it_and_double_click_still_shows_the_category(self) -> None:
+        board = self.view("dashboard")
+        self.assertGreater(board.movers.rowCount(), 0)
+        self.assertFalse(board.mover_page_btn.isEnabled())
+        board.movers.selectRow(0)
+        pid = int(board.movers.item(0, 0).data(Qt.UserRole))
+        self.assertTrue(board.mover_page_btn.isEnabled())
+        board.mover_page_btn.click()
+        self.assertEqual(self.opened, [self.url(pid)])
+        shown = []
+        board.open_product.connect(shown.append)
+        board.movers.cellDoubleClicked.emit(0, 0)
+        self.assertEqual((shown, len(self.opened)), ([pid], 1))
+
+
+class StockMarkTests(WindowTest):
+    """The out-of-stock mark is drawn, not a character: neither font has U+2298,
+    and the one Windows borrowed drew a 6-pixel smudge."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ids = [self.product(f"Kartelë grafike MSI GeForce RTX 5070 {i}", "gpu")
+                    for i in range(4)]
+        crawl = self.db.start_crawl("gjirafa50", "daily", iso(NOW), "{}")
+        # Five figures, so that the prices and not the header set the column's width.
+        self.db.insert_prices([(pid, iso(NOW), 12000.0 + i, "gjirafa50", i % 2 == 0)
+                               for i, pid in enumerate(self.ids)])
+        self.db.end_crawl(crawl, "done", True, iso(NOW), "{}")
+        self.settings.track("gjirafa50", True)
+
+    @staticmethod
+    def stamp(scale: float, offset: float):
+        """The mark painted at `offset` on an image of `scale`: its ink, as
+        (x, y, rgba) relative to the top-left of the ink."""
+        from PySide6.QtGui import QImage, QPainter
+        from nandtrack.ui.widgets import paint_stock_mark
+        image = QImage(round(40 * scale), round(40 * scale), QImage.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(scale)
+        image.fill(0)
+        painter = QPainter(image)
+        # Smooth scaling on: then only putting it on whole pixels keeps it sharp.
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.translate(offset, offset / 3)
+        paint_stock_mark(painter, 5.3, 17.7, "#8996A8")
+        painter.end()
+        ink = [(x, y, image.pixel(x, y)) for y in range(image.height())
+               for x in range(image.width()) if image.pixel(x, y) >> 24]
+        left, top = min(p[0] for p in ink), min(p[1] for p in ink)
+        return {(x - left, y - top, c) for x, y, c in ink}
+
+    def test_it_is_put_on_whole_pixels_at_any_scaling(self) -> None:
+        for scale, size in ((1.0, 12), (1.25, 15), (1.5, 18), (2.0, 24)):
+            with self.subTest(scale=scale):
+                first = self.stamp(scale, 0.0)
+                self.assertEqual(max(p[0] for p in first) + 1, size)
+                self.assertEqual(max(p[1] for p in first) + 1, size)
+                for offset in (0.17, 0.5, 0.71, 3.33):
+                    self.assertEqual(self.stamp(scale, offset), first, offset)   # never resampled
+                # The ring's wall, across its middle row: two solid pixels at least,
+                # where the borrowed glyph's was one, half-covered.
+                solid = sorted(x for x, y, c in first if y == size // 2 and (c >> 24) >= 200)
+                self.assertGreaterEqual(len([x for x in solid if x < size // 3]), 2)
+
+    def test_the_price_is_text_and_the_mark_is_drawn_beside_it(self) -> None:
+        from PySide6.QtGui import QFontMetrics
+        from nandtrack.ui.category import OUT_OF_STOCK_ROLE, PRICE_COLUMN
+        from nandtrack.ui.widgets import num_font
+        main = self.window()
+        main.resize(1700, 700)
+        main.show_view("gpu")
+        view = main._views["gpu"]
+        view.table.clearSelection()
+        for _ in range(4):
+            self.app.processEvents()
+        image = view.table.viewport().grab().toImage()
+        x0 = view.table.columnViewportPosition(PRICE_COLUMN)
+        for row, stat in enumerate(view.model.rows):
+            index = view.model.index(row, PRICE_COLUMN)
+            self.assertNotIn("\u2298", index.data())
+            self.assertEqual(index.data(OUT_OF_STOCK_ROLE), stat.in_stock is False)
+            rect = view.table.visualRect(index)
+            width = QFontMetrics(num_font(10)).horizontalAdvance(index.data())
+            room = view.table.columnWidth(PRICE_COLUMN)
+            back = image.pixelColor(x0 + 1, rect.center().y())
+            # left of the price, where the mark goes
+            strip = [image.pixelColor(x, y) for y in range(rect.top() + 2, rect.bottom() - 1)
+                     for x in range(x0 + 2, x0 + room - width - 12)]
+            inked = sum(c != back for c in strip)
+            if stat.in_stock is False:
+                self.assertGreater(inked, 20, stat.name)
+            else:
+                self.assertEqual(inked, 0, stat.name)
+
+    def test_a_column_sized_to_its_prices_has_room_for_the_mark(self) -> None:
+        from nandtrack.ui.category import PRICE_COLUMN, PriceDelegate
+        from nandtrack.ui.widgets import STOCK_MARK_SIZE
+        main = self.window()
+        main.show_view("gpu")
+        view = main._views["gpu"]
+        from PySide6.QtWidgets import QStyledItemDelegate
+        ours = view.table.itemDelegateForColumn(PRICE_COLUMN)
+        plain = QStyledItemDelegate(view.table)          # what the price alone needs
+        view.table.setItemDelegateForColumn(PRICE_COLUMN, plain)
+        alone = max(view.table.sizeHintForIndex(view.model.index(r, PRICE_COLUMN)).width()
+                    for r in range(view.model.rowCount()))
+        view.table.setItemDelegateForColumn(PRICE_COLUMN, ours)
+        self.assertGreaterEqual(view.table.columnWidth(PRICE_COLUMN),
+                                alone + STOCK_MARK_SIZE + PriceDelegate.GAP)
+
+    def test_the_legend_draws_it_in_the_labels_ink(self) -> None:
+        from PySide6.QtGui import QPalette
+        main = self.window()
+        main.show_view("gpu")
+        legend = main._views["gpu"].stock_legend
+        for theme in ("dark", "light"):
+            main.apply_theme(theme)
+            self.app.processEvents()
+            ink = legend._ink_of.palette().color(QPalette.WindowText)
+            image = legend.grab().toImage()
+            colours = {image.pixelColor(x, y).rgb() for y in range(image.height())
+                       for x in range(image.width())}
+            self.assertIn(ink.rgb(), colours, theme)
+
+
 class ChartGestureTests(WindowTest):
     """Double-click fits everything back into view, on every chart; right-click
     says so. pyqtgraph's "A" button is gone. At the smallest window."""
