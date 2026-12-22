@@ -215,7 +215,9 @@ class EveryWriteTests(DerivedTest):
     def test_what_changes_no_figure_drops_no_link(self) -> None:
         self.db.set_watched(self.ram[0], True)
         self.db.update_discovered(self.ram[1], {"name": "renamed", "category": "ram"})
-        self.db.count_absences(SHOPS[0], iso(self.clock + timedelta(days=1)), 1)
+        stamp = iso(self.clock + timedelta(days=1))
+        self.db.end_full_crawl(self.db.start_crawl(SHOPS[0], "weekly", stamp, "{}"),
+                               SHOPS[0], stamp, 1, True, stamp, {})
         self.db.insert_prices([(self.ram[2], iso(T0 + timedelta(hours=1)), 1.0, "page", True)])
         self.db.set_meta("last_poll", "now")
         self.assertEqual((self.links(), self.links("gpu")), (6, 6))

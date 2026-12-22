@@ -7,6 +7,7 @@ modelled is ever stored here.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import sqlite3
 import threading
@@ -712,27 +713,22 @@ class Database:
                 (gtin, DELISTED, LISTED, product_id))
             self.conn.commit()
 
-    def count_absences(self, shop: str, stamp: str, delist_after: int
-                       ) -> Tuple[int, List[int]]:
-        """After a crawl that saw everything the shop lists: every listed product
-        of that shop not seen at `stamp` has missed one more crawl, and those that
-        have now missed `delist_after` in a row become delisted. History is kept.
-
-        Returns (products that missed this crawl, ids delisted now).
-        """
-        with self._write_lock:
-            missed = self.conn.execute(
-                "UPDATE products SET missed_crawls = missed_crawls + 1 "
-                "WHERE shop=? AND status=? AND (last_seen IS NULL OR last_seen < ?)",
-                (shop, LISTED, stamp)).rowcount
-            ids = [int(r["id"]) for r in self.conn.execute(
-                "SELECT id FROM products WHERE shop=? AND status=? AND missed_crawls >= ?",
-                (shop, LISTED, delist_after))]
-            if ids:
-                marks = ",".join("?" * len(ids))
-                self.conn.execute(f"UPDATE products SET status=? WHERE id IN ({marks})",
-                                  [DELISTED, *ids])
-            self.conn.commit()
+    def _count_absences(self, shop: str, stamp: str, delist_after: int
+                        ) -> Tuple[int, List[int]]:
+        """Every listed product of that shop not seen at `stamp` has missed one more
+        crawl, and those that have now missed `delist_after` in a row become
+        delisted. History is kept. Not committed: see end_full_crawl."""
+        missed = self.conn.execute(
+            "UPDATE products SET missed_crawls = missed_crawls + 1 "
+            "WHERE shop=? AND status=? AND (last_seen IS NULL OR last_seen < ?)",
+            (shop, LISTED, stamp)).rowcount
+        ids = [int(r["id"]) for r in self.conn.execute(
+            "SELECT id FROM products WHERE shop=? AND status=? AND missed_crawls >= ?",
+            (shop, LISTED, delist_after))]
+        if ids:
+            marks = ",".join("?" * len(ids))
+            self.conn.execute(f"UPDATE products SET status=? WHERE id IN ({marks})",
+                              [DELISTED, *ids])
         return missed, ids
 
     # -- crawls -----------------------------------------------------------
@@ -758,10 +754,31 @@ class Database:
     def end_crawl(self, crawl_id: int, state: str, complete: bool, finished: str,
                   report: str) -> None:
         with self._write_lock:
-            self.conn.execute(
-                "UPDATE crawls SET state=?, complete=?, finished=?, report=?, cursor=NULL "
-                "WHERE id=?", (state, 1 if complete else 0, finished, report, crawl_id))
+            self._close_crawl(crawl_id, state, complete, finished, report)
             self.conn.commit()
+
+    def _close_crawl(self, crawl_id: int, state: str, complete: bool, finished: str,
+                     report: str) -> None:
+        self.conn.execute(
+            "UPDATE crawls SET state=?, complete=?, finished=?, report=?, cursor=NULL "
+            "WHERE id=?", (state, 1 if complete else 0, finished, report, crawl_id))
+
+    def end_full_crawl(self, crawl_id: int, shop: str, stamp: str, delist_after: int,
+                       complete: bool, finished: str, report: dict) -> Tuple[int, List[int]]:
+        """Close a crawl that saw everything the shop lists, and count what it missed,
+        in one transaction. Cut off between the two, the crawl would be closed again
+        by the next run and count twice towards delisting. The counts go into
+        `report`. Returns (products that missed this crawl, ids delisted now)."""
+        with self._write_lock:
+            try:
+                missed, ids = self._count_absences(shop, stamp, delist_after)
+                report.update(absent=missed, delisted=len(ids))
+                self._close_crawl(crawl_id, "done", complete, finished, json.dumps(report))
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+        return missed, ids
 
     def crawls(self, shop: str, kind: Optional[str] = None, state: Optional[str] = None,
                limit: int = 50) -> List[sqlite3.Row]:

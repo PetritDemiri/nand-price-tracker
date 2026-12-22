@@ -41,6 +41,9 @@
   connection a check. The two-minute retry also holds when the connection goes
   in the middle of a crawl or a setting is changed meanwhile; both used to put
   the next try off to the next full check.
+- **A power cut can't make one crawl count twice towards delisting.** Counting
+  the products a full crawl missed and closing that crawl are now saved in one
+  step; cut off between the two, the next start counted them again.
 - **Quitting stops the price checker in its own thread.** Its timer was left
   running and freed from another thread, which Qt complained about in the
   console. Quitting while a shop's page did not answer also ended the app with an

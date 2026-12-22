@@ -449,7 +449,48 @@ class InterruptedTests(CrawlTest):
         self.assertEqual(report["requests"], clean.report["requests"])
 
 
+class PowerCut(BaseException):
+    """Nothing in the app catches this, as nothing would."""
+
+
+class CutConnection:
+    """A database connection until the statement that starts with `at`, then
+    nothing: not that statement, no commit, not even a rollback."""
+
+    def __init__(self, real, at: str) -> None:
+        self.real, self.at, self.dead = real, at, False
+
+    def __getattr__(self, name):
+        if self.dead:
+            raise PowerCut
+        return getattr(self.real, name)
+
+    def execute(self, sql, *args):
+        if self.dead or sql.startswith(self.at):
+            self.dead = True
+            raise PowerCut
+        return self.real.execute(sql, *args)
+
+
 class DelistingTests(CrawlTest):
+    def test_a_power_cut_while_closing_a_crawl_counts_it_once(self) -> None:
+        self.weekly()
+        gone = self.drop("101")
+        c = self.crawler()
+        c.start(WEEKLY)
+        real = self.db.conn
+        self.db._local.conn = CutConnection(real, "UPDATE crawls SET state")
+        with self.assertRaises(PowerCut):
+            c.run()                                  # absences counted, the crawl not closed
+        real.close()                                 # what was not committed is gone
+        self.db = Database(str(self.path))
+        state = "SELECT state FROM crawls ORDER BY id DESC LIMIT 1"
+        self.assertEqual(self.db.conn.execute(state).fetchone()[0], "running")
+        result = self.crawler().run()                # the next start closes it
+        self.assertEqual(self.db.conn.execute(state).fetchone()[0], "done")
+        self.assertEqual(self.db.shop_product("gjirafa50", str(gone["id"]))["missed_crawls"], 1)
+        self.assertEqual(result.report["absent"], 1)
+
     def weekly(self, days: int = 7):
         result = self.crawl(WEEKLY)
         self.when += timedelta(days=days)

@@ -458,18 +458,21 @@ class Crawler:
             log.warning("%s: %s crawl %d met %d product(s) on two pages, so as many may "
                         "have been on none - no product's absence counts towards delisting",
                         self.shop, kind, crawl_id, repeats)
-        elif presence:
-            missed, delisted = self.db.count_absences(self.shop, stamp, self.cfg.delist_after)
-            report["absent"], report["delisted"] = missed, len(delisted)
-            if delisted:
-                log.info("%s: %d product(s) delisted after %d complete crawls without them",
-                         self.shop, len(delisted), self.cfg.delist_after)
-        elif full:
+        elif full and not presence:
             report["absent"] = None                       # not counted: incomplete
             log.warning("%s: %s crawl %d did not read every listing in full - no product's "
                         "absence counts towards delisting", self.shop, kind, crawl_id)
         report["seconds"] = round(report.get("seconds", 0) + self._clock() - save.mark, 1)
-        self.db.end_crawl(crawl_id, "done", complete, iso(self._now()), json.dumps(report))
+        if presence and not repeats:
+            _, delisted = self.db.end_full_crawl(
+                crawl_id, self.shop, stamp, self.cfg.delist_after, complete, iso(self._now()),
+                report)
+            if delisted:
+                log.info("%s: %d product(s) delisted after %d complete crawls without them",
+                         self.shop, len(delisted), self.cfg.delist_after)
+        else:
+            self.db.end_crawl(crawl_id, "done", complete, iso(self._now()),
+                              json.dumps(report))
         paused = len(report.get("stops", []))
         log.info("%s: %s crawl %d done - %s; %d request(s), %.1f MB, %.0f s%s", self.shop,
                  kind, crawl_id, "complete" if complete else "INCOMPLETE",
