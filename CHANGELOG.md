@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v2.4.0
+
+A banner for a lost internet connection, shop pages one click away, and names that
+stay readable when shortened.
 
 - **Open shop page in the categories, the watchlist and the dashboard's movers**,
   as the review list has it: a button for the one product selected, and in the

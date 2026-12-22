@@ -34,7 +34,7 @@ build_exe.bat
 ```
 
 About three minutes later you have `dist\NANDTrack.exe` — one file, roughly
-60 MB, no installer and no Python needed on the machine you copy it to. It
+70 MB, no installer and no Python needed on the machine you copy it to. It
 keeps its database in `%APPDATA%\NANDTrack`, so the exe itself can live on a
 USB stick.
 
@@ -111,19 +111,21 @@ connection yet, it tries again every two minutes, and so it does when the
 connection is lost later on. A day the PC never ran has no prices, though: they
 can't be read afterwards.
 
-Windows tells NANDTrack within seconds when the connection goes. If it stays away
-for ten, a banner across the top says since when, how old the prices on screen
-are, and offers a Retry; everything saved can still be browsed, searched, charted
-and exported. It goes only when the connection is back, and prices are then
-checked at once and an unfinished crawl carried on. The tray icon and its tooltip
-show it too, and if the window is out of sight for five minutes of it there is one
-notification (Settings can switch those off). The log gets one line when the
-connection goes and one when it is back.
+Windows tells NANDTrack within seconds when the connection goes. If it stays
+away for ten, a banner across the top says since when, how old the prices on
+screen are, and offers a Retry; everything saved can still be browsed, searched,
+charted and exported. It goes only when the connection is back, and prices are
+then checked at once and an unfinished crawl carried on. The tray icon and its
+tooltip show it too, and if the window is out of sight for five minutes of it
+there is one notification, which opens the window when clicked (Settings can
+switch notifications off). The log gets one line when the connection goes and
+one when it is back.
 
 Windows can be wrong, and a shop can be down by itself, so before saying anything
 NANDTrack really tries: the front pages of the shops you track, and
 `msftconnecttest.com`, the page Windows uses for its own test. One answer is
-enough. It asks only when a loss is suspected and at each try while offline.
+enough. The app contacts `msftconnecttest.com` only to test whether there is an
+internet connection: when a loss is suspected and at each try while offline.
 
 Every price a crawl records carries the crawl's start time, so any two crawls
 can be compared product by product. At Gjirafa50, a product found by the
@@ -148,8 +150,8 @@ alone**, never by the listing it came from, with rules kept as data in
   server memory and datacentre drives, which are priced on other contracts; NAS
   drives for home and small offices are kept;
 - anything else — a name that looks like RAM but names no DDR generation, an
-  SSD that doesn't say SATA or NVMe, DDR5 that says "ECC" (often just the on-die
-  ECC all DDR5 has) — is **never guessed at**.
+  SSD that doesn't say SATA or NVMe and quotes no speed beyond SATA's, DDR5 that
+  says "ECC" (often just the on-die ECC all DDR5 has) — is **never guessed at**.
   It is kept as *unclassified*, out of every figure, and listed under
   **To review** with the reason.
 
@@ -258,20 +260,25 @@ shop price came in. One card per category: the index's change since it began,
 its 7-day change, a sparkline, and "N listed · M in stock · cheapest X". A chart
 of every category's real index, opening on the period your crawls cover. Once
 two shops have an index, the solid lines are the two combined and a button for
-each shop adds its own as thin lines. Its 3M, 1Y and All views add the modelled curve behind it, as context. The products that
-moved most in the last 7 days. And a mid-range build's memory bill: the
-cheapest in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 at any shop,
-with its 30-day change. Every "cheapest" names the shop.
+each shop adds its own as thin lines. Its 3M, 1Y and All views add the modelled
+curve behind it, as context. The products that moved most in the last 7 days,
+each a double-click from its row in its category or a button from its page at
+the shop. The chart can be saved as a PNG and the real indexes exported as CSV,
+never the dashed context. And a mid-range build's memory bill: the cheapest
+in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 at any shop, with its
+30-day change. Every "cheapest" names the shop.
 
 **Category views** (Desktop RAM, Laptop RAM, Graphics cards, SATA SSDs, NVMe
-SSDs) — a sortable table with the latest price, the change since the product
-was first seen, its 7-day change and its peak. Filter by name, shop, brand, capacity
+SSDs) — a sortable table with the latest price, the change since the product was
+first seen, its 7-day change and its peak. Filter by name, shop, brand, capacity
 and by what the names say: DDR generation for RAM, GPU chip for graphics cards,
 form factor for drives. *No longer listed* shows delisted products too, greyed
 in italic. Select up to ten rows and the chart overlays their prices; switch
 between price and change since the first price, turn on a log scale (kept, for
-every chart), drag to pan, scroll to zoom, hover for the nearest price. Export
-the prices as CSV or save the chart as a PNG.
+every chart), drag to pan, scroll to zoom, double-click to fit everything back
+in, hover for the nearest price. Export the prices as CSV or save the chart as a
+PNG. *Open shop page*, or a double-click on a row, opens the product at its
+shop.
 
 **Watchlist** — the products you starred, same view. A starred product the
 shop no longer lists stays here, marked.
@@ -284,10 +291,10 @@ page.
 currency symbol, notifications, shop discovery, `sources.json`, the market
 index feed, and your armed alerts.
 
-Out of stock: a price that was out of stock at the last check is marked ⊘ in
-the tables, drawn as a hollow marker on the chart, carries a `stock` column in
-CSV exports, and is left out of "cheapest" everywhere. A pre-order counts as
-out of stock.
+Out of stock: a price that was out of stock at the last check is marked in the
+tables with a small ring with a slash through it, drawn as a hollow marker on
+the chart, carries a `stock` column in CSV exports, and is left out of
+"cheapest" everywhere. A pre-order counts as out of stock.
 
 Alerts: select one product, press *Alert me when this moves*, and set a
 percentage; it starts at the default from Settings. It fires a Windows notification when the price moves that far from
@@ -403,7 +410,9 @@ nandtrack/
   logsetup.py           nandtrack.log in %APPDATA%, rotated at 1 MB
   ui/
     theme.py            palette and Qt stylesheet for both themes
-    widgets.py          sparkline, category card, change pill
+    widgets.py          sparkline, category card, change pill, drawn stars and stock mark
+    names.py            shortens long product names so they still differ
+    focus.py            the ring around what the keyboard is on
     charts.py           pyqtgraph chart: overlay, crosshair, log/percent modes
     dashboard.py        the landing view and the first-run panel
     category.py         table + chart, used for all five categories and the watchlist
@@ -428,9 +437,9 @@ that changes a price or a category. They are derived: drop them and the next
 start works them out again from `prices`.
 
 Network failures, unreadable pages, a missing `sources.json` and a read-only
-profile are all handled quietly: the views keep the last real prices, the
-status bar says why there are no new ones, and nothing is made up to fill the
-gap.
+profile are all handled quietly: the views keep the last real prices, the status
+bar, or the banner when there is no internet connection, says why there are no
+new ones, and nothing is made up to fill the gap.
 
 ### Upgrading from v1.2 or earlier
 
