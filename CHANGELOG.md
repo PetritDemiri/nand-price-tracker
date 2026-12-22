@@ -9,6 +9,11 @@
   are as before, and any crawl or check that finds it in stock undoes it. If more
   than 15 % of the products vanish at once, or 30 % of a category, nothing is marked
   and the log says why.
+- **The same at Foleja**, for a product that is no longer in its lists: it kept
+  counting as in stock until it was delisted, a week later. 17 did on 22 December.
+- **The log says after every complete crawl what share of the products in stock went
+  missing**, in all and by category, even when it is far below those limits, so they
+  can be checked against more crawls. Each crawl's report in the database keeps it.
 - **In stock only, in every category.** A tick beside the other filters hides the
   products marked as out of stock at the last check. It works together with the
   search and the other filters, is one choice for all five categories and is kept

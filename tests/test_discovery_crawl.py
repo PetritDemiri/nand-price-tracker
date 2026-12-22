@@ -653,9 +653,13 @@ class SoldOutTests(CrawlTest):
     def test_an_incomplete_crawl_marks_nothing(self) -> None:
         self.sell_out("400")
         self.shop.feeds["per-kompjuter-disk"].clear()
-        result = self.daily()
+        with self.assertLogs("nandtrack.discovery", "INFO") as logs:
+            result = self.daily()
+        self.assertIn("the share of products gone from stock is not known",
+                      "\n".join(logs.output))
         self.assertFalse(result.complete)
         self.assertNotIn("sold_out", result.report)
+        self.assertNotIn("missing", result.report, "a share of half a crawl would mislead")
         self.assertTrue(self.in_stock("400"))
 
     def test_a_crawl_with_a_repeat_marks_nothing(self) -> None:
@@ -785,9 +789,45 @@ class SoldOutTests(CrawlTest):
             "SELECT COUNT(*) FROM index_links").fetchone()[0], links)
         self.assertEqual(points(), before)
 
+    def test_every_complete_crawl_says_what_share_went_missing(self) -> None:
+        def said(kind=DAILY):
+            with self.assertLogs("nandtrack.discovery", "INFO") as logs:
+                result = self.crawl(kind)
+            self.when += timedelta(days=1)
+            lines = [r for r in logs.records if "did not find" in r.getMessage()]
+            self.assertEqual(len(lines), 1)
+            return lines[0].levelname, lines[0].getMessage(), result.report["missing"]
+
+        total = sum(v is True for v in self.db.stock_flags().values())
+        ram_ = self.db.conn.execute("SELECT COUNT(*) FROM products p JOIN price_summary s ON "
+                                    "s.product_id=p.id WHERE category='ram' AND s.in_stock=1"
+                                    ).fetchone()[0]
+        level, line, missing = said()                                # nothing gone
+        self.assertEqual(level, "INFO")
+        self.assertTrue(line.endswith(f"did not find 0 of {total} (0.0%) product(s) that counted "
+                                      "as in stock, 24 h after the last complete crawl"), line)
+        self.assertEqual((missing["products"], missing["of"], missing["hours"]), (0, total, 24.0))
+        self.sell_out("400", "401")                                  # far below the limits
+        level, line, missing = said()
+        self.assertEqual(level, "INFO")
+        self.assertIn(f"did not find 2 of {total} ({2 / total:.1%})", line)
+        self.assertIn(f"- ram 2 of {ram_} ({2 / ram_:.1%}); marked out of stock", line)
+        self.assertEqual(missing["by_category"]["ram"], [2, ram_])
+        self.assertEqual(missing["by_category"]["gpu"][0], 0)
+        self.sell_out(*(str(410 + i) for i in range(16)))            # and above them
+        level, line, missing = said()
+        self.assertEqual(level, "WARNING")
+        self.assertIn(f"did not find 16 of {total - 2} ({16 / (total - 2):.1%})", line)
+        self.assertEqual((missing["products"], missing["of"]), (16, total - 2))
+        self.assertEqual(json.loads(self.db.crawls("gjirafa50")[0]["report"])["missing"], missing,
+                         "kept when the log has moved on")
+        self.assertIn(" weekly crawl ", said(WEEKLY)[1])
+
+    def test_the_first_crawl_of_all_has_nothing_to_compare(self) -> None:
+        report = json.loads(self.db.crawls("gjirafa50")[0]["report"])
+        self.assertEqual((report["missing"]["products"], report["missing"]["hours"]), (0, None))
+
     def test_a_shop_whose_rules_give_no_limit_is_left_as_it_was(self) -> None:
-        from nandtrack import scrape
-        self.assertIsNone(discovery.config(scrape.load_rules("foleja")).max_sold_out)
         rules = json.loads(json.dumps(RULES))
         del rules["discovery"]["max_sold_out"]
         self.sell_out("400")

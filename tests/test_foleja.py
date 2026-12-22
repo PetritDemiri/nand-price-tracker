@@ -200,6 +200,54 @@ class CrawlTests(unittest.TestCase):
         self.assertEqual(self.db.shop_product("foleja", "YLL-5")["status"], DELISTED)
         self.assertEqual(self.db.shop_product("foleja", "YLL-4")["status"], LISTED)
 
+    def in_stock(self, sku: str):
+        return self.db.stock_flags()[self.db.shop_product("foleja", sku)["id"]]
+
+    def test_one_gone_from_the_lists_is_out_of_stock_at_once(self) -> None:
+        self.crawl()
+        pid = self.db.shop_product("foleja", "YLL-5")["id"]
+        del self.items["YLL-5"]
+        with self.assertLogs("nandtrack.discovery", "INFO") as logs:
+            result = self.crawl()
+        self.assertEqual((result.report["sold_out"], result.report["absent"]), (1, 1))
+        self.assertIn("foleja: daily crawl 2 did not find 1 of 4 (25.0%) product(s) that counted "
+                      "as in stock, 24 h after the last complete crawl - gpu 1 of 4 (25.0%); "
+                      "marked out of stock", "\n".join(logs.output))
+        self.assertEqual((self.in_stock("YLL-5"), self.in_stock("YLL-1")), (False, True))
+        row = self.db.shop_product("foleja", "YLL-5")
+        self.assertEqual((row["status"], row["missed_crawls"]), (LISTED, 1),
+                         "one absence, as for any other: selling out adds none")
+        self.assertEqual(self.db.conn.execute("SELECT COUNT(*) FROM prices WHERE product_id=?",
+                                              (pid,)).fetchone()[0], 1, "no price was seen")
+        self.items["YLL-5"] = "in"
+        self.crawl()
+        self.assertTrue(self.in_stock("YLL-5"))
+
+    def test_the_shops_own_word_is_not_a_product_gone_missing(self) -> None:
+        self.crawl()
+        self.items["YLL-5"] = "out"
+        report = self.crawl().report
+        self.assertEqual((report["missing"]["products"], report["sold_out"]), (0, 0))
+        self.assertFalse(self.in_stock("YLL-5"))
+
+    def test_the_limits_are_gjirafa50s(self) -> None:
+        ours, theirs = (discovery.config(scrape.load_rules(s)) for s in ("foleja", "gjirafa50"))
+        self.assertEqual((ours.max_sold_out, ours.max_sold_out_category), (0.15, 0.3))
+        self.assertEqual((theirs.max_sold_out, theirs.max_sold_out_category), (0.15, 0.3))
+
+    def test_too_many_gone_at_once_are_left_as_they_were(self) -> None:
+        self.items = {f"YLL-{i}": "in" for i in range(1, 61)}
+        self.crawl()
+        for i in range(1, 11):                                       # 10 of 60, 17 %: the feed
+            del self.items[f"YLL-{i}"]                               # itself still passes as read
+        with self.assertLogs("nandtrack.discovery", "WARNING") as logs:
+            result = self.crawl()
+        self.assertTrue(result.complete)
+        self.assertIsNone(result.report["sold_out"])
+        self.assertIn("10 of 60 (16.7%)", logs.output[-1])
+        self.assertIn("stock is left as it was", logs.output[-1])
+        self.assertTrue(self.in_stock("YLL-1"))
+
     def test_a_stopped_crawl_carries_on_where_it_was(self) -> None:
         c = self.crawler()
         c.start(DAILY)

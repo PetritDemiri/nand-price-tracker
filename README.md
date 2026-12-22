@@ -139,7 +139,13 @@ written, since none was seen, and it is no step towards delisting. Any later cra
 or check that finds the product in stock undoes it. If more than 15 % of what was in
 stock vanishes at once, or 30 % of one category, the page has changed or the crawl
 went wrong: nothing is marked and the log says so. (Between past crawls one or two
-days apart it was never more than 4.6 %.) Foleja's crawls don't do this yet.
+days apart it was never more than 4.6 %.)
+
+Foleja's lists say of each product whether it is in stock, but one that is taken off
+them says nothing more, so there the same rule applies, with the same limits, to
+what is no longer listed. After every complete crawl of either shop the log says
+what share went missing, in all and by category, however small, and each crawl's
+report in the database keeps it: that is what the limits can be checked against.
 
 Products you starred and the latest crawl did not price have their own product
 page read in between, so the watchlist stays fresh.

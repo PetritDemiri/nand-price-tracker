@@ -49,7 +49,12 @@ so the crawl must be complete, with no repeat on any list, and more missing than
 `max_sold_out` of what was in stock, or `max_sold_out_category` of one category, is
 taken for a changed page or a crawl gone wrong: then nothing is marked, and the log
 says so. No second crawl overrules that, since a changed page would agree with itself;
-the weekly crawl's full pass still sees for itself what is out of stock.
+Gjirafa50's weekly crawl still sees for itself what is out of stock, and Foleja's
+tiles say so every day, which leaves what is gone from its lists to delisting.
+
+How much went missing is in the log and in the report ("missing") after every
+complete crawl, however little: the limits were set on few crawls, and this is what
+they can be checked against. The report stays when the log has moved on.
 
 After `delist_after` counted absences in a row a product is delisted; its
 history stays, and seeing it again lists it again under the same row.
@@ -479,7 +484,7 @@ class Crawler:
             report["absent"] = None                       # not counted: incomplete
             log.warning("%s: %s crawl %d did not read every listing in full - no product's "
                         "absence counts towards delisting", self.shop, kind, crawl_id)
-        gone = self._sold_out(kind, crawl_id, steps, report, stamp) if complete else []
+        gone = self._sold_out(kind, crawl_id, steps, report, stamp, complete)
         report["seconds"] = round(report.get("seconds", 0) + self._clock() - save.mark, 1)
         if presence and not repeats:
             _, delisted = self.db.end_full_crawl(
@@ -500,10 +505,16 @@ class Crawler:
         result.finished, result.complete = True, complete
         return result
 
-    def _sold_out(self, kind: str, crawl_id: int, steps, report: Dict, stamp: str) -> List[int]:
+    def _sold_out(self, kind: str, crawl_id: int, steps, report: Dict, stamp: str,
+                  complete: bool) -> List[int]:
         """The products a complete crawl shows to have sold out: in stock until now,
-        and not found by it. None if it can't be trusted that far; see the docstring."""
+        and not found by it. None if it can't be trusted that far; see the docstring.
+        Says how many went missing either way."""
         if self.cfg.max_sold_out is None:
+            return []
+        if not complete:
+            log.info("%s: %s crawl %d did not read every list in full, so the share of products "
+                     "gone from stock is not known", self.shop, kind, crawl_id)
             return []
         report["sold_out"] = None                          # not applied, until it is
         lists = [report[f"{pass_}/{feed.name}"] for pass_, feed in steps]
@@ -514,13 +525,20 @@ class Crawler:
             if missing and shop_id not in unread:
                 gone.setdefault(category, []).append(pid)
         ids = [pid for some in gone.values() for pid in some]
+        total = sum(had.values())
+        last = next((c for c in self.db.crawls(self.shop, state="done") if c["complete"]), None)
+        hours = (round((parse_iso(stamp) - parse_iso(last["stamp"])).total_seconds() / 3600, 1)
+                 if last else None)
+        report["missing"] = {"products": len(ids), "of": total, "hours": hours,
+                             "by_category": {c: [len(gone.get(c, ())), n]
+                                             for c, n in sorted(had.items())}}
         repeats = sum(entry.get("repeats", 0) for entry in lists)
         why = ""
         if repeats:
             why = f"{repeats} came up on two pages, so as many may have been on none"
         elif "" in unread:
             why = "it met products it could not read"
-        elif len(ids) >= _FEW and len(ids) > self.cfg.max_sold_out * sum(had.values()):
+        elif len(ids) >= _FEW and len(ids) > self.cfg.max_sold_out * total:
             why = (f"more than {self.cfg.max_sold_out:.0%} of what was in stock at once means "
                    "the shop's page changed or the crawl went wrong")
         else:
@@ -528,15 +546,21 @@ class Crawler:
                 if len(some) >= _FEW and len(some) > self.cfg.max_sold_out_category * had[category]:
                     why = (f"{len(some)} of them are among the {had[category]} in {category}, more "
                            f"than {self.cfg.max_sold_out_category:.0%} of a category at once")
-        found = (f"{self.shop}: %s crawl %d did not find {len(ids):,} of {sum(had.values()):,} "
-                 "product(s) that were in stock")
+        found = f"{self.shop}: {kind} crawl {crawl_id} did not find {_share(len(ids), total)} " \
+                "product(s) that counted as in stock"
+        if hours is not None:
+            found += f", {hours:.0f} h after the last complete crawl"
+        if ids:
+            found += " - " + ", ".join(f"{category} {_share(len(some), had[category])}"
+                                       for category, some in sorted(gone.items()))
         if why:
-            if ids:                                        # else nothing was held back
-                log.warning(found + "; their stock is left as it was - %s", kind, crawl_id, why)
+            if ids:
+                log.warning("%s; their stock is left as it was - %s", found, why)
+            else:                                          # nothing was held back
+                log.info("%s", found)
             return []
         report["sold_out"] = len(ids)
-        if ids:
-            log.info(found + "; marked out of stock", kind, crawl_id)
+        log.info("%s%s", found, "; marked out of stock" if ids else "")
         return ids
 
     # -- pages ------------------------------------------------------------
@@ -729,6 +753,10 @@ def _count(entry: Dict, verdict: classify.Classification, name: str) -> None:
     examples = entry["examples"].setdefault(label, [])
     if len(examples) < _EXAMPLES:
         examples.append(classify.normalise(name))
+
+
+def _share(part: int, whole: int) -> str:
+    return f"{part:,} of {whole:,} ({part / whole if whole else 0:.1%})"
 
 
 def summary(report: Dict) -> str:

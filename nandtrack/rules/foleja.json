@@ -157,6 +157,15 @@
     "sane_share": 0.8,
     "max_bad_tiles": 0.1,
     "delist_after": 7,
+    "_sold_out": [
+      "What was in stock and is gone from the lists is marked out of stock at once,",
+      "not after delist_after; the limits are explained in gjirafa50.json. They are",
+      "Gjirafa50's, as only four crawls of Foleja existed on 2026-12-22: 0, 0 and 1.7%",
+      "went between them (at most 4% of a category). The log and each crawl's report",
+      "give the share, to check the limits by."
+    ],
+    "max_sold_out": 0.15,
+    "max_sold_out_category": 0.3,
     "page_attempts": 3,
     "abandon_after_hours": 6
   }
