@@ -138,8 +138,9 @@ on two pages, those are marked out of stock too. Only the stock changes: no pric
 written, since none was seen, and it is no step towards delisting. Any later crawl
 or check that finds the product in stock undoes it. If more than 15 % of what was in
 stock vanishes at once, or 30 % of one category, the page has changed or the crawl
-went wrong: nothing is marked and the log says so. (Between past crawls one or two
-days apart it was never more than 4.6 %.)
+went wrong: nothing is marked and the log says so. (Between crawls one or two days
+apart it has never been more than 4.6 %. The first crawl that does this also marks
+what sold out before it, so its share is higher.)
 
 Foleja's lists say of each product whether it is in stock, but one that is taken off
 them says nothing more, so there the same rule applies, with the same limits, to
@@ -223,8 +224,8 @@ bigger drives never moves it — only the same products changing price do.
   reads between crawls and unfinished crawls are left out.
 
 So the index is empty on day one, has one point after the first crawl, and its
-first 7-day change needs crawls a week apart. Laptop RAM, with a handful of
-products, may never reach 10 and then shows "no index yet".
+first 7-day change needs crawls a week apart. A category that has not reached 10
+products shows "no index yet".
 
 ### The modelled curve, as context
 
@@ -270,9 +271,9 @@ None of this ever enters a price, a card figure, a mover or an alert.
 
 ## What's in the window
 
-**Dashboard** — how many products are listed and in stock, and when the last
-shop price came in. One card per category: the index's change since it began,
-its 7-day change, a sparkline, and "N listed · M in stock · cheapest X". A chart
+**Dashboard** — where the app always starts: how many products are listed and in
+stock, and when the last shop price came in. One card per category: the index's
+change since it began, its 7-day change, a sparkline, and "N listed · M in stock · cheapest X". A chart
 of every category's real index, opening on the period your crawls cover. Once
 two shops have an index, the solid lines are the two combined and a button for
 each shop adds its own as thin lines. Its 3M, 1Y and All views add the modelled
@@ -290,12 +291,12 @@ and by what the names say: DDR generation for RAM, GPU chip for graphics cards,
 form factor for drives. *No longer listed* shows delisted products too, greyed
 in italic. *In stock only* hides what was out of stock at the last check: one
 choice for all five categories, kept after a restart, that changes the table and
-no figure. Beside it stands how much is shown, "1,008 of 1,901". Select up to ten rows and the chart overlays their prices; switch
-between price and change since the first price, turn on a log scale (kept, for
-every chart), drag to pan, scroll to zoom, double-click to fit everything back
-in, hover for the nearest price. Export the prices as CSV or save the chart as a
-PNG. *Open shop page*, or a double-click on a row, opens the product at its
-shop.
+no figure. Beside it stands how much is shown, "1,008 of 1,901". Select up to ten
+rows and the chart overlays their prices; switch between price and change since
+the first price, turn on a log scale (kept, for every chart), drag to pan, scroll
+to zoom, double-click to fit everything back in, hover for the nearest price.
+Export the prices as CSV or save the chart as a PNG. *Open shop page*, or a
+double-click on a row, opens the product at its shop.
 
 **Watchlist** — the products you starred, same view. A starred product the
 shop no longer lists stays here, marked.

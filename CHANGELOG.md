@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v2.5.0
+
+Pages that open finished and at once, stock that is right the same day, and a filter
+for what can be bought now.
 
 - **Pages open in one piece.** The first time a page was opened it was drawn before
   it had been laid out: squashed, with buttons and the count cut short, and a moment
