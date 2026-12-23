@@ -2,7 +2,7 @@
 
 APP_NAME = "NANDTrack"
 APP_TAGLINE = "real PC hardware prices"  # the window adds "from <the shops switched on>"
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 ORG_NAME = "NANDTrack"
 
 # The market event this app exists to measure.

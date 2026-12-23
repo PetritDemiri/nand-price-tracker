@@ -55,8 +55,9 @@ it `prices.db` and start NANDTrack. There must be no `prices.db-wal` or
 `prices.db-shm` of an older database beside it. Settings aren't in a backup, so
 switch the shops on again.
 
-With `NANDTRACK_HOME` set, only that folder's files are deleted, and the start-up
-entry is never touched.
+If you set the environment variable `NANDTRACK_HOME` to run a second copy on another
+data folder, that copy deletes only its own folder's files and never touches the
+start-up entry; *Start with Windows* is greyed out there.
 
 ---
 
@@ -344,7 +345,7 @@ page.
 
 **Settings** — polling interval, close-to-tray, start with Windows, theme,
 currency symbol, notifications, shop discovery, `sources.json`, the market
-index feed, and your armed alerts.
+index feed, your armed alerts, and *Delete all data…*.
 
 Out of stock: a price that was out of stock at the last check is marked in the
 tables with a small ring with a slash through it, drawn as a hollow marker on

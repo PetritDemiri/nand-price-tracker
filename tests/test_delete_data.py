@@ -632,6 +632,21 @@ class WholeAppTests(WipeTest):
         self.assertTrue(exe.exists(), "it does not delete itself")
         self.assertFalse(self.folder.exists())
 
+    @unittest.skipUnless(autostart.supported(), "Windows only")
+    def test_what_someone_who_downloaded_the_exe_reads_last(self) -> None:
+        """The whole message, on what stands in for the usual data folder."""
+        self.database().close()
+        self.addCleanup(autostart.disable)
+        exe = self.folder.parent / "Downloads" / "NANDTrack.exe"
+        exe.parent.mkdir()
+        exe.write_text("the program")
+        out = self.run_app(f"sys.frozen = True; sys.executable = {str(exe)!r}\n"
+                           "autostart.scratch_folder = lambda: False")
+        self.assertEqual(out["messages"], [
+            "All data was deleted\n"
+            "To remove the program too, delete NANDTrack.exe. The folder it is in opens when "
+            f"you close this message:\n{exe.parent}"])
+
     def test_the_guard_covers_the_deletion_itself(self) -> None:
         """The whole of it, let loose on a folder the guard was told is real."""
         self.database().close()

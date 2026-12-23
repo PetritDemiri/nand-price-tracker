@@ -103,10 +103,15 @@ class SettingsView(QWidget):
         self.autostart.setVisible(autostart.supported())
         if autostart.scratch_folder():             # only the real data folder decides
             self.autostart.setEnabled(False)
-            self.autostart.setToolTip(
-                "This copy runs on another data folder (NANDTRACK_HOME), so it leaves "
-                "Windows start-up as it is. Change it in the copy on your own data.")
+            self.autostart.setToolTip("")
         form.addRow("", self.autostart)
+        self.autostart_why = QLabel(
+            "Can\u2019t be changed here: this copy runs on another data folder (NANDTRACK_HOME).\n"
+            "Change it in the copy that runs on your own data.")
+        self.autostart_why.setObjectName("SubHeading")
+        self.autostart_why.setContentsMargins(24, 0, 0, 0)       # under the text, not the box
+        self.autostart_why.setVisible(autostart.supported() and autostart.scratch_folder())
+        form.addRow("", self.autostart_why)
         return box
 
     def _on_autostart(self, on: bool) -> None:
@@ -338,6 +343,7 @@ class SettingsView(QWidget):
         self.index_url.setCursorPosition(0)
         self.index_url.editingFinished.connect(self._on_index_url)
         form.addRow("File address", self.index_url)
+        self.index_labels = [form.labelForField(self.index_url)]
 
         self.index_hours = QSpinBox()
         self.index_hours.setRange(1, 168)
@@ -345,6 +351,7 @@ class SettingsView(QWidget):
         self.index_hours.setValue(self.settings.index_refresh_hours)
         self.index_hours.valueChanged.connect(self._save)
         form.addRow("Look for a new month every", self.index_hours)
+        self.index_labels.append(form.labelForField(self.index_hours))
         layout.addLayout(form)
 
         row = QHBoxLayout()
@@ -391,8 +398,8 @@ class SettingsView(QWidget):
 
     def refresh_index_status(self) -> None:
         on = self.settings.index_provider != "off"
-        self.index_url.setEnabled(on)
-        self.index_hours.setEnabled(on)
+        for part in (self.index_url, self.index_hours, *self.index_labels):
+            part.setEnabled(on)
         self.index_test.setEnabled(on and not self._fetching_index)
         self.index_status.setText("Fetching\u2026" if on and self._fetching_index
                                   else marketdata.status(self.db, self.settings))

@@ -201,6 +201,17 @@ QPushButton#Primary {{
     font-weight: 600;
 }}
 QPushButton#Ghost {{ background: transparent; border-color: {c['line']}; }}
+/* A rule that names a button wins over the plain :disabled one above, so each kind
+   that sets its own colours has to say what it looks like switched off. */
+QPushButton#Primary:disabled {{
+    background: transparent;
+    border-color: {c['line']};
+    color: {c['ink_faint']};
+}}
+QPushButton#Ghost:disabled, QPushButton#Range:disabled {{
+    border-color: {c['line_soft']};
+    color: {c['ink_faint']};
+}}
 QPushButton#Danger {{
     background: {c['danger']};
     border-color: {c['danger']};
@@ -220,6 +231,10 @@ QPushButton#Range:checked {{
     border-color: {c['focus']};
     color: {c['ink']};
 }}
+QPushButton#Range:checked:disabled {{
+    border-color: {c['line']};
+    color: {c['ink_faint']};
+}}
 
 QComboBox, QSpinBox, QLineEdit, QDoubleSpinBox {{
     background: {c['panel_hi']};
@@ -232,6 +247,12 @@ QComboBox, QSpinBox, QLineEdit, QDoubleSpinBox {{
 QComboBox:editable:focus, QSpinBox:focus, QLineEdit:focus, QDoubleSpinBox:focus {{
     border-color: {c['focus']};
 }}
+QComboBox:disabled, QSpinBox:disabled, QLineEdit:disabled, QDoubleSpinBox:disabled {{
+    background: transparent;
+    border-color: {c['line_soft']};
+    color: {c['ink_faint']};
+}}
+QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled {{ color: {c['ink_faint']}; }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
 QComboBox QAbstractItemView {{
     background: {c['panel_hi']};
@@ -254,6 +275,15 @@ QRadioButton::indicator {{
     border: 1px solid {c['line']}; background: {c['panel_hi']};
 }}
 QRadioButton::indicator:checked {{ background: {c['focus']}; border-color: {c['focus']}; }}
+/* Switched off, a tick stays readable as one, without the colour of a live control. */
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+    background: transparent;
+    border-color: {c['line_soft']};
+}}
+QCheckBox::indicator:checked:disabled, QRadioButton::indicator:checked:disabled {{
+    background: {c['ink_faint']};
+    border-color: {c['ink_faint']};
+}}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: {c['line']}; border-radius: 5px; min-height: 30px; }}

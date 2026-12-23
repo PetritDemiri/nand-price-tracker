@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v2.6.0
+
+One button that removes everything NANDTrack made, and controls that look switched off
+when they are.
 
 - **Delete all data…**, at the bottom of Settings, removes everything NANDTrack made
   on this computer and closes it: the database, settings, rule overrides, logs, the
@@ -9,6 +12,12 @@
   word DELETE typed out. Only files the app knows by name go; your exports and
   anything it doesn't know stay, and a file that can't be deleted is named. The
   README explains how to remove NANDTrack completely.
+- **What can't be used looks it.** Tick boxes, text and number fields, drop-downs, the
+  labels beside them and the blue buttons kept their normal look when they were
+  switched off; "Put in this category" with nothing selected was one. They are greyed
+  now, in both themes.
+- **Start with Windows says why it can't be changed** in a copy that runs on another
+  data folder. The reason was only in a tooltip.
 - **A crawl closes the database when it stops.** Its connection could stay open until
   the app had ended.
 

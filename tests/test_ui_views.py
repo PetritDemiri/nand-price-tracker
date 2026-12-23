@@ -2038,6 +2038,104 @@ class DashboardExportTests(WindowTest):
             self.assertIn("Chart saved to", self.main.flash_text.text())   # in the status bar
 
 
+class DisabledLookTests(WindowTest):
+    """What can't be used must not look as if it could. Drawn on and off, in both
+    themes: every kind of control there is, not only those switched off today."""
+
+    @staticmethod
+    def contrast(widget, background: str) -> float:
+        """Of what stands out most in it, against the page."""
+        def light(c) -> float:
+            parts = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+                     for v in (c.redF(), c.greenF(), c.blueF()))
+            return sum(share * v for share, v in zip((0.2126, 0.7152, 0.0722), parts))
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QColor, QPixmap, QRegion
+        from PySide6.QtWidgets import QWidget
+        widget.ensurePolished()
+        size = widget.size().expandedTo(widget.sizeHint())
+        picture = QPixmap(size)
+        picture.fill(QColor(background))
+        widget.render(picture, QPoint(0, 0), QRegion(), QWidget.RenderFlag.DrawChildren)
+        image, page = picture.toImage(), light(QColor(background))
+        seen = {image.pixel(x, y) for x in range(image.width()) for y in range(image.height())}
+        return max((max(v, page) + 0.05) / (min(v, page) + 0.05)
+                   for v in (light(QColor(rgb)) for rgb in seen))
+
+    def test_every_control_looks_switched_off_when_it_is(self) -> None:
+        from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QComboBox, QLabel,
+                                       QLineEdit)
+        from nandtrack.paths import data_dir
+        from nandtrack.catalog import CATEGORY_ORDER
+        from nandtrack.ui.add_product import AddProductDialog
+        from nandtrack.ui.delete_data import DeleteDataDialog
+        from nandtrack.ui.theme import palette
+        for theme in ("dark", "light"):
+            self.settings.theme = theme
+            window = self.window()
+            for page in ("dashboard", *CATEGORY_ORDER, "watchlist", "review", "settings"):
+                window.show_view(page)                   # a page is dressed when it opens
+            settings = window.settings_view
+            dialogs = [AddProductDialog(self.db, self.settings, "ram", settings),
+                       DeleteDataDialog(self.db, data_dir(), settings)]
+            seen = set()
+            for root in (window, *dialogs):
+                controls = [w for kind in (QAbstractButton, QComboBox, QAbstractSpinBox, QLineEdit)
+                            for w in root.findChildren(kind)]
+                for w in (*controls, *getattr(root, "settings_view", root).findChildren(QLabel)):
+                    name = w.objectName()
+                    inside = isinstance(w.parentWidget(), (QAbstractSpinBox, QComboBox))
+                    if inside or name.startswith("qt_") or w.parentWidget().objectName() == "NavRail":
+                        continue                     # part of another; the pages never go off
+                    if isinstance(w, QLabel) and (name or not w.text()):
+                        continue                     # notes are faint to begin with
+                    kind = (type(w).__name__, name, isinstance(w, QCheckBox) and w.isChecked())
+                    if kind in seen or (isinstance(w, QAbstractButton) and not w.text()):
+                        continue
+                    seen.add(kind)
+                    if isinstance(w, QLineEdit) and not w.text():
+                        w.blockSignals(True)
+                        w.setText("something")
+                    back = palette(theme)["warn" if name == "BannerButton" else "bg"]
+                    w.setEnabled(True)
+                    on = self.contrast(w, back)
+                    w.setEnabled(False)
+                    off = self.contrast(w, back)
+                    self.assertLess(off, 0.7 * on, (theme, kind, w.text() if hasattr(w, "text") else ""))
+            self.assertGreaterEqual({k[1] for k in seen if k[0] == "QPushButton"},
+                                    {"", "Primary", "Ghost", "Danger", "BannerButton"})
+            self.assertGreaterEqual({k[0] for k in seen},
+                                    {"QCheckBox", "QLineEdit", "QSpinBox", "QComboBox", "QLabel"})
+            for dialog in dialogs:
+                dialog.deleteLater()
+
+    def test_start_with_windows_says_why_it_is_off(self) -> None:
+        from nandtrack import autostart
+        if not autostart.supported():
+            self.skipTest("Windows only")
+        window = self.window()
+        window.show_view("settings")
+        view = window.settings_view
+        self.assertFalse(view.autostart.isEnabled())           # the tests' own data folder
+        self.assertTrue(view.autostart_why.isVisible())
+        self.assertIn("another data folder", view.autostart_why.text())
+        with mock.patch.object(autostart, "scratch_folder", lambda: False):
+            view = SettingsView(self.db, self.settings)
+        self.addCleanup(view.deleteLater)
+        self.assertTrue(view.autostart.isEnabled())
+        self.assertTrue(view.autostart_why.isHidden())
+
+    def test_the_index_labels_go_off_with_their_fields(self) -> None:
+        window = self.window()
+        view = window.settings_view
+        for provider, on in (("off", False), ("stanford", True)):
+            view.settings.index_provider = provider
+            view.refresh_index_status()
+            for part in (view.index_url, view.index_hours, *view.index_labels):
+                self.assertEqual(part.isEnabled(), on)
+            self.assertEqual(len(view.index_labels), 2)
+
+
 class SmallWindowTests(WindowTest):
     """Nothing is cut off or drawn over something else, down to the minimum size."""
 
@@ -3797,7 +3895,7 @@ class AutostartTests(ViewTest):
         with mock.patch.object(Settings, "save", lambda s: None):
             view = SettingsView(self.db, self.settings)
             self.assertFalse(view.autostart.isEnabled())
-            self.assertIn("NANDTRACK_HOME", view.autostart.toolTip())
+            self.assertIn("NANDTRACK_HOME", view.autostart_why.text())
             view.autostart.setChecked(True)              # as if it could be clicked
         self.assertIsNone(self.autostart.registered())
 
