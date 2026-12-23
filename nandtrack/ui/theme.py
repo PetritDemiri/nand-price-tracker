@@ -32,6 +32,9 @@ DARK: Dict[str, str] = {
     "warn": "#4A3208",
     "warn_line": "#8A6420",
     "warn_ink": "#FFE3B0",
+    # Deleting for good. Prices never use it: there a rise is copper, a fall mint.
+    "danger": "#B93A3A",
+    "danger_ink": "#FF9B94",
 }
 
 LIGHT: Dict[str, str] = {
@@ -52,6 +55,8 @@ LIGHT: Dict[str, str] = {
     "warn": "#FFE9BF",
     "warn_line": "#D9A441",
     "warn_ink": "#573800",
+    "danger": "#B42B2B",
+    "danger_ink": "#A32020",
 }
 
 UI_FONT = '"Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", sans-serif'
@@ -146,6 +151,8 @@ QToolTip {{
 #CardValue {{ font-family: {NUM_FONT}; font-size: 26px; font-weight: 600; }}
 #CardFoot {{ color: {c['ink_faint']}; font-size: 11.5px; }}
 #Warning {{ color: {c['rise']}; font-size: 11.5px; }}
+#DangerText {{ color: {c['danger_ink']}; font-weight: 600; }}
+#Rule {{ background: {c['line']}; }}
 #Heading {{ font-size: 19px; font-weight: 650; }}
 #SubHeading {{ color: {c['ink_dim']}; font-size: 12.5px; }}
 #Numeral {{ font-family: {NUM_FONT}; }}
@@ -194,6 +201,18 @@ QPushButton#Primary {{
     font-weight: 600;
 }}
 QPushButton#Ghost {{ background: transparent; border-color: {c['line']}; }}
+QPushButton#Danger {{
+    background: {c['danger']};
+    border-color: {c['danger']};
+    color: #FFFFFF;
+    font-weight: 600;
+}}
+QPushButton#Danger:hover {{ border-color: {c['ink']}; }}
+QPushButton#Danger:disabled {{
+    background: transparent;
+    border-color: {c['line']};
+    color: {c['ink_faint']};
+}}
 QPushButton#Range {{ background: transparent; border-color: {c['line']}; padding: 4px 10px; }}
 /* No bold here: it is wider, so the label would move whenever it is selected. */
 QPushButton#Range:checked {{

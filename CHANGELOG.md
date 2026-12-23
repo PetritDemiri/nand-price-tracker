@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Delete all data…**, at the bottom of Settings, removes everything NANDTrack made
+  on this computer and closes it: the database, settings, rule overrides, logs, the
+  app's own backups and the Windows start-up entry. It says first what will be lost,
+  in real numbers, offers to save a backup outside the data folder, and needs the
+  word DELETE typed out. Only files the app knows by name go; your exports and
+  anything it doesn't know stay, and a file that can't be deleted is named. The
+  README explains how to remove NANDTrack completely.
+- **A crawl closes the database when it stops.** Its connection could stay open until
+  the app had ended.
+
 ## v2.5.0
 
 Pages that open finished and at once, stock that is right the same day, and a filter

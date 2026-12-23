@@ -7,8 +7,8 @@ from typing import Dict, List, Optional
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout,
-                               QLabel, QMainWindow, QMenu, QPushButton,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout,
+                               QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout,
                                QWidget)
 
@@ -17,9 +17,11 @@ from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..config import Settings
 from ..db import Database, parse_iso
 from ..fetcher import OFFLINE_RETRY_SECONDS, FetchController, spell
+from ..paths import data_dir
 from .banner import OfflineBanner, moment
 from .category import CategoryView
 from .dashboard import Dashboard
+from .delete_data import DeleteDataDialog, link_refused
 from .focus import FocusRing, focus_by_tab
 from .pages import NavButton, Pages
 from .review import ReviewView
@@ -101,6 +103,7 @@ class MainWindow(QMainWindow):
         self._last_poll: Optional[datetime] = db.last_ts()
         self._read = self._last_poll     # the latest price the page on screen can know of
         self._quitting = False
+        self.delete_data = False         # once closed: app.py then deletes everything
         self._offline_since: Optional[datetime] = None
         self._notified = False           # of this outage
         self._banner_wait = self._after(BANNER_AFTER_MS, self._show_offline)
@@ -188,6 +191,7 @@ class MainWindow(QMainWindow):
         self.settings_view.theme_changed.connect(self.apply_theme)
         self.settings_view.notice.connect(self.flash)
         self.settings_view.crawl_requested.connect(self._crawl_now)
+        self.settings_view.delete_requested.connect(self._delete_all_data)
         self._register("settings", self.settings_view)
 
         self.setCentralWidget(central)
@@ -620,6 +624,27 @@ class MainWindow(QMainWindow):
         if app:
             app.quit()
 
+    def sheet(self) -> str:
+        return self._sheet
+
+    def _delete_all_data(self) -> None:
+        folder = data_dir()
+        why = link_refused(folder)
+        if why:
+            QMessageBox.warning(self.settings_view, "Nothing was deleted", why)
+            return
+        if DeleteDataDialog(self.db, folder, self.settings_view).exec() == QDialog.Accepted:
+            self.delete_data = True
+            self._really_quit()
+
+    def _go_quiet(self) -> None:
+        """Before all data is deleted: nothing that is still on its way - a timer, a
+        page the worker just read, the market index - may reach the database again."""
+        self.fetcher.blockSignals(True)
+        self.settings_view.blockSignals(True)
+        for timer in self.findChildren(QTimer):
+            timer.stop()
+
     def closeEvent(self, event) -> None:  # noqa: N802
         if (not self._quitting and self.settings.minimise_to_tray
                 and QSystemTrayIcon.isSystemTrayAvailable() and self.tray.isVisible()):
@@ -635,8 +660,11 @@ class MainWindow(QMainWindow):
             self.fetcher.shutdown()
         except Exception:                     # noqa: BLE001
             pass
-        self.settings.save()
+        if self.delete_data:
+            self._go_quiet()
+        else:
+            self.settings.save()
         self._clock.stop()
         self.pages.stop()                            # or it would open the database again
-        self.db.close()
+        self.db.close(for_good=self.delete_data)
         event.accept()

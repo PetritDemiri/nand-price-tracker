@@ -23,6 +23,41 @@ build. One file, nothing to install, no Python needed.
 
 Or build it yourself, as described next.
 
+### Removing NANDTrack completely
+
+There is no uninstaller, as nothing was installed: there is the program, its data
+folder and, if you switched it on, one Windows start-up entry.
+
+1. In the app, open **Settings** and scroll to **Delete all data…** at the bottom.
+   It tells you what will be lost, with the real numbers, and offers to save a
+   backup first. **Price history can never be collected again**: shops only show
+   today's prices. Type `DELETE` to unlock the button. The app then stops any
+   crawl, deletes its data and the start-up entry, and closes.
+2. Delete `NANDTrack.exe`. Its folder opens for you at the end; the app does not
+   delete itself. If you run from source, delete the source folder.
+
+It deletes only files it knows are its own, by name: `prices.db` with its `-wal`
+and `-shm`, `settings.json`, `sources.json`, your rule overrides in `rules\`,
+`nandtrack.log` and its older parts, `nandtrack.lock`, and the backups the app made
+itself (`prices.db.pre-split.bak`, `prices.db.pre-discovery.bak`,
+`prices.before-recheck-….db`). Anything else in the folder stays, and so do the
+charts and CSVs you exported. The data folder goes only if it is empty afterwards.
+Links and junctions are neither followed nor removed. If a file can't be deleted,
+it tells you which one and where it is.
+
+By hand instead: switch off **Start with Windows** in Settings, quit NANDTrack from
+its tray icon and delete `%APPDATA%\NANDTrack` (your exports are in it too, in
+`exports\`). If you ever switched NANDTrack off in Task Manager's Startup tab,
+Windows keeps its own note of that; it does nothing, and the app leaves it alone.
+
+To put a backup back, quit NANDTrack, copy the file to `%APPDATA%\NANDTrack\`, name
+it `prices.db` and start NANDTrack. There must be no `prices.db-wal` or
+`prices.db-shm` of an older database beside it. Settings aren't in a backup, so
+switch the shops on again.
+
+With `NANDTRACK_HOME` set, only that folder's files are deleted, and the start-up
+entry is never touched.
+
 ---
 
 ## Build the .exe
@@ -43,7 +78,9 @@ To run from source while you edit it: `run_dev.bat`, or `python run.py`.
 Tests run offline: `python -m unittest discover -s tests -t .`. Tests that use
 real pages read them from `samples/` (gitignored) and skip when it is absent;
 the rest use inline pages and a fake clock and always run. The view tests run
-Qt offscreen.
+Qt offscreen. No test can reach your own data: `tests/guard.py` ends the run at once
+if anything is about to write or delete in your real data folder, or to change a
+registry key that isn't the tests' own.
 
 If you would rather ship an installer than a loose .exe, point Inno Setup at
 `dist\NANDTrack.exe`; nothing in the app assumes an install location.
@@ -412,6 +449,7 @@ nandtrack/
   review.py             your verdicts on unclassified products
   recheck.py            deliberate re-filing of categorised products, counted first
   autostart.py          start with Windows (the per-user Run key)
+  wipe.py               Delete all data: the app's own files by name, and a backup first
   single.py             one running copy per data folder; a second raises the first
   scrape.py             rule-driven extraction: loads rules, logs every miss
   rules/gjirafa50.json  Gjirafa50 pages and listings (data, overridable)
@@ -437,6 +475,7 @@ nandtrack/
     review.py           the To review list
     add_product.py      the Add product dialog
     settings_view.py    settings and alert management
+    delete_data.py      the Delete all data dialog, and what follows once the app has closed
     main_window.py      shell, navigation, status strip, tray
     pages.py            when a page is made, laid out and shown; the others in advance
     banner.py           the strip shown while there is no internet connection

@@ -42,3 +42,14 @@ def setup_logging(level: int = logging.INFO) -> Optional[str]:
     logger._nandtrack_configured = True   # type: ignore[attr-defined]
     logger._nandtrack_path = path         # type: ignore[attr-defined]
     return path
+
+
+def stop_logging_to_file() -> None:
+    """Let go of the log file. The handler is taken out, not only closed: a closed one
+    opens its file again at the next line."""
+    logger = logging.getLogger("nandtrack")
+    for handler in list(logger.handlers):
+        if isinstance(handler, logging.FileHandler):
+            logger.removeHandler(handler)
+            handler.close()
+    logger._nandtrack_path = None         # type: ignore[attr-defined]

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-from .paths import db_path
+from .paths import db_path, is_shut
 
 log = logging.getLogger("nandtrack.db")
 
@@ -293,6 +293,7 @@ class Database:
 
     def __init__(self, path: Optional[str] = None) -> None:
         self.path = str(path or db_path())
+        self._closed = False
         self._local = threading.local()
         self._write_lock = threading.Lock()
         self._init_schema()
@@ -302,6 +303,8 @@ class Database:
     def conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
         if conn is None:
+            if self._closed or is_shut():        # opening it would make the file again
+                raise sqlite3.ProgrammingError("the price database was closed for good")
             conn = sqlite3.connect(self.path, timeout=15.0)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys=ON")
@@ -492,11 +495,29 @@ class Database:
             log.info("retired %d built-in product(s)", len(ids))
         self._mark_done(RETIRED_META_KEY)
 
-    def close(self) -> None:
+    def close(self, for_good: bool = False) -> None:
+        """This thread's connection; the next use opens another, unless `for_good`."""
+        self._closed = self._closed or for_good
         conn = getattr(self._local, "conn", None)
         if conn is not None:
             conn.close()
             self._local.conn = None
+
+    def tally(self) -> dict:
+        """How much of what only you have is in here, for the question before it goes."""
+        def one(sql: str):
+            return self.conn.execute(sql).fetchone()[0]
+        return {
+            "prices": one("SELECT COUNT(*) FROM prices"),
+            "first_price": one("SELECT MIN(ts) FROM prices"),
+            "products": one("SELECT COUNT(*) FROM products"),
+            "priced": one("SELECT COUNT(*) FROM price_summary"),
+            "crawls": one("SELECT COUNT(*) FROM crawls WHERE state='done'"),
+            "watched": len(self.products(watched_only=True)),       # as the watchlist has it
+            "alerts": len(self.alerts(enabled_only=False)),         # as Settings lists them
+            "reviewed": one("SELECT COUNT(*) FROM products WHERE reviewed IS NOT NULL"),
+            "added": one("SELECT COUNT(*) FROM products WHERE custom=1 AND active=1"),
+        }
 
     # -- meta -------------------------------------------------------------
     def get_meta(self, key: str, default: Optional[str] = None) -> Optional[str]:

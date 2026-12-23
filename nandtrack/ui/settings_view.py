@@ -39,6 +39,7 @@ class SettingsView(QWidget):
     theme_changed = Signal(str)
     notice = Signal(str)
     crawl_requested = Signal()
+    delete_requested = Signal()
     _index_fetched = Signal(str, object)         # the address, a marketdata.Fetched
 
     def __init__(self, db, settings, parent: Optional[QWidget] = None) -> None:
@@ -69,6 +70,7 @@ class SettingsView(QWidget):
         layout.addWidget(self._data_group())
         layout.addWidget(self._index_group())
         layout.addWidget(self._alerts_group())
+        layout.addWidget(self._delete_group())
         layout.addStretch(1)
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
@@ -447,6 +449,25 @@ class SettingsView(QWidget):
         self.alerts_note.setObjectName("CardFoot")
         layout.addWidget(self.alerts_note)
         self.refresh_alerts()
+        return box
+
+    def _delete_group(self) -> QGroupBox:
+        box = QGroupBox("Delete all data")
+        layout = QVBoxLayout(box)
+        layout.setSpacing(9)
+        explain = QLabel(
+            "Removes everything NANDTrack made on this computer - every recorded price, your "
+            "stars, alerts, review decisions and settings - and closes it. You see exactly "
+            "what goes, and can save a backup, before anything is deleted.")
+        explain.setObjectName("CardFoot")
+        explain.setWordWrap(True)
+        layout.addWidget(explain)
+        row = QHBoxLayout()
+        self.delete_button = QPushButton("Delete all data\u2026")
+        self.delete_button.clicked.connect(self.delete_requested)
+        row.addWidget(self.delete_button)
+        row.addStretch(1)
+        layout.addLayout(row)
         return box
 
     # -- behaviour --------------------------------------------------------

@@ -25,6 +25,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from .paths import is_shut
+
 log = logging.getLogger("nandtrack.autostart")
 
 # The tests point these at keys of their own, for every process they start.
@@ -93,7 +95,7 @@ def registered(key: str = None) -> Optional[str]:
 
 
 def enable(key: str = None) -> bool:
-    if winreg is None:
+    if winreg is None or is_shut():          # shut: all data was deleted, and this with it
         return False
     try:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key or RUN_KEY) as k:

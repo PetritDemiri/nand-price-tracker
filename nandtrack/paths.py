@@ -11,19 +11,41 @@ import sys
 from pathlib import Path
 
 
+class DataDeleted(OSError):
+    """All data was deleted and the app is closing: there is no data folder any more."""
+
+
+_shut = False
+
+
+def shut_for_good() -> None:
+    """All data is being deleted. From here on nothing in this process gets a place to
+    write, so no setting, log line or database can bring a file back."""
+    global _shut
+    _shut = True
+
+
+def is_shut() -> bool:
+    return _shut
+
+
 def data_dir() -> Path:
     """Per-user writable directory for the database, config and exports."""
+    if _shut:
+        raise DataDeleted("NANDTrack's data was deleted")
     override = os.environ.get("NANDTRACK_HOME")
-    if override:
-        base = Path(override)
-    elif sys.platform.startswith("win"):
-        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "NANDTrack"
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support" / "NANDTrack"
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "nandtrack"
+    base = Path(override) if override else default_dir()
     base.mkdir(parents=True, exist_ok=True)
     return base
+
+
+def default_dir() -> Path:
+    """Where the data is unless NANDTRACK_HOME says otherwise. Not created here."""
+    if sys.platform.startswith("win"):
+        return Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "NANDTrack"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "NANDTrack"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "nandtrack"
 
 
 def db_path() -> Path:

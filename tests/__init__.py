@@ -9,6 +9,9 @@ The folder goes at exit. A database a test left open (a set-up that failed
 after opening it never reaches tearDown) is closed first: Windows won't delete
 an open file, and the folder used to stay. A run that was killed can't clean
 up, so each run also removes this suite's own folders over a day old.
+
+And whatever goes wrong with all that, guard.py ends the run before anything in
+your real data folder or registry is changed.
 """
 
 import atexit
@@ -19,6 +22,10 @@ import shutil
 import sqlite3
 import tempfile
 import time
+
+from . import guard
+
+guard.arm()                                          # before anything else is done
 
 # Qt's offscreen platform finds no fonts by itself and measures text more than
 # twice too wide; with Windows' own, widths are what they are on screen.
@@ -102,6 +109,13 @@ for _name, _key, _expected in (("RUN_KEY", _autostart.RUN_KEY, RUN_KEY),
         raise RuntimeError(f"autostart.{_name} is {_key!r}, not this test run's own key "
                            f"under HKCU\\{_OURS}...: no test may run, or it could change "
                            "your real Windows start-up")
+
+
+from nandtrack import paths as _paths  # noqa: E402
+
+if os.path.realpath(_paths.data_dir()) != os.path.realpath(HOME) or guard.is_real(HOME):
+    raise RuntimeError(f"the data folder is {_paths.data_dir()}, not this test run's own: "
+                       "no test may run, or it could change your real data")
 
 
 def remove_test_keys() -> None:

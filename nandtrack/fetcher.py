@@ -116,6 +116,7 @@ class FetchWorker(QObject):
     @Slot()
     def start(self) -> None:
         self._db = Database(self._db_path)
+        self._db.close()                         # see poll: each call opens its own
         self._timer = QTimer()
         self._timer.setInterval(self._interval * 1000)
         self._timer.timeout.connect(self.poll)
@@ -126,14 +127,12 @@ class FetchWorker(QObject):
 
     @Slot()
     def stop(self) -> None:
-        """Runs on the worker's own thread, the only one that may stop its timer
-        and close its database connection. The thread ends after it, not before."""
+        """Runs on the worker's own thread, the only one that may stop its timer.
+        The thread ends after it, not before."""
         if self._timer:
             self._timer.stop()
             self._timer = None
-        if self._db:
-            self._db.close()
-            self._db = None
+        self._db = None                          # poll closed its connection
         self.stopped.emit()
 
     @Slot(int)
@@ -375,6 +374,9 @@ class FetchWorker(QObject):
         except Exception as exc:                               # noqa: BLE001
             error = str(exc)
         finally:
+            # Here, not in stop(): Qt's thread is a new one to Python at every call, so
+            # a later one can't find this connection, and it kept the file open.
+            self._db.close()
             self._busy = False
             if self._timer and not self._cancel.is_set():
                 soon = self._lost_since is not None and self._soon

@@ -24,6 +24,7 @@ from .config import Settings
 from .db import Database
 from .paths import data_dir
 from .single import SingleInstance
+from .ui.delete_data import delete_everything
 from .ui.main_window import MainWindow, app_icon
 
 log = logging.getLogger("nandtrack.app")
@@ -58,10 +59,11 @@ def log_uncaught_errors() -> None:
 
 def main() -> int:
     from .logsetup import setup_logging
+    folder = data_dir()
     setup_logging()
     log_uncaught_errors()
     log.info("NANDTrack %s starting (pid %d, %s): %s", VERSION, os.getpid(),
-             " ".join(sys.argv[1:]) or "no arguments", data_dir())
+             " ".join(sys.argv[1:]) or "no arguments", folder)
     own_taskbar_identity()                    # has to come before the first window
     QApplication.setApplicationName(APP_NAME)
     QApplication.setApplicationVersion(VERSION)
@@ -80,7 +82,7 @@ def main() -> int:
 
     # Before the settings and the database: they belong to one copy.
     # Windows starting a second copy is no reason to bring the window up.
-    single = SingleInstance(data_dir())
+    single = SingleInstance(folder)
     verdict = single.start(raise_first=not at_logon)
     if verdict == "exit":
         log.info("another copy has this data folder; %s", "this one leaves it to it"
@@ -100,7 +102,7 @@ def main() -> int:
         log.critical("NANDTrack could not start", exc_info=True)
         QMessageBox.critical(None, APP_NAME, (
             f"{APP_NAME} could not start, so it is not collecting prices.\n\n{exc}\n\n"
-            "The details are in nandtrack.log, in the data folder:\n" f"{data_dir()}"))
+            "The details are in nandtrack.log, in the data folder:\n" f"{folder}"))
         return 1
     finally:
         single.release()
@@ -122,6 +124,7 @@ def end_if_a_page_is_still_awaited() -> None:
 
 
 def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
+    folder = data_dir()
     settings = Settings.load()
 
     try:
@@ -155,7 +158,10 @@ def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
         QTimer.singleShot(0, window.raise_)
     elif not window.tray.isVisible():         # no tray to live in: show it minimised
         window.showMinimized()
-    return app.exec()
+    code = app.exec()
+    if window.delete_data:                    # everything is closed: only now
+        delete_everything(window, folder, single.release)
+    return code
 
 
 if __name__ == "__main__":
