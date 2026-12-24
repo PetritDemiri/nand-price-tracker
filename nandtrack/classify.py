@@ -25,6 +25,11 @@ Everything else has one of two outcomes:
   A name that says it is one of ours is never ignored on an incidental word -
   only on its category's own `out_of_scope` list.
 
+A maker's part number counts as words too. "Memorie RAM Crucial CT32G48C40S5, 32GB
+DDR5" says neither laptop nor desktop, but S5 is Crucial's code for a SO-DIMM. The
+known ones are data (`part_numbers`), each tied to its brand and its evidence, and are
+read as if the name said what they mean.
+
 A weak signal is only ever used to reject, never to accept: "rpm" can stop
 something being an SSD, but nothing becomes a hard drive - or anything else -
 because it mentions rpm (a washing machine does: "1200rpm").
@@ -36,12 +41,15 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Dict, List, Optional, Pattern, Tuple
+from typing import Dict, Iterable, List, Optional, Pattern, Tuple
 
 CLASSIFIED, UNCLASSIFIED, IGNORED = "classified", "unclassified", "ignored"
 
 # Category a product sits in until reviewed; never one of catalog.CATEGORIES.
 UNCLASSIFIED_CATEGORY = "unclassified"
+
+MEMORY = ("ram", "ram_sodimm")
+SO_DIMM = "SO-DIMM"               # what a laptop module's part number means
 
 
 class ClassifyRulesError(ValueError):
@@ -53,6 +61,7 @@ class Classification:
     status: str                       # CLASSIFIED, UNCLASSIFIED or IGNORED
     category: Optional[str] = None    # set only when CLASSIFIED
     reason: str = ""                  # why, in words a reviewer can act on
+    conflict: bool = False            # its part number contradicts a name: for a reviewer
 
     @property
     def tracked(self) -> bool:
@@ -82,14 +91,43 @@ class _Category:
     out_of_scope: List[Tuple[str, Pattern]]
 
 
+@dataclass(frozen=True)
+class PartNumber:
+    brand: Pattern
+    number: Pattern
+    means: str                   # words a name could have said: "SO-DIMM", "server memory"
+
+
 @dataclass
 class Classifier:
     categories: List[_Category]
     ignore: List[Tuple[str, Pattern]]
     brands: List[Tuple[str, Pattern]] = field(default_factory=list)
+    part_numbers: List[PartNumber] = field(default_factory=list)
+    states: List[Tuple[str, Pattern]] = field(default_factory=list)   # word -> how names say it
+    desktop: Optional[Pattern] = None
 
-    def classify(self, name: str) -> Classification:
-        return classify(name, self)
+    def classify(self, name: str, also: Iterable[str] = ()) -> Classification:
+        return classify(name, self, also)
+
+    def part_means(self, name: str) -> List[str]:
+        """What the maker's part number in this name says, if it is a known one."""
+        text = normalise(name)
+        return list(dict.fromkeys(p.means for p in self.part_numbers
+                                  if p.number.search(text) and p.brand.search(text)))
+
+    def stated(self, name: str) -> List[str]:
+        """The words of `states` that the name itself says."""
+        text = normalise(name)
+        return [word for word, p in self.states if p.search(text)]
+
+    def says_desktop(self, name: str) -> bool:
+        return self.desktop is not None and bool(self.desktop.search(normalise(name)))
+
+    def is_memory(self, name: str) -> bool:
+        """The name says it is a memory module, whatever kind."""
+        text = normalise(name)
+        return any(p.search(text) for c in self.categories if c.name in MEMORY for p in c.says)
 
     def attributes(self, name: str, category: Optional[str]) -> Attributes:
         return attributes(name, category, self)
@@ -151,7 +189,31 @@ def build(rules: Dict, known: Optional[set] = None) -> Classifier:
             raise ClassifyRulesError("classify.brands: each brand must be a name")
         brands.append((brand, re.compile(
             r"(?<![\w.])" + re.escape(brand).replace(r"\ ", r"\s+") + r"(?![\w])", re.I)))
-    return Classifier(categories, _named(section.get("ignore"), "classify.ignore"), brands)
+    known, states, desktop = _part_numbers(section.get("part_numbers"))
+    return Classifier(categories, _named(section.get("ignore"), "classify.ignore"), brands,
+                      known, states, desktop)
+
+
+def _part_numbers(spec) -> Tuple[List[PartNumber], List[Tuple[str, Pattern]], Optional[Pattern]]:
+    where = "classify.part_numbers"
+    if spec is None:
+        return [], [], None
+    if not isinstance(spec, dict) or not isinstance(spec.get("known", []), list):
+        raise ClassifyRulesError(f"{where}: must be an object with a list of 'known' numbers")
+    known = []
+    for i, entry in enumerate(spec.get("known", [])):
+        at = f"{where}.known[{i}]"
+        if not isinstance(entry, dict) or not all(
+                isinstance(entry.get(k), str) and entry[k].strip()
+                for k in ("brand", "number", "means", "because")):
+            raise ClassifyRulesError(f"{at}: needs a brand, a number, what it means, and "
+                                     f"because of what evidence")
+        known.append(PartNumber(
+            _compile(r"(?<!\w)" + re.escape(entry["brand"]).replace(r"\ ", r"\s*") + r"(?!\w)", at),
+            _compile(r"(?<![\w-])(?:" + entry["number"] + r")(?!\w)", at), entry["means"]))
+    desktop = spec.get("desktop")
+    return (known, _named(spec.get("states"), f"{where}.states"),
+            _compile(desktop, f"{where}.desktop") if desktop is not None else None)
 
 
 # -- classification --------------------------------------------------------
@@ -168,10 +230,27 @@ def normalise(name: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def classify(name: str, rules: Classifier) -> Classification:
+def classify(name: str, rules: Classifier, also: Iterable[str] = ()) -> Classification:
+    """Where a name belongs. `also` is what is known besides the name, in words a name
+    could have said ("SO-DIMM"): what other listings of the same part number say."""
     text = normalise(name)
     if not text:
         return Classification(UNCLASSIFIED, reason="the product has no name")
+    means = rules.part_means(text)
+    known = [*means, *also]
+    verdict = _by_words(text, rules)
+    if not known or verdict.status == IGNORED:
+        return verdict                    # the name alone settles it, in its own words
+    verdict = _by_words(" ".join([text, *known]), rules)
+    if verdict.status == CLASSIFIED and SO_DIMM in known and rules.says_desktop(text) \
+            and SO_DIMM not in rules.stated(text):
+        return Classification(UNCLASSIFIED, conflict=True, reason=(
+            "the name says desktop, but the part number is a laptop module's" if SO_DIMM in means
+            else "the name says desktop, but the same part number is listed as a laptop module"))
+    return verdict
+
+
+def _by_words(text: str, rules: Classifier) -> Classification:
 
     passed: List[str] = []
     claimed: List[Tuple[str, str]] = []           # (category, what it lacks or mentions)

@@ -199,6 +199,12 @@ alone**, never by the listing it came from, with rules kept as data in
 - a name that says what it is (`Memorie RAM ... DDR5`, `Kartelë grafike ... RTX
   5070`, `Disk SSD ... M.2 NVMe`) goes in that category, with brand, capacity,
   DDR generation or GPU chip read from the name;
+- a memory module's part number counts as part of its name. `Crucial CT32G48C40S5`
+  says neither laptop nor desktop, but S5 is Crucial's code for a SO-DIMM. The known
+  codes are data too (`part_numbers`), each with its brand and its evidence: the
+  maker's own pages, or names in the shops that say it. What another listing of
+  exactly the same number says (SO-DIMM, ECC, registered) counts as well, and when
+  listings contradict each other the product waits for review;
 - a name that is confidently something else, named by its own type (a hard
   drive, a memory card, a cable, a laptop or printer part), is not kept. Nor are
   server memory and datacentre drives, which are priced on other contracts; NAS
@@ -218,7 +224,8 @@ Either way it counts as your decision, and no crawl or recheck moves it back. Ru
 changes only ever reach unclassified products — a product with a category
 keeps it. When a rule turns out to have been wrong, correcting what it filed
 is a deliberate step: `python -m nandtrack.recheck` lists every categorised
-product today's rules would file differently, with counts, and changes only
+product today's rules would file differently, or send back to review because of its part
+number, with counts, and changes only
 the moves you name (`--apply FROM:TO`), after backing the database up. It
 refuses to run while NANDTrack is open, so quit the app first.
 
@@ -446,6 +453,7 @@ nandtrack/
   db.py                 SQLite: products, prices, crawls, alerts (WAL, one conn per thread)
   catalog.py            the five categories (and, frozen, the SKUs older versions shipped)
   classify.py           a product's category and attributes from its name, never guessed
+  partnumbers.py        listings that share a part number, compared with each other
   discovery.py          crawls: daily and weekly passes, resumable, guarded delisting
   review.py             your verdicts on unclassified products
   recheck.py            deliberate re-filing of categorised products, counted first

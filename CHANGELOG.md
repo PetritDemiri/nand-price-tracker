@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Memory is placed by its part number too.** "Crucial CT32G48C40S5, 32GB DDR5" says
+  neither laptop nor desktop, and was filed as desktop memory; S5 is Crucial's code for
+  a SO-DIMM. Laptop, server and ECC part numbers are now known for 15 brands, each tied
+  to its brand and to the evidence for it: the maker's own pages, or names in the shops
+  that say so. Laptop modules go to Laptop RAM; server and ECC modules are set aside.
+- **Listings of one part number are compared.** When another listing of exactly the same
+  number says SO-DIMM, ECC or registered, that counts for a new product as well. If they
+  contradict each other, or something you decided, the product waits under To review.
+- **recheck can send a product back to review** when its part number contradicts its
+  name or another listing: `--apply ram:unclassified`.
+
 ## v2.6.0
 
 One button that removes everything NANDTrack made, and controls that look switched off

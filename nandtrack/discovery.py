@@ -79,7 +79,7 @@ from functools import partial
 from typing import Callable, Collection, Dict, List, Optional, Pattern, Sequence, Tuple
 from urllib.parse import urlencode
 
-from . import classify, scrape
+from . import classify, partnumbers, scrape
 from .catalog import CATEGORIES
 from .db import DELISTED, LISTED, Database, iso, parse_iso, utcnow
 from .db import IGNORED as IGNORED_VERDICT
@@ -299,6 +299,7 @@ class Crawler:
         self.rules = rules if rules is not None else scrape.load_rules(retailer)
         self.cfg = config(self.rules)
         self.classifier = classify.build(self.rules, set(CATEGORIES))
+        self._listings: Optional[partnumbers.Listings] = None
         self._get = get
         self._wait = wait
         self._clock = clock
@@ -672,9 +673,11 @@ class Crawler:
     def _place(self, tile: scrape.ListingTile, entry: Dict, stamp: str,
                feed: Feed) -> Optional[int]:
         """The product a tile is, created or linked if need be; None if ignored."""
-        verdict = self.classifier.classify(tile.name)
-        _count(entry, verdict, tile.name)
+        if self._listings is None:
+            self._listings = partnumbers.of(self.db, self.classifier)
         existing = self.db.shop_product(self.shop, tile.id)
+        verdict = self._listings.classify(tile.name, existing["id"] if existing else None)
+        _count(entry, verdict, tile.name)
         if existing is not None:
             self._refresh(existing, tile, verdict, stamp, feed)
             return int(existing["id"])
@@ -684,13 +687,15 @@ class Crawler:
             else classify.UNCLASSIFIED_CATEGORY
         a = self.classifier.attributes(tile.name, verdict.category)
         entry["new"] += 1
-        return self.db.add_discovered({
+        pid = self.db.add_discovered({
             "shop": self.shop, "shop_id": tile.id, "sku": f"{self.shop}:{tile.id}",
             "name": classify.normalise(tile.name), "url": tile.url, "category": category,
             "brand": a.brand, "capacity_gb": a.capacity_gb, "form_factor": a.form_factor,
             "interface": a.interface or a.model, "seen": stamp,
             "review_reason": None if verdict.status == classify.CLASSIFIED else verdict.reason,
         })
+        self._listings.add(pid, tile.name)
+        return pid
 
     def _refresh(self, row, tile: scrape.ListingTile, verdict: classify.Classification,
                  stamp: str, feed: Feed) -> None:

@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from . import classify, scrape
+from . import classify, partnumbers, scrape
 from .catalog import CATEGORIES
 from .db import Database
 from .paths import data_dir
@@ -44,7 +44,7 @@ class Move:
     product_id: int
     name: str
     old: str
-    new: str                 # a category, or IGNORED
+    new: str                 # a category, IGNORED, or UNCLASSIFIED (back to review)
     reason: str = ""
 
 
@@ -52,8 +52,11 @@ def plan(db: Database, shop: str = "gjirafa50",
          classifier: Optional[classify.Classifier] = None) -> Dict[Tuple[str, str], List[Move]]:
     """Every categorised product today's rules would file elsewhere, by (from, to).
     Products the rules can no longer place at all are not listed: the rules
-    being unsure is no reason to take a category away."""
+    being unsure is no reason to take a category away. A part number that
+    contradicts the name, or that two listings describe differently, is: that
+    is evidence against the category, and the move is back to review."""
     classifier = classifier or classify.build(scrape.load_rules(shop), set(CATEGORIES))
+    listings = partnumbers.of(db, classifier)
     moves: Dict[Tuple[str, str], List[Move]] = defaultdict(list)
     rows = db.conn.execute(
         "SELECT id, name, category FROM products WHERE shop=? AND category != ? "
@@ -68,12 +71,15 @@ def plan(db: Database, shop: str = "gjirafa50",
             pid, name, category, IGNORED,
             (reason or "").replace("set aside by the rules: ", "") or "set aside"))
     for pid, name, category in rows:
-        verdict = classifier.classify(name)
+        verdict = listings.classify(name, pid)
         if verdict.status == classify.CLASSIFIED and verdict.category != category:
             moves[(category, verdict.category)].append(Move(pid, name, category, verdict.category))
         elif verdict.status == classify.IGNORED:
             moves[(category, IGNORED)].append(
                 Move(pid, name, category, IGNORED, verdict.reason))
+        elif verdict.conflict:
+            moves[(category, UNCLASSIFIED)].append(
+                Move(pid, name, category, UNCLASSIFIED, verdict.reason))
     return dict(moves)
 
 
@@ -88,6 +94,13 @@ def apply(db: Database, moves: Sequence[Move], shop: str = "gjirafa50",
             db.update_discovered(m.product_id, {
                 "category": UNCLASSIFIED, "reviewed": IGNORED,
                 "review_reason": f"set aside by the rules: {m.reason}"})
+            continue
+        if m.new == UNCLASSIFIED:
+            # Back to waiting for you, with nothing read from the name but the brand:
+            # the same as a new product the rules can't place.
+            db.update_discovered(m.product_id, {
+                "category": UNCLASSIFIED, "reviewed": None, "review_reason": m.reason,
+                "capacity_gb": None, "form_factor": "", "interface": ""})
             continue
         a = classifier.attributes(m.name, m.new)
         db.update_discovered(m.product_id, {
@@ -110,7 +123,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m nandtrack.recheck", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--apply", action="append", default=[], metavar="FROM:TO",
-                        help="carry out one listed move, e.g. ram:ram_sodimm or ram:ignored")
+                        help="carry out one listed move, e.g. ram:ram_sodimm, ram:ignored "
+                             "or ram:unclassified (back to review)")
     parser.add_argument("--examples", type=int, default=5, help="names shown per move")
     args = parser.parse_args(argv)
 
