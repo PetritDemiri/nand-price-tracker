@@ -69,4 +69,5 @@ def ignore(db: Database, product_ids: Iterable[int]) -> None:
 
 
 def restore(db: Database, product_ids: Iterable[int]) -> None:
+    """Back to waiting, until you decide: no crawl sets it aside or places it again."""
     db.set_ignored([int(p) for p in product_ids], False)

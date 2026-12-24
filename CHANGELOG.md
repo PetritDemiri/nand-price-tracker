@@ -7,6 +7,15 @@
   a SO-DIMM. Laptop, server and ECC part numbers are now known for 15 brands, each tied
   to its brand and to the evidence for it: the maker's own pages, or names in the shops
   that say so. Laptop modules go to Laptop RAM; server and ECC modules are set aside.
+- **Desktop memory is never assumed.** Memory that didn't say laptop was filed as Desktop
+  RAM, and laptop and server modules came with it. A module now goes there only when its
+  name says desktop, DIMM or UDIMM, its part number means that, or it belongs to a line
+  sold only as desktop modules, such as Trident Z or Fury Beast. A line that also has
+  laptop modules doesn't count, and a laptop line such as Fury Impact rules it out.
+  Everything else waits under To review, so a new installation has more waiting there.
+  The lines are in the rules file, each with its evidence.
+- **What is sent to review stays there.** A product sent back to review, or brought back
+  from Set aside, was placed again by the next crawl. Now only you decide it.
 - **Listings of one part number are compared.** When another listing of exactly the same
   number says SO-DIMM, ECC or registered, that counts for a new product as well. If they
   contradict each other, or something you decided, the product waits under To review.

@@ -3,7 +3,7 @@
 Shops describe one module in different words. Gjirafa50 lists "Crucial
 CT32G48C40S5, 32GB, DDR5 SO DIMM"; Foleja lists "Crucial CT32G48C40S5, 32 GB,
 DDR5" and leaves out that it is a laptop module. The part number is the same, so
-what one listing says holds for the other: SO-DIMM, ECC or registered, read as if
+what one listing says holds for the other: SO-DIMM, DIMM, ECC or registered, read as if
 its own name had said it (classify.classify's `also`).
 
 Only what a name states counts, never where a listing was filed: a category can be
@@ -21,7 +21,7 @@ import re
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 from . import classify
-from .db import Database
+from .db import ASSIGNED, IGNORED, Database
 
 BY_RULE = "set aside by the rules: "      # review_reason of what the rules set aside
 
@@ -47,7 +47,7 @@ def numbers(name: str) -> Set[str]:
 
 
 class _Listing(NamedTuple):
-    states: Tuple[str, ...]       # what its name says: SO-DIMM, ECC, registered
+    states: Tuple[str, ...]       # what its name says: SO-DIMM, DIMM, ECC, registered
     desktop: bool                 # ... or that it is for desktops
     decided: Optional[str]        # your decision, a category or "ignored"; None if none
 
@@ -110,7 +110,8 @@ def of(db: Database, classifier: classify.Classifier) -> Listings:
     for pid, name, category, reviewed, reason in db.conn.execute(
             "SELECT id, name, category, reviewed, review_reason FROM products "
             "WHERE active = 1 AND NOT custom").fetchall():
-        yours = reviewed and not (reason or "").startswith(BY_RULE)
-        decided = ("ignored" if reviewed == "ignored" else category) if yours else None
+        # Waiting because it was sent to review is no decision.
+        yours = reviewed in (ASSIGNED, IGNORED) and not (reason or "").startswith(BY_RULE)
+        decided = (IGNORED if reviewed == IGNORED else category) if yours else None
         listings.add(pid, name, decided)
     return listings

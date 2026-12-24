@@ -96,11 +96,7 @@ def apply(db: Database, moves: Sequence[Move], shop: str = "gjirafa50",
                 "review_reason": f"set aside by the rules: {m.reason}"})
             continue
         if m.new == UNCLASSIFIED:
-            # Back to waiting for you, with nothing read from the name but the brand:
-            # the same as a new product the rules can't place.
-            db.update_discovered(m.product_id, {
-                "category": UNCLASSIFIED, "reviewed": None, "review_reason": m.reason,
-                "capacity_gb": None, "form_factor": "", "interface": ""})
+            db.send_to_review(m.product_id, m.reason)     # and there it stays until you decide
             continue
         a = classifier.attributes(m.name, m.new)
         db.update_discovered(m.product_id, {

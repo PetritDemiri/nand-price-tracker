@@ -710,7 +710,7 @@ class Crawler:
             fields["url"] = tile.url
         current = row["category"]
         if row["reviewed"]:
-            pass                     # your verdict (a category, or set aside) stands
+            pass    # your verdict (a category, or set aside) stands; so does being sent to review
         elif current == classify.UNCLASSIFIED_CATEGORY:
             if verdict.status == classify.CLASSIFIED:
                 a = self.classifier.attributes(tile.name, verdict.category)

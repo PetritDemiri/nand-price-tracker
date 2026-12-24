@@ -39,6 +39,9 @@ LISTED, DELISTED, RETIRED = "listed", "delisted", "retired"
 # Your verdict on a product the rules could not place: `assigned` (you gave it a
 # category) or `ignored` (not one of ours). Either way later crawls leave it be.
 ASSIGNED, IGNORED = "assigned", "ignored"
+# Not a verdict: sent to review on purpose, so nothing but you takes it out again. A
+# product a crawl couldn't place has NULL here, and the rules may still place it.
+WAITING = "waiting"
 
 PRODUCTS_TABLE = """
 CREATE TABLE IF NOT EXISTS {name} (
@@ -64,7 +67,8 @@ CREATE TABLE IF NOT EXISTS {name} (
     missed_crawls INTEGER NOT NULL DEFAULT 0,
     gtin          TEXT,
     review_reason TEXT,                 -- why it is 'unclassified', for the reviewer
-    reviewed      TEXT,                 -- assigned | ignored: your verdict, kept
+    reviewed      TEXT,                 -- assigned | ignored: your verdict, kept;
+                                        -- waiting: sent to review, only you decide
     UNIQUE (shop, shop_id)
 );
 """
@@ -515,7 +519,8 @@ class Database:
             "crawls": one("SELECT COUNT(*) FROM crawls WHERE state='done'"),
             "watched": len(self.products(watched_only=True)),       # as the watchlist has it
             "alerts": len(self.alerts(enabled_only=False)),         # as Settings lists them
-            "reviewed": one("SELECT COUNT(*) FROM products WHERE reviewed IS NOT NULL"),
+            "reviewed": one("SELECT COUNT(*) FROM products "
+                            "WHERE reviewed IN ('assigned', 'ignored')"),
             "added": one("SELECT COUNT(*) FROM products WHERE custom=1 AND active=1"),
         }
 
@@ -595,7 +600,8 @@ class Database:
             SELECT p.*, s.last_price AS price
             FROM products p LEFT JOIN price_summary s ON s.product_id = p.id
             WHERE p.active = 1 AND p.category = 'unclassified' AND p.status = 'listed'
-              AND p.reviewed IS """ + ("'ignored'" if ignored else "NULL") + """
+              AND """ + ("p.reviewed = 'ignored'" if ignored
+                         else "(p.reviewed IS NULL OR p.reviewed = 'waiting')") + """
             ORDER BY p.review_reason, p.name
         """
         return list(self.conn.execute(sql))
@@ -603,7 +609,7 @@ class Database:
     def review_count(self) -> int:
         return int(self.conn.execute(
             "SELECT COUNT(*) c FROM products WHERE active=1 AND category='unclassified' "
-            "AND status='listed' AND reviewed IS NULL").fetchone()["c"])
+            "AND status='listed' AND (reviewed IS NULL OR reviewed='waiting')").fetchone()["c"])
 
     def assign_category(self, product_id: int, category: str, attrs: dict) -> None:
         """Your verdict: this product is in `category`. attrs: capacity_gb,
@@ -618,14 +624,25 @@ class Database:
 
     def set_ignored(self, product_ids: Sequence[int], ignored: bool = True) -> None:
         """Set aside (or bring back) products waiting for review. They stay
-        unclassified, in no figure, and later crawls don't reconsider them."""
+        unclassified, in no figure, and later crawls don't reconsider them -
+        nor one you bring back: it is on the list because you want to decide."""
         if not product_ids:
             return
         marks = ",".join("?" * len(product_ids))
         with self._write_lock:
             self.conn.execute(
                 f"UPDATE products SET reviewed=? WHERE category='unclassified' "
-                f"AND id IN ({marks})", [IGNORED if ignored else None, *product_ids])
+                f"AND id IN ({marks})", [IGNORED if ignored else WAITING, *product_ids])
+            self.conn.commit()
+
+    def send_to_review(self, product_id: int, reason: str) -> None:
+        """Take a product out of its category, to wait for you. Nothing read from its
+        name but the brand stays, and no crawl or recheck puts it back: only you do."""
+        with self._write_lock:
+            self.conn.execute(
+                "UPDATE products SET category='unclassified', reviewed=?, review_reason=?, "
+                "capacity_gb=NULL, form_factor='', interface='' WHERE id=?",
+                (WAITING, reason, product_id))
             self.conn.commit()
 
     def product(self, product_id: int) -> Optional[sqlite3.Row]:

@@ -30,6 +30,10 @@ DDR5" says neither laptop nor desktop, but S5 is Crucial's code for a SO-DIMM. T
 known ones are data (`part_numbers`), each tied to its brand and its evidence, and are
 read as if the name said what they mean.
 
+Desktop memory is never assumed. It needs the word (desktop, DIMM, UDIMM), a part number
+that means it, or a line sold only as desktop modules, such as Trident Z (`lines`). A
+laptop line, such as Fury Impact, rules desktop out whatever else the name says.
+
 A weak signal is only ever used to reject, never to accept: "rpm" can stop
 something being an SSD, but nothing becomes a hard drive - or anything else -
 because it mentions rpm (a washing machine does: "1200rpm").
@@ -50,6 +54,8 @@ UNCLASSIFIED_CATEGORY = "unclassified"
 
 MEMORY = ("ram", "ram_sodimm")
 SO_DIMM = "SO-DIMM"               # what a laptop module's part number means
+UDIMM = "UDIMM"                   # ... and a desktop module's
+DESKTOP = "desktop"               # what a desktop line's name says
 
 
 class ClassifyRulesError(ValueError):
@@ -61,7 +67,7 @@ class Classification:
     status: str                       # CLASSIFIED, UNCLASSIFIED or IGNORED
     category: Optional[str] = None    # set only when CLASSIFIED
     reason: str = ""                  # why, in words a reviewer can act on
-    conflict: bool = False            # its part number contradicts a name: for a reviewer
+    conflict: bool = False            # its number or line contradicts it: for a reviewer
 
     @property
     def tracked(self) -> bool:
@@ -98,6 +104,12 @@ class PartNumber:
     means: str                   # words a name could have said: "SO-DIMM", "server memory"
 
 
+@dataclass(frozen=True)
+class Line:
+    brand: Pattern
+    line: Pattern
+
+
 @dataclass
 class Classifier:
     categories: List[_Category]
@@ -106,6 +118,8 @@ class Classifier:
     part_numbers: List[PartNumber] = field(default_factory=list)
     states: List[Tuple[str, Pattern]] = field(default_factory=list)   # word -> how names say it
     desktop: Optional[Pattern] = None
+    desktop_lines: List[Line] = field(default_factory=list)
+    laptop_lines: List[Line] = field(default_factory=list)
 
     def classify(self, name: str, also: Iterable[str] = ()) -> Classification:
         return classify(name, self, also)
@@ -124,6 +138,14 @@ class Classifier:
     def says_desktop(self, name: str) -> bool:
         return self.desktop is not None and bool(self.desktop.search(normalise(name)))
 
+    def desktop_line(self, name: str) -> str:
+        """The line in this name that is sold only as desktop memory, or ""."""
+        return _line(normalise(name), self.desktop_lines)
+
+    def laptop_line(self, name: str) -> str:
+        """The laptop memory line in this name, or ""."""
+        return _line(normalise(name), self.laptop_lines)
+
     def is_memory(self, name: str) -> bool:
         """The name says it is a memory module, whatever kind."""
         text = normalise(name)
@@ -131,6 +153,14 @@ class Classifier:
 
     def attributes(self, name: str, category: Optional[str]) -> Attributes:
         return attributes(name, category, self)
+
+
+def _line(text: str, lines: List[Line]) -> str:
+    for known in lines:
+        m = known.line.search(text)
+        if m and known.brand.search(text):
+            return m.group(0)
+    return ""
 
 
 def _compile(pattern: str, where: str) -> Pattern:
@@ -191,7 +221,34 @@ def build(rules: Dict, known: Optional[set] = None) -> Classifier:
             r"(?<![\w.])" + re.escape(brand).replace(r"\ ", r"\s+") + r"(?![\w])", re.I)))
     known, states, desktop = _part_numbers(section.get("part_numbers"))
     return Classifier(categories, _named(section.get("ignore"), "classify.ignore"), brands,
-                      known, states, desktop)
+                      known, states, desktop, *_lines(section.get("lines")))
+
+
+def _brand_pattern(brand: str, at: str) -> Pattern:
+    return _compile(r"(?<!\w)" + re.escape(brand).replace(r"\ ", r"\s*") + r"(?!\w)", at)
+
+
+def _lines(spec) -> Tuple[List[Line], List[Line]]:
+    where = "classify.lines"
+    if spec is None:
+        return [], []
+    if not isinstance(spec, dict) or not all(isinstance(spec.get(k, []), list)
+                                             for k in ("desktop", "laptop")):
+        raise ClassifyRulesError(f"{where}: must be an object of 'desktop' and 'laptop' lists")
+    found: Dict[str, List[Line]] = {"desktop": [], "laptop": []}
+    for kind, lines in found.items():
+        for i, entry in enumerate(spec.get(kind, [])):
+            at = f"{where}.{kind}[{i}]"
+            brands = entry.get("brand") if isinstance(entry, dict) else None
+            brands = [brands] if isinstance(brands, str) else brands
+            if not isinstance(brands, list) or not brands or not all(
+                    isinstance(v, str) and v.strip()
+                    for v in (*brands, entry.get("line"), entry.get("because"))):
+                raise ClassifyRulesError(f"{at}: needs a brand (or a list of its spellings), a "
+                                         f"line, and because of what evidence")
+            line = _compile(r"(?<!\w)(?:" + entry["line"] + r")(?!\w)", at)
+            lines += [Line(_brand_pattern(brand, at), line) for brand in brands]
+    return found["desktop"], found["laptop"]
 
 
 def _part_numbers(spec) -> Tuple[List[PartNumber], List[Tuple[str, Pattern]], Optional[Pattern]]:
@@ -209,7 +266,7 @@ def _part_numbers(spec) -> Tuple[List[PartNumber], List[Tuple[str, Pattern]], Op
             raise ClassifyRulesError(f"{at}: needs a brand, a number, what it means, and "
                                      f"because of what evidence")
         known.append(PartNumber(
-            _compile(r"(?<!\w)" + re.escape(entry["brand"]).replace(r"\ ", r"\s*") + r"(?!\w)", at),
+            _brand_pattern(entry["brand"], at),
             _compile(r"(?<![\w-])(?:" + entry["number"] + r")(?!\w)", at), entry["means"]))
     desktop = spec.get("desktop")
     return (known, _named(spec.get("states"), f"{where}.states"),
@@ -237,16 +294,27 @@ def classify(name: str, rules: Classifier, also: Iterable[str] = ()) -> Classifi
     if not text:
         return Classification(UNCLASSIFIED, reason="the product has no name")
     means = rules.part_means(text)
+    memory = rules.is_memory(text)
+    laptop_line = rules.laptop_line(text) if memory else ""
+    desktop_line = rules.desktop_line(text) if memory else ""
     known = [*means, *also]
     verdict = _by_words(text, rules)
-    if not known or verdict.status == IGNORED:
+    if verdict.status == IGNORED:
         return verdict                    # the name alone settles it, in its own words
-    verdict = _by_words(" ".join([text, *known]), rules)
-    if verdict.status == CLASSIFIED and SO_DIMM in known and rules.says_desktop(text) \
-            and SO_DIMM not in rules.stated(text):
+    if known or desktop_line:
+        verdict = _by_words(" ".join([text, *known, *([DESKTOP] if desktop_line else [])]), rules)
+    says_laptop = SO_DIMM in rules.stated(text)
+    if verdict.status == CLASSIFIED and SO_DIMM in known and not says_laptop \
+            and (desktop_line or rules.says_desktop(text)):
         return Classification(UNCLASSIFIED, conflict=True, reason=(
             "the name says desktop, but the part number is a laptop module's" if SO_DIMM in means
             else "the name says desktop, but the same part number is listed as a laptop module"))
+    if verdict.category == "ram_sodimm" and UDIMM in means:
+        return Classification(UNCLASSIFIED, conflict=True, reason=(
+            "the name says laptop, but the part number is a desktop module's"))
+    if laptop_line and verdict.status != IGNORED and verdict.category != "ram_sodimm":
+        return Classification(UNCLASSIFIED, conflict=True, reason=(
+            f"{laptop_line} is a laptop memory line, but nothing says SO-DIMM"))
     return verdict
 
 

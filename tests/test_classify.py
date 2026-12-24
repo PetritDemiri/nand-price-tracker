@@ -43,7 +43,7 @@ PLACED = {
         "Ddr4 KINGSPEC DDR4 8GB Longdimm",
         "Memorie RAM Goodram DDR5 CUDIMM, 16GB, 6400MT/s, pa ftohës",
         # "Non ECC" and on-die ECC are ordinary desktop memory.
-        "Memorie RAM Crucial DDR4, 16GB, 3200MHz, Non ECC",
+        "Memorie RAM Crucial DIMM DDR4, 16GB, 3200MHz, Non ECC",
         "Memorie RAM Silicon Power DDR5 32GB Kit, 4800MHz, DIMM 288-pin, on-die ECC",
     ],
     # Laptop modules: their own category, so desktop RAM's figures stay desktop-only.
@@ -161,7 +161,9 @@ NOT_PLACED = {
     "Kartelë grafike AVerMedia Live Gamer 4K (61GC5730A0AS)": (UNCLASSIFIED, "GPU chip"),
     "Memorie RAM Kingston 8GB DDR3 1600MHz": (IGNORED, "DDR3"),
     # 3200 says DDR4, but nothing says desktop or laptop.
-    "Memorie RAM Kingston 16GB, 3200MHz": (UNCLASSIFIED, "no desktop word"),
+    "Memorie RAM Kingston 16GB, 3200MHz": (UNCLASSIFIED, "doesn't settle which"),
+    # DDR4, and still neither: it was assumed to be desktop memory until 2026-12-24.
+    "Memorie RAM Crucial DDR4, 16GB, 3200MHz, Non ECC": (UNCLASSIFIED, "doesn't settle which"),
     "Memorie RAM Kingston 16GB, 2400MHz": (UNCLASSIFIED, "DDR4 or DDR5"),
     "Memorie RAM AFOX SO-DIMM, 8GB, DDR3L, 1333MHz": (IGNORED, "DDR3"),
     "Memorie RAM CoreParts MMD8804, 16GB DDR3L 1600MHz ECC": (IGNORED, "DDR3"),
@@ -426,9 +428,10 @@ class SampleTests(unittest.TestCase):
             ("gpu", CLASSIFIED, "gpu"): 505, ("gpu", IGNORED, None): 58,
             ("gpu", UNCLASSIFIED, None): 1,
             # The SO-DIMM is laptop RAM; the Viper Venom ECC module awaits review.
-            ("ram", CLASSIFIED, "ram"): 17, ("ram", CLASSIFIED, "ram_sodimm"): 1,
+            # So does "G.Skill, 32GB (2 x 16GB), DDR5, 6000MHz", which says neither form.
+            ("ram", CLASSIFIED, "ram"): 16, ("ram", CLASSIFIED, "ram_sodimm"): 1,
             ("ram", IGNORED, None): 4,                           # + the washing machine
-            ("ram", UNCLASSIFIED, None): 1,
+            ("ram", UNCLASSIFIED, None): 2,
             ("disk", CLASSIFIED, "nvme_ssd"): 25, ("disk", CLASSIFIED, "sata_ssd"): 10,
             ("disk", IGNORED, None): 13, ("disk", UNCLASSIFIED, None): 4,
         })
@@ -494,15 +497,13 @@ class SpeedGenerationTests(unittest.TestCase):
                 self.assertEqual(C.attributes(name, category).interface, spec)
 
     def test_speed_never_makes_it_desktop(self) -> None:
-        # Fury Impact is a laptop line whose names never say so.
-        for name in ("Memorie RAM Kingston Fury Impact, 16GB, 3200 MHz, e zezë",
-                     "Memorie operative Klevv Bolt X, 8GB, 3600",
+        for name in ("Memorie RAM Kingston ValueRAM, 16GB, 3200 MHz, e zezë",
                      # A 288-pin desktop DIMM by its page; the name says neither.
                      "RAM Memorje Innovation IT 2666 16GB CL19-19-19 1.20V LD 8-Chip"):
             with self.subTest(name=name):
                 result = C.classify(name)
                 self.assertEqual(result.status, UNCLASSIFIED)
-                self.assertIn("no desktop word", result.reason)
+                self.assertIn("doesn't settle which", result.reason)
 
     def test_1600_is_older_memory(self) -> None:
         result = C.classify("Memorie operative Dell P4T2F, 4GB, DIMM, 1600MHz")
@@ -590,7 +591,7 @@ class ServerPartNumberTests(unittest.TestCase):
 
     def test_desktop_and_laptop_part_numbers_are_not(self) -> None:
         for name, category in (
-                ("Memorie RAM Micron MTA4ATF51264AZ-3G2J1, DDR4, 4GB 3200MHz, CL22", "ram"),
+                ("Memorie RAM Micron MTA4ATF51264AZ-3G2J1, DIMM DDR4, 4GB 3200MHz, CL22", "ram"),
                 ("Memorie RAM laptopi SK Hynix HMA81GS6AFR8N UH, 8GB, DDR4 2133MHz", "ram_sodimm"),
                 ("Memorie RAM G.Skill Trident Z5 Neo RGB, DDR5, 32 GB, 6000MHz, CL30", "ram"),
                 ("Memorie RAM G.Skill Flare X5 F5-6000J3038F8GH1-FX5, 8GB DDR5 6000 MT/s", "ram")):

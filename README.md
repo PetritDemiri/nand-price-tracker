@@ -203,13 +203,18 @@ alone**, never by the listing it came from, with rules kept as data in
   says neither laptop nor desktop, but S5 is Crucial's code for a SO-DIMM. The known
   codes are data too (`part_numbers`), each with its brand and its evidence: the
   maker's own pages, or names in the shops that say it. What another listing of
-  exactly the same number says (SO-DIMM, ECC, registered) counts as well, and when
+  exactly the same number says (SO-DIMM, DIMM, ECC, registered) counts as well, and when
   listings contradict each other the product waits for review;
+- desktop memory is never assumed. It needs the word (desktop, DIMM, UDIMM), a part number
+  that means it, or a line sold only as desktop modules, such as Trident Z or Fury Beast
+  (`lines`, also with brand and evidence). A line that also has laptop modules, such as
+  Corsair Vengeance, doesn't count, and a laptop line such as Fury Impact rules it out;
 - a name that is confidently something else, named by its own type (a hard
   drive, a memory card, a cable, a laptop or printer part), is not kept. Nor are
   server memory and datacentre drives, which are priced on other contracts; NAS
   drives for home and small offices are kept;
-- anything else — a name that looks like RAM but names no DDR generation, an
+- anything else — a name that looks like RAM but names no DDR generation, or doesn't
+  say desktop or laptop, an
   SSD that doesn't say SATA or NVMe and quotes no speed beyond SATA's, DDR5 that
   says "ECC" (often just the on-die ECC all DDR5 has) — is **never guessed at**.
   It is kept as *unclassified*, out of every figure, and listed under
@@ -220,7 +225,8 @@ a time. Your verdict is kept: later crawls leave reviewed products alone.
 Changed your mind? In a category view, select products and use **Move to…** to
 put them in another category or set them aside; something set aside by mistake
 can be put in a category straight from the review list's *Set aside* view.
-Either way it counts as your decision, and no crawl or recheck moves it back. Rule
+Either way it counts as your decision, and no crawl or recheck moves it back. A product
+sent back to review, or brought back from *Set aside*, stays there until you decide. Rule
 changes only ever reach unclassified products — a product with a category
 keeps it. When a rule turns out to have been wrong, correcting what it filed
 is a deliberate step: `python -m nandtrack.recheck` lists every categorised
