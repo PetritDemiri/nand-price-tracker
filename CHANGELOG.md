@@ -12,13 +12,22 @@
   name says desktop, DIMM or UDIMM, its part number means that, or it belongs to a line
   sold only as desktop modules, such as Trident Z or Fury Beast. A line that also has
   laptop modules doesn't count, and a laptop line such as Fury Impact rules it out.
-  Everything else waits under To review, so a new installation has more waiting there.
+  Everything else waits under To review.
   The lines are in the rules file, each with its evidence.
 - **What is sent to review stays there.** A product sent back to review, or brought back
   from Set aside, was placed again by the next crawl. Now only you decide it.
+- **Decisions come with the app.** Hundreds of products can't be placed by their names,
+  and every new user had to review them all. Each has now been looked at by hand, and
+  the decisions ship with NANDTrack: 580 of them, by the shop's own product number. Your
+  own decision always comes first, then a shipped one, then the rules, and a shipped one
+  counts only while the product still has the name it was decided under. In an existing
+  installation they settle what waits under To review and correct what only the rules had
+  placed, after a backup (`prices.db.pre-decisions.bak`); the app says once how many, and
+  the log names each one corrected. Nothing you decided is touched, and you can change a
+  shipped decision like any other.
 - **Listings of one part number are compared.** When another listing of exactly the same
   number says SO-DIMM, ECC or registered, that counts for a new product as well. If they
-  contradict each other, or something you decided, the product waits under To review.
+  contradict each other, or something already decided, the product waits under To review.
 - **recheck can send a product back to review** when its part number contradicts its
   name or another listing: `--apply ram:unclassified`.
 

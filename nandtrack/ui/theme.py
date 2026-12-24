@@ -126,6 +126,10 @@ QToolTip {{
 #WordMarkSub {{ color: {c['ink_faint']}; font-size: 11.5px; }}
 #NavGroup {{ color: {c['ink_faint']}; font-size: 11.5px; padding: 14px 14px 4px 17px; }}
 
+/* ---- the strip that says something once ---- */
+#NoticeBar {{ background: {c['panel']}; border-bottom: 1px solid {c['line']}; }}
+#NoticeText {{ color: {c['ink']}; }}
+
 /* ---- the banner while there is no internet connection ---- */
 #OfflineBanner {{ background: {c['warn']}; border-bottom: 1px solid {c['warn_line']}; }}
 #BannerTitle {{ color: {c['warn_ink']}; font-weight: 650; }}

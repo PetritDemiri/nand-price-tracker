@@ -25,7 +25,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import autostart, paths, scrape
-from .db import DISCOVERY_BACKUP_SUFFIX, SPLIT_BACKUP_SUFFIX, Database, parse_iso
+from .db import (DECISIONS_BACKUP_SUFFIX, DISCOVERY_BACKUP_SUFFIX, SPLIT_BACKUP_SUFFIX,
+                 Database, parse_iso)
 
 log = logging.getLogger("nandtrack.wipe")
 
@@ -41,7 +42,7 @@ _NAMES = {
     **{f"nandtrack.log{n}": LOG for n in ("", ".1", ".2", ".3")},
     **{name: LOCK for name in _LOCKS},
     **{f"prices.db{suffix}{partial}": BACKUP          # .partial: one cut off half way
-       for suffix in (SPLIT_BACKUP_SUFFIX, DISCOVERY_BACKUP_SUFFIX)
+       for suffix in (SPLIT_BACKUP_SUFFIX, DISCOVERY_BACKUP_SUFFIX, DECISIONS_BACKUP_SUFFIX)
        for partial in ("", ".partial")},
 }
 _RECHECK_BACKUP = re.compile(r"prices\.before-recheck-\d{8}-\d{6}\.db")

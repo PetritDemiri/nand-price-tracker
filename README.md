@@ -39,7 +39,7 @@ folder and, if you switched it on, one Windows start-up entry.
 It deletes only files it knows are its own, by name: `prices.db` with its `-wal`
 and `-shm`, `settings.json`, `sources.json`, your rule overrides in `rules\`,
 `nandtrack.log` and its older parts, `nandtrack.lock`, and the backups the app made
-itself (`prices.db.pre-split.bak`, `prices.db.pre-discovery.bak`,
+itself (`prices.db.pre-split.bak`, `prices.db.pre-discovery.bak`, `prices.db.pre-decisions.bak`,
 `prices.before-recheck-….db`). Anything else in the folder stays, and so do the
 charts and CSVs you exported. The data folder goes only if it is empty afterwards.
 Links and junctions are neither followed nor removed. If a file can't be deleted,
@@ -219,6 +219,17 @@ alone**, never by the listing it came from, with rules kept as data in
   says "ECC" (often just the on-die ECC all DDR5 has) — is **never guessed at**.
   It is kept as *unclassified*, out of every figure, and listed under
   **To review** with the reason.
+
+Hundreds of products can't be placed by their names alone. Those listed when a version
+came out were looked at by hand - the shop's page, the maker's part number - and the
+decisions ship with the app (`nandtrack/rules/decisions.json`), so **To review** holds
+only what is new since. The order is always: your own decision, then a shipped one, then
+the rules. A shipped decision is for one product of one shop, by the shop's own number,
+and only while the name is the one it was decided under, as a shop can give a number to
+something else. In an existing installation it settles what waits for review and corrects
+what only the rules had placed, after a backup, and the app says once how many; what you
+decided stays. You can change a shipped decision like any other. `python -m
+nandtrack.decisions` makes the file from a database, before a release.
 
 In **To review** you put products in a category or set them aside, several at
 a time. Your verdict is kept: later crawls leave reviewed products alone.
@@ -462,6 +473,7 @@ nandtrack/
   partnumbers.py        listings that share a part number, compared with each other
   discovery.py          crawls: daily and weekly passes, resumable, guarded delisting
   review.py             your verdicts on unclassified products
+  decisions.py          decisions that ship with the app, and the command that makes the file
   recheck.py            deliberate re-filing of categorised products, counted first
   autostart.py          start with Windows (the per-user Run key)
   wipe.py               Delete all data: the app's own files by name, and a backup first
@@ -493,7 +505,7 @@ nandtrack/
     delete_data.py      the Delete all data dialog, and what follows once the app has closed
     main_window.py      shell, navigation, status strip, tray
     pages.py            when a page is made, laid out and shown; the others in advance
-    banner.py           the strip shown while there is no internet connection
+    banner.py           the strips shown without a connection, and to say something once
 ```
 
 Design notes, since the colours carry meaning: rising prices read copper-warm

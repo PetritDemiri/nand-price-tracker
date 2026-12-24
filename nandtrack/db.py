@@ -29,6 +29,7 @@ SPLIT_BACKUP_SUFFIX = ".pre-split.bak"
 # before that had baseline/surge_scale NOT NULL; the products table is rebuilt
 # once (after a backup) to this layout, and the shipped products are retired.
 DISCOVERY_BACKUP_SUFFIX = ".pre-discovery.bak"
+DECISIONS_BACKUP_SUFFIX = ".pre-decisions.bak"      # before shipped ones first moved anything
 RETIRED_META_KEY = "builtins_retired"
 
 # Product status: `listed` - a shop lists it (or a product you added yourself);
@@ -42,6 +43,18 @@ ASSIGNED, IGNORED = "assigned", "ignored"
 # Not a verdict: sent to review on purpose, so nothing but you takes it out again. A
 # product a crawl couldn't place has NULL here, and the rules may still place it.
 WAITING = "waiting"
+# Who made a verdict, in decided_by: NULL is you, SHIPPED came with the app (decisions.py).
+SHIPPED = "shipped"
+BY_RULE = "set aside by the rules: "      # review_reason of what the rules set aside
+SHIPPED_NOTICE_META_KEY = "shipped_notice"    # "settled corrected", until you have read it
+
+
+def yours(row) -> bool:
+    """Whether where this product is was decided by you, or typed in by you: neither a
+    shipped decision nor a rule may change it."""
+    return bool(row["custom"]) or (row["reviewed"] in (ASSIGNED, IGNORED)
+                                   and row["decided_by"] != SHIPPED
+                                   and not (row["review_reason"] or "").startswith(BY_RULE))
 
 PRODUCTS_TABLE = """
 CREATE TABLE IF NOT EXISTS {name} (
@@ -69,6 +82,8 @@ CREATE TABLE IF NOT EXISTS {name} (
     review_reason TEXT,                 -- why it is 'unclassified', for the reviewer
     reviewed      TEXT,                 -- assigned | ignored: your verdict, kept;
                                         -- waiting: sent to review, only you decide
+    decided_by    TEXT,                 -- NULL: you | shipped: it came with the app
+    decided_name  TEXT,                 -- the product's name when it was decided on
     UNIQUE (shop, shop_id)
 );
 """
@@ -346,6 +361,12 @@ class Database:
                 self.conn.execute("ALTER TABLE products ADD COLUMN review_reason TEXT")
             if "reviewed" not in columns:
                 self.conn.execute("ALTER TABLE products ADD COLUMN reviewed TEXT")
+            if "decided_by" not in columns:
+                self.conn.execute("ALTER TABLE products ADD COLUMN decided_by TEXT")
+            if "decided_name" not in columns:
+                self.conn.execute("ALTER TABLE products ADD COLUMN decided_name TEXT")
+                self.conn.execute("UPDATE products SET decided_name = name "
+                                  "WHERE reviewed IN ('assigned', 'ignored')")
             self._drop_columns(columns)
 
     def _derive(self) -> None:
@@ -520,7 +541,8 @@ class Database:
             "watched": len(self.products(watched_only=True)),       # as the watchlist has it
             "alerts": len(self.alerts(enabled_only=False)),         # as Settings lists them
             "reviewed": one("SELECT COUNT(*) FROM products "
-                            "WHERE reviewed IN ('assigned', 'ignored')"),
+                            "WHERE reviewed IN ('assigned', 'ignored') "
+                            "AND decided_by IS NOT 'shipped'"),
             "added": one("SELECT COUNT(*) FROM products WHERE custom=1 AND active=1"),
         }
 
@@ -617,6 +639,7 @@ class Database:
         with self._write_lock:
             self.conn.execute(
                 "UPDATE products SET category=?, reviewed=?, review_reason=NULL, "
+                "decided_by=NULL, decided_name=name, "
                 "capacity_gb=?, form_factor=?, interface=? WHERE id=?",
                 (category, ASSIGNED, attrs.get("capacity_gb"), attrs.get("form_factor") or "",
                  attrs.get("interface") or "", product_id))
@@ -629,10 +652,16 @@ class Database:
         if not product_ids:
             return
         marks = ",".join("?" * len(product_ids))
+        # A reason that names the rules would make your decision pass for theirs.
+        yours_now = ("reviewed='ignored', decided_name=name, review_reason = CASE WHEN "
+                     f"substr(review_reason, 1, {len(BY_RULE)}) = '{BY_RULE}' "
+                     "THEN 'set aside by you' ELSE review_reason END")
         with self._write_lock:
             self.conn.execute(
-                f"UPDATE products SET reviewed=? WHERE category='unclassified' "
-                f"AND id IN ({marks})", [IGNORED if ignored else WAITING, *product_ids])
+                f"UPDATE products SET decided_by=NULL, "
+                f"{yours_now if ignored else 'reviewed=?, decided_name=NULL'} "
+                f"WHERE category='unclassified' AND id IN ({marks})",
+                [*([] if ignored else [WAITING]), *product_ids])
             self.conn.commit()
 
     def send_to_review(self, product_id: int, reason: str) -> None:
@@ -641,9 +670,54 @@ class Database:
         with self._write_lock:
             self.conn.execute(
                 "UPDATE products SET category='unclassified', reviewed=?, review_reason=?, "
-                "capacity_gb=NULL, form_factor='', interface='' WHERE id=?",
+                "decided_by=NULL, decided_name=NULL, capacity_gb=NULL, form_factor='', interface='' WHERE id=?",
                 (WAITING, reason, product_id))
             self.conn.commit()
+
+    # -- decisions that come with the app (decisions.py) --------------------
+    def shop_products(self) -> List[sqlite3.Row]:
+        """Every product that came from a shop, by its own number there."""
+        return self.conn.execute("SELECT * FROM products WHERE shop_id IS NOT NULL").fetchall()
+
+    def apply_shipped(self, rows: Sequence[dict], settled: int, corrected: int) -> bool:
+        """Place products by shipped decisions, all of them or none, and keep the counts to
+        be said. Before the first that moves a product out of a category, the database is
+        copied; if that fails nothing is changed (False), and the next start tries again."""
+        with self._write_lock:
+            if corrected and not self._backup_once(
+                    DECISIONS_BACKUP_SUFFIX, "applying the decisions that come with the app"):
+                return False
+            try:
+                self.conn.executemany(
+                    "UPDATE products SET category=:category, reviewed=:reviewed, "
+                    "decided_by=:decided_by, decided_name=:decided_name, "
+                    "review_reason=:review_reason, capacity_gb=:capacity_gb, "
+                    "form_factor=:form_factor, interface=:interface WHERE id=:id", rows)
+                self._add_to_notice(settled, corrected)
+                self.conn.commit()
+            except sqlite3.Error:
+                self.conn.rollback()
+                raise
+        return True
+
+    def note_shipped(self, settled: int, corrected: int) -> None:
+        """A crawl did what apply_shipped does: say that too."""
+        with self._write_lock:
+            self._add_to_notice(settled, corrected)
+            self.conn.commit()
+
+    def _add_to_notice(self, settled: int, corrected: int) -> None:
+        if settled or corrected:
+            before = self.shipped_notice()
+            self.conn.execute(
+                "INSERT INTO meta(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (SHIPPED_NOTICE_META_KEY, f"{before[0] + settled} {before[1] + corrected}"))
+
+    def shipped_notice(self) -> Tuple[int, int]:
+        """(settled, corrected) by shipped decisions and not yet read by you."""
+        settled, corrected = (self.get_meta(SHIPPED_NOTICE_META_KEY) or "0 0").split()
+        return int(settled), int(corrected)
 
     def product(self, product_id: int) -> Optional[sqlite3.Row]:
         return self.conn.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
@@ -679,16 +753,19 @@ class Database:
         """Insert a product first seen in a shop's listing; returns its id.
 
         p: shop, shop_id, sku, name, url, category, brand, capacity_gb,
-        form_factor, interface, review_reason, seen (ISO stamp).
+        form_factor, interface, review_reason, seen (ISO stamp); and if a shipped
+        decision places it, reviewed, decided_by and decided_name.
         """
         with self._write_lock:
             cur = self.conn.execute(
                 """INSERT INTO products
                    (sku, name, category, brand, capacity_gb, form_factor, interface,
-                    shop, shop_id, url, status, first_seen, last_seen, review_reason)
+                    shop, shop_id, url, status, first_seen, last_seen, review_reason,
+                    reviewed, decided_by, decided_name)
                    VALUES(:sku, :name, :category, :brand, :capacity_gb, :form_factor,
                           :interface, :shop, :shop_id, :url, 'listed', :seen, :seen,
-                          :review_reason)""", p)
+                          :review_reason, :reviewed, :decided_by, :decided_name)""",
+                {"reviewed": None, "decided_by": None, "decided_name": None, **p})
             self.conn.commit()
         return int(cur.lastrowid)
 
@@ -696,7 +773,7 @@ class Database:
         """Set the given columns on one product. Only discovery's own columns."""
         allowed = {"name", "url", "category", "brand", "capacity_gb", "form_factor",
                    "interface", "status", "last_seen", "missed_crawls", "review_reason",
-                   "shop", "shop_id", "first_seen", "reviewed"}
+                   "shop", "shop_id", "first_seen", "reviewed", "decided_by", "decided_name"}
         bad = set(fields) - allowed
         if bad:
             raise ValueError(f"not a discovery column: {sorted(bad)}")

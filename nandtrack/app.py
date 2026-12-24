@@ -135,6 +135,13 @@ def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
                              f"The price database could not be opened.\n\n{exc}")
         return 1
 
+    # Before anything is drawn, too: it changes what is in the categories.
+    try:
+        from . import decisions
+        decisions.apply_to(db)
+    except Exception:                         # noqa: BLE001
+        log.exception("the decisions that come with the app could not be applied")
+
     # The market index on file has to be in place before anything is drawn.
     try:
         from .marketdata import load_into_curve

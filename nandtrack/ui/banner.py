@@ -1,6 +1,7 @@
-"""The strip across the top of the window while there is no internet connection.
+"""The strips across the top of the window: one while there is no internet
+connection, one to say something once.
 
-It says since when, how old the prices on screen are, and what the last try
+The first says since when, how old the prices on screen are, and what the last try
 brought. It takes its own room above the views and covers nothing: they go on
 working on the saved prices. It has no close button; MainWindow takes it away
 when the connection is really back.
@@ -42,6 +43,34 @@ class WarningMark(QWidget):
         painter.setPen(Qt.NoPen)
         painter.drawEllipse(QPointF(9, 13.1), 1.0, 1.0)
         painter.end()
+
+
+class NoticeBar(QFrame):
+    """Something to know, said once: it stays until you press OK, as NANDTrack may have
+    started in the tray, with nobody looking."""
+
+    read = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("NoticeBar")
+        self.setAttribute(Qt.WA_StyledBackground)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 8, 14, 8)
+        layout.setSpacing(14)
+        self.text = QLabel()
+        self.text.setObjectName("NoticeText")
+        self.text.setWordWrap(True)
+        self.button = QPushButton("OK")
+        self.button.setObjectName("Ghost")
+        self.button.clicked.connect(self.read)
+        layout.addWidget(self.text, 1)
+        layout.addWidget(self.button, 0, Qt.AlignVCenter)
+        self.hide()
+
+    def say(self, text: str) -> None:
+        self.text.setText(text)
+        self.setVisible(bool(text))
 
 
 class OfflineBanner(QFrame):

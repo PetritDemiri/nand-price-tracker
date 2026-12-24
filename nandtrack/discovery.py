@@ -79,9 +79,9 @@ from functools import partial
 from typing import Callable, Collection, Dict, List, Optional, Pattern, Sequence, Tuple
 from urllib.parse import urlencode
 
-from . import classify, partnumbers, scrape
+from . import classify, decisions, partnumbers, scrape
 from .catalog import CATEGORIES
-from .db import DELISTED, LISTED, Database, iso, parse_iso, utcnow
+from .db import DELISTED, LISTED, SHIPPED, Database, iso, parse_iso, utcnow
 from .db import IGNORED as IGNORED_VERDICT
 from .net import no_network
 
@@ -294,8 +294,10 @@ class Crawler:
                  wait: Callable[[float, Optional[threading.Event]], bool] = _default_wait,
                  clock: Callable[[], float] = time.monotonic,
                  now: Callable[[], datetime] = utcnow,
-                 rng: Optional[random.Random] = None) -> None:
+                 rng: Optional[random.Random] = None,
+                 shipped: Optional[decisions.Shipped] = None) -> None:
         self.db = db
+        self._shipped = decisions.load() if shipped is None else shipped
         self.rules = rules if rules is not None else scrape.load_rules(retailer)
         self.cfg = config(self.rules)
         self.classifier = classify.build(self.rules, set(CATEGORIES))
@@ -676,12 +678,16 @@ class Crawler:
         if self._listings is None:
             self._listings = partnumbers.of(self.db, self.classifier)
         existing = self.db.shop_product(self.shop, tile.id)
-        verdict = self._listings.classify(tile.name, existing["id"] if existing else None)
+        # A decision that ships with the app comes before the rules. Your own comes before
+        # both: _refresh changes nothing you decided.
+        decided = self._shipped.get(self.shop, tile.id, tile.name)
+        verdict = decisions.verdict(decided) if decided else \
+            self._listings.classify(tile.name, existing["id"] if existing else None)
         _count(entry, verdict, tile.name)
         if existing is not None:
-            self._refresh(existing, tile, verdict, stamp, feed)
+            self._refresh(existing, tile, verdict, decided, stamp, feed)
             return int(existing["id"])
-        if not verdict.tracked:
+        if not verdict.tracked and not decided:
             return None
         category = verdict.category if verdict.status == classify.CLASSIFIED \
             else classify.UNCLASSIFIED_CATEGORY
@@ -693,12 +699,13 @@ class Crawler:
             "brand": a.brand, "capacity_gb": a.capacity_gb, "form_factor": a.form_factor,
             "interface": a.interface or a.model, "seen": stamp,
             "review_reason": None if verdict.status == classify.CLASSIFIED else verdict.reason,
+            **(decisions.fields(decided, tile.name) if decided else {}),
         })
-        self._listings.add(pid, tile.name)
+        self._listings.add(pid, tile.name, decided)
         return pid
 
     def _refresh(self, row, tile: scrape.ListingTile, verdict: classify.Classification,
-                 stamp: str, feed: Feed) -> None:
+                 decided: Optional[str], stamp: str, feed: Feed) -> None:
         name = classify.normalise(tile.name)
         fields: Dict = {"last_seen": stamp, "missed_crawls": 0}
         if row["status"] == DELISTED:
@@ -709,9 +716,28 @@ class Crawler:
         if tile.url != row["url"]:
             fields["url"] = tile.url
         current = row["category"]
-        if row["reviewed"]:
+        # A shipped decision that no longer fits: the shop gave its number to something
+        # else, or a newer version dropped it. The rules take over.
+        lapsed = row["decided_by"] == SHIPPED and not decided
+        if decided:
+            what = decisions.effect(row, decided)
+            if what:
+                fields.update(decisions.fields(decided, name))
+                self._listings.add(int(row["id"]), name, decided)
+            if what == decisions.CORRECTED:
+                decisions.log_correction(row, decided)
+            if what in (decisions.SETTLED, decisions.CORRECTED):
+                self.db.note_shipped(what == decisions.SETTLED, what == decisions.CORRECTED)
+        elif row["reviewed"] and not lapsed:
             pass    # your verdict (a category, or set aside) stands; so does being sent to review
-        elif current == classify.UNCLASSIFIED_CATEGORY:
+        elif current == classify.UNCLASSIFIED_CATEGORY or lapsed:
+            if lapsed:
+                log.info("%s: the shipped decision on %r does not cover %r; the rules place it",
+                         self.shop, row["decided_name"], name)
+                fields.update(category=classify.UNCLASSIFIED_CATEGORY, reviewed=None,
+                              decided_by=None, decided_name=None, capacity_gb=None,
+                              form_factor="", interface="")
+                self._listings.add(int(row["id"]), name)
             if verdict.status == classify.CLASSIFIED:
                 a = self.classifier.attributes(tile.name, verdict.category)
                 fields.update(category=verdict.category, review_reason=None, brand=a.brand,

@@ -8,7 +8,7 @@ its own name had said it (classify.classify's `also`).
 
 Only what a name states counts, never where a listing was filed: a category can be
 an assumption, and an assumption is no evidence. When listings of one part number
-contradict each other, or a product you decided on, nobody is right by default and
+contradict each other, or a product that was decided on, nobody is right by default and
 the listing goes to review.
 
 Known part numbers - what a maker's code means whoever lists it - are data, in the
@@ -21,9 +21,7 @@ import re
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 from . import classify
-from .db import ASSIGNED, IGNORED, Database
-
-BY_RULE = "set aside by the rules: "      # review_reason of what the rules set aside
+from .db import ASSIGNED, BY_RULE, IGNORED, Database
 
 # A run of letters and digits with the marks part numbers have inside: KCP432SD8/32,
 # F5-6000J3238F16GX2-FX5. A "+" after it is a NAS model (RS2423RP+), which many modules name.
@@ -49,7 +47,7 @@ def numbers(name: str) -> Set[str]:
 class _Listing(NamedTuple):
     states: Tuple[str, ...]       # what its name says: SO-DIMM, DIMM, ECC, registered
     desktop: bool                 # ... or that it is for desktops
-    decided: Optional[str]        # your decision, a category or "ignored"; None if none
+    decided: Optional[str]        # by you or shipped: a category or "ignored"
 
 
 class Listings:
@@ -94,8 +92,8 @@ class Listings:
         for number, other in others:
             if other.decided and other.decided != verdict.category:
                 where = "set aside" if other.decided == "ignored" else f"put in {other.decided}"
-                return _conflict(f"looks like {verdict.category}, but you {where} "
-                                 f"another listing of part number {number}")
+                return _conflict(f"looks like {verdict.category}, but another listing of "
+                                 f"part number {number} was {where}")
         return verdict
 
 
@@ -111,7 +109,7 @@ def of(db: Database, classifier: classify.Classifier) -> Listings:
             "SELECT id, name, category, reviewed, review_reason FROM products "
             "WHERE active = 1 AND NOT custom").fetchall():
         # Waiting because it was sent to review is no decision.
-        yours = reviewed in (ASSIGNED, IGNORED) and not (reason or "").startswith(BY_RULE)
-        decided = (IGNORED if reviewed == IGNORED else category) if yours else None
+        by_hand = reviewed in (ASSIGNED, IGNORED) and not (reason or "").startswith(BY_RULE)
+        decided = (IGNORED if reviewed == IGNORED else category) if by_hand else None
         listings.add(pid, name, decided)
     return listings

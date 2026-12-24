@@ -52,9 +52,11 @@ def recategorise(db: Database, product_ids: Iterable[int], target: str) -> int:
             was = CATEGORIES.get(row["category"], {}).get("label", row["category"])
             db.update_discovered(int(pid), {
                 "category": classify.UNCLASSIFIED_CATEGORY, "reviewed": "ignored",
-                "review_reason": f"set aside by you (was in {was})"})
+                "review_reason": f"set aside by you (was in {was})",
+                "decided_by": None, "decided_name": row["name"]})
         else:
-            if row["category"] == target and row["reviewed"] == "assigned":
+            if row["category"] == target and row["reviewed"] == "assigned" \
+                    and not row["decided_by"]:             # a shipped one becomes yours
                 continue
             a = classify.specs(row["name"], target)
             db.assign_category(int(pid), target, {

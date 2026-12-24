@@ -51,6 +51,10 @@ a = Analysis(
 if os.name == "nt" and not any("qnetworklistmanager" in name.lower() for name, *_ in a.binaries):
     raise SystemExit("nandtrack.spec: Qt's networkinformation plugin was not collected")
 
+# Without this file a new user starts with hundreds of products to review.
+if not any(name.replace("\\", "/") == "rules/decisions.json" for name, *_ in a.datas):
+    raise SystemExit("nandtrack.spec: rules/decisions.json was not collected")
+
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 exe = EXE(

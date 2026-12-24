@@ -12,13 +12,13 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFrame, QHBo
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout,
                                QWidget)
 
-from .. import APP_NAME, APP_TAGLINE, VERSION, alerts, discovery, scrape
+from .. import APP_NAME, APP_TAGLINE, VERSION, alerts, decisions, discovery, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..config import Settings
-from ..db import Database, parse_iso
+from ..db import SHIPPED_NOTICE_META_KEY, Database, parse_iso
 from ..fetcher import OFFLINE_RETRY_SECONDS, FetchController, spell
 from ..paths import data_dir
-from .banner import OfflineBanner, moment
+from .banner import NoticeBar, OfflineBanner, moment
 from .category import CategoryView
 from .dashboard import Dashboard
 from .delete_data import DeleteDataDialog, link_refused
@@ -123,6 +123,7 @@ class MainWindow(QMainWindow):
         self.apply_theme(settings.theme)
         self.show_view("dashboard")      # always, whatever was open last time
         self._update_review_count()
+        self._show_notice()
         self._check_delisting()
         self._start_fetching()
 
@@ -147,6 +148,9 @@ class MainWindow(QMainWindow):
         self.banner = OfflineBanner()
         self.banner.retry.connect(self._manual_poll)
         outer.addWidget(self.banner)
+        self.notice_bar = NoticeBar()
+        self.notice_bar.read.connect(self._notice_read)
+        outer.addWidget(self.notice_bar)
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -465,6 +469,7 @@ class MainWindow(QMainWindow):
         self.settings_view.refresh_crawl_status()
         self.settings_view.refresh_index_status()
         self._update_review_count()
+        self._show_notice()
         self._check_delisting()
 
     def _check_delisting(self) -> None:
@@ -475,6 +480,14 @@ class MainWindow(QMainWindow):
         self._delisting_note = (f"Delisting paused at {' and '.join(paused)} - see Settings"
                                 if paused else "")
         self._update_status()
+
+    def _show_notice(self) -> None:
+        """What the shipped decisions changed, until you have read it."""
+        self.notice_bar.say(decisions.notice(self.db))
+
+    def _notice_read(self) -> None:
+        self.db.set_meta(SHIPPED_NOTICE_META_KEY, "0 0")
+        self._show_notice()
 
     def _on_reviewed(self) -> None:
         self._update_review_count()
@@ -601,7 +614,8 @@ class MainWindow(QMainWindow):
         self.settings.save()
         self._sheet = stylesheet(theme)
         self.backdrop.set_colour(palette(theme)["bg"])
-        for part in (self.banner, self.nav, self.status_strip, self.tray.contextMenu()):
+        for part in (self.banner, self.notice_bar, self.nav, self.status_strip,
+                     self.tray.contextMenu()):
             part.setStyleSheet(self._sheet)
         self._focus_ring.set_colour(palette(theme)["focus"])
         self.pages.set_style(self._sheet)
