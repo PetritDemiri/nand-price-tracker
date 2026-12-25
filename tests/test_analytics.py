@@ -7,9 +7,11 @@ Offline and Qt-free. Run from the project root:
 from __future__ import annotations
 
 import math
+import random
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
+from itertools import product as every
 from pathlib import Path
 
 from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
@@ -91,6 +93,33 @@ class ProductStatTests(TempDb):
 
 
 class MoversTests(TempDb):
+    def test_both_prices_were_in_stock(self) -> None:
+        """An old price of a product nobody could buy is not what it cost a week ago."""
+        for then, now, listed in every((True, False, None), (True, False, None), (True,)):
+            pid = self.product(f"{then} {now}")
+            self.db.insert_prices([(pid, ago(8), 100.0, "gjirafa50", then),
+                                   (pid, ago(1), 250.0, "gjirafa50", now)])
+            with self.subTest(then=then, now=now):
+                self.assertEqual([m[0].id for m in analytics.movers(self.db) if m[0].id == pid],
+                                 [pid] if then and now else [])
+                self.assertAlmostEqual(self.stat(pid).week, 150.0)   # its page did say so
+
+    def test_a_product_that_sold_out_unseen_is_not_one(self) -> None:
+        pid = self.product("a")
+        self.db.insert_prices([(pid, ago(8), 100.0, "gjirafa50", True),
+                               (pid, ago(1), 250.0, "gjirafa50", True)])
+        self.assertEqual(len(analytics.movers(self.db)), 1)
+        crawl = self.db.start_crawl("gjirafa50", "daily", ago(0), "{}")
+        self.db.end_crawl(crawl, "done", True, ago(0), "{}", [pid])
+        self.assertEqual(analytics.movers(self.db), [])
+
+    def test_the_reading_a_week_ago_is_the_one_judged(self) -> None:
+        pid = self.product("a")                              # in stock before it, not at it
+        self.db.insert_prices([(pid, ago(10), 100.0, "gjirafa50", True),
+                               (pid, ago(8), 100.0, "gjirafa50", False),
+                               (pid, ago(1), 250.0, "gjirafa50", True)])
+        self.assertEqual(analytics.movers(self.db), [])
+
     def test_only_real_moves_largest_first(self) -> None:
         small, big, still, unpriced = (self.product(s) for s in "abcd")
         self.db.insert_prices([
@@ -152,11 +181,99 @@ class ChainIndexTests(unittest.TestCase):
         points = chain_index([snap(0, self.BASE), snap(1, a), snap(2, b)])
         self.assertAlmostEqual(points[-1].value, 100.0 * 1.10 * 0.90)
 
+    def test_it_can_be_carried_on_from_anywhere(self) -> None:
+        market, _ = made_up(lambda d: 0.01 if d < 14 else -0.02, returns_at=1.7, never=0.1)
+        whole, seen = chain_index(market), {}
+        for cut in (1, 9, 20):
+            seen = {}
+            first = chain_index(market[:cut], seen=seen)
+            self.assertEqual(first + chain_index(market[cut:], seen=seen, value=first[-1].value),
+                             whole)
+
     def test_index_change_needs_a_point_about_that_long_ago(self) -> None:
         points = [IndexPoint(day(n), 100.0 + n, 12) for n in range(10)]
         self.assertAlmostEqual(index_change(points, 7), (109.0 / 102.0 - 1) * 100)
         self.assertIsNone(index_change(points, 30))
         self.assertIsNone(index_change(points[:1], 7))
+
+
+def made_up(rate, returns_at: float = 1.0, never: float = 0.0, products: int = 1000):
+    """Four weeks of a market where the true change is known: every price moves by
+    `rate(day)`, and three in ten products sell out for a week some day and come back at
+    `returns_at` times what they would cost, all of them by the end - or, for the share
+    `never`, not at all. Gives the snapshots of what is in stock and the true change, over
+    the products there at the end."""
+    rng = random.Random(4)
+    level = [0.0]
+    for d in range(1, 29):
+        level.append(level[-1] + math.log1p(rate(d)))
+    days, true = [{} for _ in level], []
+    for pid in range(products):
+        own, out = rng.uniform(30, 900), rng.randint(1, 21) if pid < products * 0.3 else 99
+        gone = pid < products * never
+        for d, moved in enumerate(level):
+            if d < out or d >= out + 7 and not gone:
+                days[d][pid] = own * math.exp(moved) * (returns_at if d >= out + 7 else 1)
+        if pid in days[-1]:
+            true.append(math.log(days[-1][pid] / own))
+    return [snap(d, prices) for d, prices in enumerate(days)], \
+        100 * math.exp(math.fsum(true) / len(true))
+
+
+class MadeUpMarketTests(unittest.TestCase):
+    """Products sell out and come back; the index must say what prices did."""
+
+    def test_the_index_finds_the_true_change(self) -> None:
+        def flat(d):
+            return 0.0
+
+        def rising(d):
+            return 0.01
+
+        def up_and_down(d):
+            return 0.01 if d <= 14 else -0.01
+
+        for name, rate, more, about in (
+                ("flat, back at the old price", flat, {}, 100.0),
+                ("flat, back at 2.5 times it", flat, {"returns_at": 2.5}, 131.6),
+                ("flat, back cheaper", flat, {"returns_at": 0.6}, 85.8),
+                ("rising 1 % a day", rising, {}, 132.1),
+                ("rising, and back dearer still", rising, {"returns_at": 1.5}, 149.2),
+                ("rising, and back cheaper", rising, {"returns_at": 0.6}, 113.4),
+                ("rising, then falling", up_and_down, {}, 99.9),
+                ("rising, then falling, back dearer", up_and_down, {"returns_at": 1.5}, 112.8),
+                ("rising, a tenth never back", rising, {"never": 0.1}, 132.1),
+                ("falling, a tenth never back, the rest dearer", lambda d: -0.01,
+                 {"never": 0.1, "returns_at": 1.5}, 82.6)):
+            with self.subTest(name):
+                market, true = made_up(rate, **more)
+                self.assertAlmostEqual(true, about, delta=0.1)       # the market is as named
+                points = chain_index(market)
+                # To the last digits, unless some left for good before their price jumped:
+                # the index goes on counting those as moving with it.
+                self.assertAlmostEqual(points[-1].value, true,
+                                       delta=0.3 if len(more) > 1 else 1e-6)
+                if not more or set(more) == {"never"}:               # all move alike: every day
+                    level = 100.0
+                    for d, point in enumerate(points):
+                        level *= 1 + rate(d) if d else 1
+                        self.assertAlmostEqual(point.value, level, places=6)
+
+    def test_ten_of_a_hundred_come_back_at_two_and_a_half_times(self) -> None:
+        full = {i: 100.0 for i in range(100)}
+        points = chain_index([snap(0, full), snap(1, {i: 100.0 for i in range(10, 100)}),
+                              snap(2, {i: 250.0 if i < 10 else 100.0 for i in full})])
+        self.assertEqual([round(p.value, 6) for p in points],
+                         [100, 100, round(100 * 2.5 ** 0.1, 6)])
+        self.assertEqual([p.matched for p in points], [100, 90, 100])
+
+    def test_one_that_kept_pace_moves_nothing_when_it_comes_back(self) -> None:
+        def prices(factor, ids=range(12)):
+            return {i: (50.0 + i) * factor for i in ids}
+        points = chain_index([snap(0, prices(1)), snap(1, prices(1.5, range(1, 12))),
+                              snap(2, prices(1.2, range(1, 12))), snap(3, prices(1.2))])
+        self.assertAlmostEqual(points[-1].value, 120.0)
+        self.assertEqual(points[-1].matched, 12)
 
 
 # -- the index from what crawls recorded ------------------------------------------
@@ -186,10 +303,39 @@ class RealIndexTests(TempDb):
         self.assertEqual([p.when for p in points], [day(0), day(2)])
         self.assertAlmostEqual(points[-1].value, 101.0)
 
-    def test_out_of_stock_list_prices_count(self) -> None:
-        self.crawl(day(0), self.prices(), in_stock=False)
-        self.crawl(day(1), self.prices(1.05), in_stock=False)
-        self.assertAlmostEqual(analytics.real_index(self.db, "nvme_ssd")[-1].value, 105.0)
+    def test_only_what_is_in_stock_counts(self) -> None:
+        more = [self.product(f"m{i}") for i in range(12)]
+        for stock in (False, None):                          # sold out, or not known
+            with self.subTest(stock=stock):
+                self.db.conn.execute("DELETE FROM prices")
+                self.db.conn.execute("DELETE FROM crawls")
+                self.db.conn.commit()
+                for n, factor in enumerate((1.0, 1.05)):
+                    self.crawl(day(n), self.prices(factor))
+                    self.db.insert_prices([(pid, iso(day(n)), 100.0 * (1 + n), "gjirafa50", stock)
+                                           for pid in more])
+                points = analytics.real_index(self.db, "nvme_ssd")
+                self.assertEqual([p.matched for p in points], [12, 12])
+                self.assertAlmostEqual(points[-1].value, 105.0)
+
+    def test_nothing_in_stock_makes_no_index(self) -> None:
+        for n in range(2):
+            self.crawl(day(n), self.prices(1 + n), in_stock=False)
+        self.assertEqual(analytics.real_index(self.db, "nvme_ssd"), [])
+
+    def test_back_in_stock_it_is_compared_with_its_last_price_in_stock(self) -> None:
+        """Not with what its page said meanwhile."""
+        away = self.ids[0]
+        def rest(factor):
+            return {p: v for p, v in self.prices(factor).items() if p != away}
+        self.crawl(day(0), self.prices())
+        self.crawl(day(1), rest(1.0))
+        self.db.insert_prices([(away, iso(day(1)), 10.0, "gjirafa50", False)])
+        self.crawl(day(2), rest(1.0))
+        self.crawl(day(3), {**rest(1.0), away: 200.0})
+        points = analytics.real_index(self.db, "nvme_ssd")
+        self.assertEqual([p.matched for p in points], [12, 11, 11, 12])
+        self.assertAlmostEqual(points[-1].value, 100.0 * 2 ** (1 / 12))
 
     def test_other_categories_stay_out(self) -> None:
         gpus = [self.product(f"g{i}", category="gpu") for i in range(12)]

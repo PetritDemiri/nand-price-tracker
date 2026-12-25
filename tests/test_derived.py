@@ -60,8 +60,10 @@ def true_indexes(conn) -> dict:
     """category -> shop -> its index, chained from the first crawl every time."""
     category = dict(conn.execute("SELECT id, category FROM products").fetchall())
     at = defaultdict(dict)
-    for pid, ts, price, source in conn.execute("SELECT product_id, ts, price, source FROM prices"):
-        at[source, ts][pid] = price
+    for pid, ts, price, source, stock in conn.execute(
+            "SELECT product_id, ts, price, source, in_stock FROM prices"):
+        if stock:                                            # neither 0 nor unknown
+            at[source, ts][pid] = price
     crawls = defaultdict(list)
     for shop, stamp in conn.execute("SELECT shop, stamp FROM crawls WHERE state='done' "
                                     "AND complete=1 ORDER BY stamp"):
@@ -100,11 +102,15 @@ class DerivedTest(unittest.TestCase):
 
     def crawl(self, prices: dict, shop: str = SHOPS[0], complete: bool = True,
               state: str = "done", db=None) -> str:
+        """Each crawl finds other products in stock: some sold out, some came back,
+        and of some it doesn't know."""
         db = db or self.db
         self.clock += timedelta(hours=12)
+        turn = int((self.clock - T0).total_seconds()) // 43200
         stamp = iso(self.clock)
         crawl_id = db.start_crawl(shop, "daily", stamp, "{}")
-        db.insert_prices([(pid, stamp, price, shop, pid % 3 != 0) for pid, price in prices.items()])
+        db.insert_prices([(pid, stamp, price, shop, {0: False, 1: None}.get((pid * 5 + turn) % 9, True))
+                          for pid, price in prices.items()])
         db.end_crawl(crawl_id, state, complete, stamp, "{}")
         return stamp
 
@@ -120,9 +126,9 @@ class EveryWriteTests(DerivedTest):
 
     def setUp(self) -> None:
         super().setUp()
-        self.ram = [self.product() for _ in range(14)]
-        self.gpu = [self.product("gpu") for _ in range(14)]
-        self.theirs = [self.product(shop="foleja") for _ in range(14)]
+        self.ram = [self.product() for _ in range(20)]
+        self.gpu = [self.product("gpu") for _ in range(20)]
+        self.theirs = [self.product(shop="foleja") for _ in range(20)]
         self.stamps = []
         for n in range(6):
             self.stamps.append(self.crawl(self.prices(self.ram + self.gpu, n)))
@@ -165,6 +171,26 @@ class EveryWriteTests(DerivedTest):
         self.check("moved to another category")
         review.recategorise(self.db, self.gpu[:2], review.SET_ASIDE)
         self.check("set aside from a category")
+
+    def test_what_was_away_when_it_moved(self) -> None:
+        """Its last price in stock is in crawls the new link doesn't read."""
+        away = self.ram[:6]
+        for n in range(6, 9):
+            self.crawl(self.prices(self.ram[6:] + self.gpu, n))
+            self.check("a crawl without them")
+        review.recategorise(self.db, away[:3], "gpu")
+        self.check("moved while away")
+        self.crawl(self.prices(self.ram + self.gpu, 30))
+        self.assertEqual((self.links(), self.links("gpu")), (9, 9))   # only the new one missing
+        self.check("the crawl they came back in")
+        review.recategorise(self.db, away[:1], "ram")
+        self.check("one decided back")
+        review.recategorise(self.db, away[1:2], review.SET_ASIDE)
+        self.check("one set aside")
+        review.assign(self.db, away[1:2], "ram_sodimm")
+        self.check("and brought back elsewhere")
+        self.crawl(self.prices(self.ram + self.gpu, 31))
+        self.check("the crawl after it")
 
     def test_recheck(self) -> None:
         moves = [recheck.Move(pid, KIT, "ram", "ram_sodimm") for pid in self.ram[:3]]
@@ -234,6 +260,12 @@ class EveryWriteTests(DerivedTest):
                  "INSERT OR REPLACE INTO prices VALUES(?,?,900,'gjirafa50',0,NULL)", at),
                 ("the stock corrected",
                  "UPDATE prices SET in_stock=1-in_stock WHERE ts=?", self.stamps[-1:]),
+                ("one found to have been out of stock",
+                 "UPDATE prices SET in_stock=0 WHERE product_id=? AND ts=?",
+                 (self.ram[6], self.stamps[1])),
+                ("one whose stock is not known after all",
+                 "UPDATE prices SET in_stock=NULL WHERE product_id=? AND ts=?",
+                 (self.ram[7], self.stamps[2])),
                 ("a price given to another product",
                  "UPDATE prices SET product_id=? WHERE product_id=? AND ts > ?",
                  (self.product(), self.ram[5], self.stamps[3])),
@@ -326,7 +358,7 @@ class AnyOrderTests(DerivedTest):
 
 class UpkeepTests(DerivedTest):
     def filled(self) -> list:
-        ids = [self.product() for _ in range(12)]
+        ids = [self.product() for _ in range(18)]
         for n in range(3):
             self.crawl({pid: 100.0 + pid + n for pid in ids})
         return ids
@@ -342,6 +374,31 @@ class UpkeepTests(DerivedTest):
         self.db = Database(self.db.path)
         self.addCleanup(self.db.close)
         self.check("the upgrade")
+
+    def test_an_index_of_everything_listed_is_worked_out_again(self) -> None:
+        """As v2.6.0 and before made it. By itself, at the first start, from the first
+        crawl on, and no recorded price changes."""
+        ids = self.filled()
+        def prices():
+            return self.raw.execute("SELECT * FROM prices ORDER BY 1, 2, 4").fetchall()
+        before = prices()
+        self.check("a first look")
+        old = db_module._TRIGGERS["tr_links_price_update"].replace(", in_stock ON", " ON")
+        self.assertNotEqual(old, db_module._TRIGGERS["tr_links_price_update"])
+        with self.db.conn:
+            self.db.conn.execute("UPDATE index_links SET value = value * 2, matched = 18")
+            self.db.conn.execute("DROP TRIGGER tr_links_price_update")
+            self.db.conn.execute(f"CREATE TRIGGER tr_links_price_update {old}")
+            self.db.set_meta("index_rule", "1, at least 10 matched")
+        self.assertNotEqual(analytics.INDEX_RULE, "1, at least 10 matched")
+        self.db.set_meta("derived_tables", "0123456789abcdef")
+        self.db = Database(self.db.path)
+        self.addCleanup(self.db.close)
+        self.check("the first start")
+        self.assertEqual(prices(), before)
+        with self.db.conn:                                   # its triggers are the new ones
+            self.db.conn.execute("UPDATE prices SET in_stock=0 WHERE product_id=?", ids[:1])
+        self.check("the stock corrected")
 
     def test_a_missing_trigger_is_noticed_at_the_next_start(self) -> None:
         ids = self.filled()
@@ -423,8 +480,12 @@ class CostTests(DerivedTest):
             with mock.patch.object(analytics, "_now", lambda: self.clock):
                 seen[crawls] = (self.steps(self.db, self.figures),
                                 self.steps(self.db, lambda: self.db.insert_prices(page)))
-        (read, write), (read_later, write_later) = seen[20], seen[200]
+            # ... and what the next crawl is compared with.
+            seen[crawls] += (self.steps(self.db, lambda: self.assertEqual(len(
+                self.db.last_in_stock_prices(SHOPS[0], "ram", iso(self.clock))), 60)),)
+        (read, write, last), (read_later, write_later, last_later) = seen[20], seen[200]
         self.assertLess(read_later, read * 2)
+        self.assertLess(last_later, last * 1.5)
         self.assertLess(write_later, write * 1.5)
 
 

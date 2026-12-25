@@ -274,20 +274,27 @@ be missing.
 ## The price index
 
 Each category has a real price index, built from the crawls: a chained
-geometric mean. Each crawl is compared with the one before, using only the
-products priced in both, so products arriving, leaving or the mix shifting to
-bigger drives never moves it — only the same products changing price do.
+geometric mean. Only products in stock count, each compared with its own last
+price in stock, so products arriving, leaving or the mix shifting to bigger
+drives never moves it — only the same products changing price do.
 
 - It starts at 100 on the first complete crawl with at least 10 products in the
   category, and moves with each crawl after that.
-- A crawl sharing fewer than 10 products with the last one counted is a gap;
-  the next crawl links across it.
+- A crawl with fewer than 10 products to compare is a gap; the next crawl links
+  across it.
 - Each shop's crawls make an index of their own. With two shops the category's
   index combines them, each weighing the same however many products it lists. A
   shop that misses a day counts as unmoved until its next crawl; one that joins
   doesn't move the index; one silent for a week stops counting.
-- Listed prices count whether or not the product is in stock. Product-page
-  reads between crawls and unfinished crawls are left out.
+- The index is of what people can really pay. A sold-out product's page can keep an
+  old price for months, so it doesn't count, and neither does one whose stock isn't
+  known. Product-page reads between crawls and unfinished crawls are left out.
+- A product that comes back in stock is compared with its last price in stock,
+  moved along with that shop's index since. If everything rose 10 % while it was
+  away and it did too, the index has that rise already and stays where it is; only
+  what it moved beyond the others counts.
+- A product seen in stock for the first time has nothing to be compared with, so it
+  counts from the next crawl on, however far its price is from what its page said before.
 
 So the index is empty on day one, has one point after the first crawl, and its
 first 7-day change needs crawls a week apart. A category that has not reached 10
@@ -344,7 +351,7 @@ change since it began, its 7-day change, a sparkline, and "N listed · M in stoc
 of every category's real index, opening on the period your crawls cover. Once
 two shops have an index, the solid lines are the two combined and a button for
 each shop adds its own as thin lines. Its 3M, 1Y and All views add the modelled
-curve behind it, as context. The products that moved most in the last 7 days,
+curve behind it, as context. The products that moved most in the last 7 days, from one price in stock to another,
 each after a dot in its category's colour, and a double-click from its row in its category or a button from its page at
 the shop. The chart can be saved as a PNG and the real indexes exported as CSV,
 never the dashed context. And a mid-range build's memory bill: the cheapest
@@ -540,7 +547,7 @@ their tick from the svg's lines: as a stylesheet's `image`, Qt blurs it at 125 a
 The database grows by one row per product per crawl, about a million a year for
 both shops. Opening a view doesn't slow down with it: two small tables hold what
 the views need — each product's first, latest, lowest and highest price, and
-each index link — and SQLite triggers keep them right inside the transaction
+each index link, from prices in stock — and SQLite triggers keep them right inside the transaction
 that changes a price or a category. They are derived: drop them and the next
 start works them out again from `prices`.
 

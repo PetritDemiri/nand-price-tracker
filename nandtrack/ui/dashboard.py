@@ -543,8 +543,8 @@ class Dashboard(QWidget):
         started = [c.started for c in cats if c.started]
         if started:
             first = min(started).astimezone().strftime("%d %b %Y")
-            real = ("Solid lines are real price indexes from the crawls: the same "
-                    f"products compared crawl to crawl, 100 on the first ({first}).")
+            real = ("Solid lines are real price indexes. Only products in stock count, "
+                    f"each against its last price; 100 at the start ({first}).")
             if len(self._indexed) > 1:
                 real += (f" They combine {_names(map(scrape.shop_name, self._indexed))}, each "
                          "weighing the same; the shop buttons add each one\u2019s own index, "

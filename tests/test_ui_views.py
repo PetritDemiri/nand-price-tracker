@@ -977,6 +977,7 @@ class TwoShopViewTests(ViewTest):
         self.assertFalse(dash.shop_row.isHidden())
         self.assertIn("across Kosovo", dash.index_title.text())
         self.assertIn("Gjirafa50 and Foleja, each weighing the same", dash.legend_note.text())
+        self.assertIn("Only products in stock count", dash.legend_note.text())
         self.assertAlmostEqual(dash.chart._series["Graphics cards"].ys[-1], 110.0)
         drawn = dash.chart._series
         self.assertFalse(drawn["Graphics cards, Foleja"].shown)

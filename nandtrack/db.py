@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS {name} (
 # What a product's figures are made of: its own columns, then price_summary's.
 FIGURE_COLUMNS = ("id, sku, name, category, brand, capacity_gb, form_factor, interface, watched, "
                   "status, shop, custom, "
-                  "last_ts, last_price, first_ts, first_price, in_stock, low, high")
+                  "last_ts, last_price, first_ts, first_price, in_stock, stock_ts, low, high")
 
 # Columns a pre-discovery products table can have, in the order they are copied.
 _LEGACY_PRODUCT_COLUMNS = ("id", "sku", "name", "category", "brand", "capacity_gb",
@@ -235,7 +235,7 @@ _TRIGGERS = {
     "tr_summary_gone_delete": f"AFTER DELETE ON sold_out BEGIN {_summarise('OLD.product_id')} END",
     "tr_summary_gone_update": f"AFTER UPDATE ON sold_out BEGIN {_summarise('OLD.product_id')} "
                               f"{_summarise('NEW.product_id')} END",
-    # An index link rests on the prices of the crawls up to it and on which
+    # An index link rests on the prices in stock of the crawls up to it and on which
     # products are in the category. Change one of those and the links from that
     # moment on go; the next reader works them out again. It rests on which
     # crawls count, too, but that needs no trigger: the reader compares the links
@@ -244,7 +244,7 @@ _TRIGGERS = {
                              f"BEGIN {_unlink('NEW')} END",
     "tr_links_price_delete": f"AFTER DELETE ON prices WHEN {_linked('OLD')} "
                              f"BEGIN {_unlink('OLD')} END",
-    "tr_links_price_update": "AFTER UPDATE OF product_id, ts, price, source ON prices "
+    "tr_links_price_update": "AFTER UPDATE OF product_id, ts, price, source, in_stock ON prices "
                              f"WHEN {_linked('OLD')} OR {_linked('NEW')} "
                              f"BEGIN {_unlink('OLD')} {_unlink('NEW')} END",
     "tr_links_category": "AFTER UPDATE OF category ON products "
@@ -1039,7 +1039,8 @@ class Database:
             "SELECT product_id, last_ts, last_price FROM price_summary")}
 
     def price_between_map(self, oldest: str, newest: str) -> dict:
-        """product_id -> the cheapest price at the latest observation in [oldest, newest].
+        """product_id -> (the cheapest price at the latest observation in [oldest, newest],
+        whether that was in stock; one whose stock is not known was not).
 
         Used to find "the price a week ago": a product with nothing reported in
         that window has no entry, rather than borrowing a reading from another
@@ -1050,13 +1051,14 @@ class Database:
         nothing.
         """
         sql = """
-            SELECT pid, price, MAX(ts) FROM (
-                SELECT product_id AS pid, ts, MIN(price) AS price
+            SELECT pid, price, in_stock, MAX(ts) FROM (
+                SELECT product_id AS pid, ts, MIN(price) AS price, in_stock
                 FROM prices INDEXED BY ix_prices_ts
                 WHERE ts>=? AND ts<=? GROUP BY product_id, ts)
             GROUP BY pid
         """
-        return {pid: price for pid, price, _ in self.conn.execute(sql, (oldest, newest))}
+        return {pid: (price, bool(stock))
+                for pid, price, stock, _ in self.conn.execute(sql, (oldest, newest))}
 
     def last_ts(self) -> Optional[datetime]:
         """When a source last reported anything; None if nothing ever has."""
@@ -1088,7 +1090,7 @@ class Database:
             "ORDER BY stamp")]
 
     def crawl_prices(self, shop: str, stamp: str, categories: Sequence[str]) -> dict:
-        """category -> {product_id: price} for what one crawl of a shop recorded.
+        """category -> {product_id: price} for what one crawl of a shop found in stock.
 
         Only the crawl's own rows count (its shop, its stamp): a product page
         read at another moment is not part of any crawl, and two shops' crawls
@@ -1098,10 +1100,26 @@ class Database:
         for category, pid, price in self.conn.execute(
                 "SELECT p.category, pr.product_id, pr.price FROM prices pr "
                 "JOIN products p ON p.id = pr.product_id "
-                "WHERE pr.ts = ? AND pr.source = ? AND pr.price > 0 "
+                "WHERE pr.ts = ?1 AND pr.source = ?2 AND pr.price > 0 AND pr.in_stock = 1 "
+                "AND COALESCE(p.shop, ?2) = ?2 "
                 f"AND p.category IN ({','.join('?' * len(out))})", (stamp, shop, *out)):
             out[category][pid] = price
         return out
+
+    def last_in_stock_prices(self, shop: str, category: str, stamp: str
+                             ) -> List[Tuple[int, str, float]]:
+        """(product_id, stamp, price) of the last crawl counted in the stored index, up
+        to the one at `stamp`, that found each product of the category in stock. Walks
+        back product by product, so most cost one step however long the history is.
+        CROSS JOIN: left to itself, SQLite begins with every price there is."""
+        return [tuple(r) for r in self.conn.execute(
+            "SELECT pr.product_id, pr.ts, pr.price FROM products p CROSS JOIN prices pr "
+            "ON pr.product_id = p.id AND pr.source = ?1 AND pr.ts = ("
+            "SELECT q.ts FROM prices q WHERE q.product_id = p.id AND q.ts <= ?3 "
+            "AND q.source = ?1 AND q.in_stock = 1 AND q.price > 0 AND EXISTS ("
+            "SELECT 1 FROM index_links l WHERE l.shop = ?1 AND l.category = ?2 "
+            "AND l.stamp = q.ts AND l.value IS NOT NULL) ORDER BY q.ts DESC LIMIT 1) "
+            "WHERE p.category = ?2 AND COALESCE(p.shop, ?1) = ?1", (shop, category, stamp))]
 
     def crawl_offers(self, shop: str, stamp: str, product_ids: Sequence[int]) -> dict:
         """product_id -> (price, in_stock) one crawl of a shop recorded for these."""

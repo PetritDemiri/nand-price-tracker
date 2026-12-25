@@ -87,6 +87,16 @@
   price, 10 points in percent, and one point on the dashboard's index. Zooming by hand
   goes as close as you like.
 - **Empty tick boxes can be seen.** Their edge was barely lighter than what they lie on.
+- **The price index counts only what is in stock.** Two in three Gjirafa50 listings are
+  sold out, and their pages can keep an old price for months; some of those prices got
+  into the index. And a product that sold out and came back at another price was never
+  compared with anything, so its change was missed. Now it is compared with its last price
+  in stock, moved along with the shop's index since, so a rise the others showed
+  meanwhile isn't counted twice. The first start works the whole index out again from
+  the recorded prices, which stay as they are, so its past points change a little.
+- **"Moved most this week" follows the same rule.** It lists a product only if its price now
+  and its price a week ago were both in stock. An old price on a sold-out page made a
+  return to stock look like a rise of 150 %.
 
 ## v2.6.0
 

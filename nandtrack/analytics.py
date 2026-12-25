@@ -3,8 +3,8 @@
 Products: the latest price, and changes measured from one real price to
 another. A product with no price yet shows none; nothing stands in for it.
 
-Categories: a real index, chained from one complete crawl to the next (see
-real_index). Hundreds of mixed products make an average price meaningless,
+Categories: a real index of what is in stock, chained from one complete crawl to
+the next (see chain_index). Hundreds of mixed products make an average price meaningless,
 and one that rises because the shop started listing 4 TB drives is not a
 price rise; matched pairs of the same products are.
 
@@ -38,7 +38,7 @@ MIN_MATCHED = 10
 
 # Stored index links were made by this rule. Change how chain_index works and
 # change the number: the links made the old way are then worked out again.
-INDEX_RULE = f"1, at least {MIN_MATCHED} matched"
+INDEX_RULE = f"2, in stock only, at least {MIN_MATCHED} matched"
 
 # Combining shops: how long one can go unheard while others report and still
 # count, and how far apart two shops' crawls can be and still be one reading.
@@ -84,6 +84,7 @@ class ProductStat:
     first_seen: Optional[datetime]
     since_first: Optional[float]     # % from the first price to the latest
     week: Optional[float]            # % over 7 days, real price to real price
+    week_in_stock: Optional[float]   # ... if both were prices of a product in stock
     peak: Optional[float]            # highest and lowest price ever reported
     trough: Optional[float]
     in_stock: Optional[bool] = None  # latest real stock reading; None = never reported
@@ -129,7 +130,9 @@ def product_stats(db: Database, category: Optional[str] = None,
 
     stats: List[ProductStat] = []
     for (pid, sku, name, kind, brand, capacity_gb, form_factor, interface, watched, status,
-         shop, custom, last_ts, current, first_ts, first, in_stock, low, high) in rows:
+         shop, custom, last_ts, current, first_ts, first, in_stock, stock_ts, low, high) in rows:
+        then, was_in_stock = week_then.get(pid, (None, False))
+        week = pct(current, then)
         stats.append(ProductStat(
             id=pid,
             sku=sku,
@@ -145,7 +148,9 @@ def product_stats(db: Database, category: Optional[str] = None,
             first=first,
             first_seen=moment(first_ts),
             since_first=pct(current, first) if first_ts != last_ts else None,
-            week=pct(current, week_then.get(pid)),
+            week=week,
+            # stock_ts: a price whose stock isn't known, or that sold out since, is not in stock.
+            week_in_stock=week if was_in_stock and in_stock and stock_ts == last_ts else None,
             peak=high,
             trough=low,
             in_stock=None if in_stock is None else bool(in_stock),
@@ -183,36 +188,41 @@ class IndexPoint:
 Snapshot = Tuple[datetime, Dict[int, float]]
 
 
-def chain_index(snapshots: Iterable[Snapshot], min_matched: int = MIN_MATCHED,
-                base: Optional[Dict[int, float]] = None, value: float = 100.0
-                ) -> List[IndexPoint]:
-    """A chained geometric-mean (Jevons) index over successive snapshots.
+Seen = Dict[int, Tuple[float, float]]        # product -> (price, the index at the time)
 
-    Each link takes the products priced in both this snapshot and the last
-    one that made it into the index, and moves the index by the geometric
-    mean of their price ratios. A product that appears or disappears changes
-    nothing: only like is compared with like, and a 4 TB drive never averages
-    against a 256 GB one. The index starts at 100 on the first snapshot with
-    at least `min_matched` products; a snapshot that shares fewer than that
-    with the last one counted is a gap, and the next is compared across it.
-    To carry an index on, give the prices and the value of its last point.
+
+def chain_index(snapshots: Iterable[Snapshot], min_matched: int = MIN_MATCHED,
+                seen: Optional[Seen] = None, value: float = 100.0) -> List[IndexPoint]:
+    """A chained geometric-mean (Jevons) index over successive snapshots of what
+    was in stock.
+
+    Each link takes the products priced now and in any snapshot counted before,
+    and moves the index by the geometric mean of their price ratios. One that was
+    there last time is compared with that price. One that comes back is compared
+    with its last price moved along with the index since: the others' moves while
+    it was away are in the index already, and its whole change would count them
+    twice. A product that appears or disappears changes nothing: only like is
+    compared with like, and a 4 TB drive never averages against a 256 GB one.
+
+    The index starts at 100 on the first snapshot with at least `min_matched`
+    products; one with fewer than that to compare is a gap, and the next is
+    compared across it. To carry an index on, give what it has `seen`, which is
+    kept up to date here, and the value of its last point.
     """
+    seen = {} if seen is None else seen
     out: List[IndexPoint] = []
     for when, prices in snapshots:
         prices = {pid: p for pid, p in prices.items() if p and p > 0}
-        if base is None:
-            if len(prices) >= min_matched:
-                out.append(IndexPoint(when, value, len(prices)))
-                base = prices
+        matched = prices.keys() & seen.keys() if seen else prices.keys()
+        if len(matched) < min_matched:
             continue
-        shared = prices.keys() & base.keys()
-        if len(shared) < min_matched:
-            continue
-        # fsum: the same to the last digit in whatever order the products come.
-        value *= math.exp(math.fsum(math.log(prices[pid] / base[pid]) for pid in shared)
-                          / len(shared))
-        out.append(IndexPoint(when, value, len(shared)))
-        base = prices
+        if seen:
+            # fsum: the same to the last digit in whatever order the products come.
+            value *= math.exp(math.fsum(
+                math.log(prices[pid] / seen[pid][0]) - math.log(value / seen[pid][1])
+                for pid in matched) / len(matched))
+        out.append(IndexPoint(when, value, len(matched)))
+        seen.update((pid, (p, value)) for pid, p in prices.items())
     return out
 
 
@@ -223,8 +233,9 @@ def all_shop_indexes(db: Database) -> Dict[str, Dict[str, List[IndexPoint]]]:
     """category -> {shop: its own index}, from that shop's complete crawls
     alone, oldest first. Shops whose index hasn't started are left out.
 
-    The listed price counts whatever the stock, so the sample stays stable
-    from one crawl to the next.
+    Only what was in stock counts, as the index is of what people can pay: the page
+    of a product that sold out can keep an old price for months. Not known to be in
+    stock is not in stock.
 
     The links are kept in the database, so only crawls finished since the last
     time are read. What could change a link - a price, a product's category -
@@ -286,22 +297,22 @@ def _extend(db: Database, crawls: Dict[str, List[str]],
     missing = _unlinked(crawls, links)
     for shop, stamps in crawls.items():
         todo = {category: at for (s, category), at in missing.items() if s == shop}
-        last: Dict[str, Tuple[Optional[Dict[int, float]], float]] = {}
+        last: Dict[str, Tuple[Seen, float]] = {}
         for category, at in todo.items():
             del links[shop, category][at:]
-            last[category] = (None, 100.0)
-            for stamp, value, _ in reversed(links[shop, category]):
-                if value is not None:
-                    last[category] = (db.crawl_prices(shop, stamp, [category])[category], value)
-                    break
+            values = {stamp: value for stamp, value, _ in links[shop, category]
+                      if value is not None}
+            last[category] = ({pid: (price, values[stamp]) for pid, stamp, price in
+                               db.last_in_stock_prices(shop, category, max(values))}
+                              if values else {}, values[max(values)] if values else 100.0)
         for i in range(min(todo.values(), default=len(stamps)), len(stamps)):
             found = db.crawl_prices(shop, stamps[i], [c for c, at in todo.items() if at <= i])
             for category, prices in found.items():
-                base, value = last[category]
+                seen, value = last[category]
                 link: Link = (stamps[i], None, 0)
                 for point in chain_index([(parse_iso(stamps[i]), prices)],
-                                         base=base, value=value):
-                    last[category] = (prices, point.value)
+                                         seen=seen, value=value):
+                    last[category] = (seen, point.value)
                     link = (stamps[i], point.value, point.matched)
                 links[shop, category].append(link)
         for category, at in todo.items():
@@ -479,9 +490,11 @@ def category_stats(db: Database, products: Optional[Sequence[ProductStat]] = Non
 
 def movers(db: Database, limit: int = 8, products: Optional[Sequence[ProductStat]] = None
            ) -> List[Tuple[ProductStat, float]]:
-    """Biggest real moves over 7 days: (stat, change %), largest first."""
-    moved = [(stat, stat.week) for stat in (product_stats(db) if products is None else products)
-             if stat.week is not None and abs(stat.week) >= 0.05]
+    """Biggest real moves over 7 days: (stat, change %), largest first. As in the index,
+    only from one price in stock to another."""
+    moved = [(stat, stat.week_in_stock)
+             for stat in (product_stats(db) if products is None else products)
+             if stat.week_in_stock is not None and abs(stat.week_in_stock) >= 0.05]
     moved.sort(key=lambda item: abs(item[1]), reverse=True)
     return moved[:limit]
 
