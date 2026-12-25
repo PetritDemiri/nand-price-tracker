@@ -856,7 +856,7 @@ class ShutdownTests(ViewTest):
         import subprocess
         code = (
             "import sys, time\n"
-            "from PySide6.QtCore import QTimer, qInstallMessageHandler\n"
+            "from PySide6.QtCore import Qt, QTimer, qInstallMessageHandler\n"
             "from nandtrack import app, fetcher\n"
             "from nandtrack.ui.main_window import MainWindow, QApplication\n"
             "qInstallMessageHandler(lambda t, c, m: print('QT', m, flush=True))\n"
@@ -867,9 +867,13 @@ class ShutdownTests(ViewTest):
             "begin = MainWindow._start_fetching\n"
             "def start(self):\n"
             "    begin(self); QTimer.singleShot(1800, self._really_quit)\n"
-            "    print('STYLE', QApplication.style().objectName(), flush=True)\n"
+            "    print('STYLE', QApplication.style().objectName(), "
+            "[e.name for e in EFFECTS if QApplication.isEffectEnabled(e)], flush=True)\n"
             "MainWindow._start_fetching = start\n"
             "sys.argv = ['run.py']\n"
+            "own = QApplication(sys.argv)\n"
+            "EFFECTS = (Qt.UI_General, Qt.UI_AnimateCombo, Qt.UI_AnimateMenu, Qt.UI_AnimateTooltip)\n"
+            "for effect in EFFECTS: own.setEffectEnabled(effect, True)\n"
             "sys.exit(app.main())\n")
         home = Path(tempfile.mkdtemp(dir=_HOME))
         env = {**os.environ, "NANDTRACK_HOME": str(home), "QT_QPA_PLATFORM": "offscreen",
@@ -878,7 +882,7 @@ class ShutdownTests(ViewTest):
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              cwd=str(Path(__file__).resolve().parent.parent), env=env, timeout=25)
         self.assertEqual(out.returncode, 0, out.stderr[-2000:])
-        self.assertIn("STYLE fusion", out.stdout)        # its own look all the same
+        self.assertIn("STYLE fusion []", out.stdout)     # its own look, nothing sliding
         self.assertNotIn("hread", out.stdout)            # no complaint about any thread
         log = (home / "nandtrack.log").read_text(encoding="utf-8")
         self.assertIn("closing without waiting", log)
@@ -2179,7 +2183,7 @@ class DisabledLookTests(WindowTest):
             self.assertGreaterEqual({k[1] for k in seen if k[0] == "QPushButton"},
                                     {"", "Primary", "Ghost", "Danger", "BannerButton"})
             self.assertGreaterEqual({k[0] for k in seen},
-                                    {"QCheckBox", "QLineEdit", "QSpinBox", "QComboBox", "QLabel"})
+                                    {"QCheckBox", "QLineEdit", "QSpinBox", "DropDown", "QLabel"})
             for dialog in dialogs:
                 dialog.deleteLater()
 

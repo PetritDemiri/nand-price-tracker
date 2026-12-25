@@ -39,6 +39,11 @@
   blue blocks, the entry marked in a drop-down list couldn't be read, and the tray menu's
   text touched its edge. It now has one style of its own and draws every kind of control
   itself.
+- **Drop-down lists open at once.** They slid down, vanished for a moment and came back a
+  few pixels lower. Lists, menus and tooltips no longer slide. Lists and menus no longer
+  have Windows' shadow either, which appeared a moment before them.
+- **Long lists show 20 entries and a scroll bar.** They stopped at 10, with nothing to say
+  that more followed. All scroll bars are easier to see, in both themes.
 - **The product column is as wide on Windows 11**, which has wider fonts that Windows 10
   lacks. The numbers are in Consolas and the text in Segoe UI on both.
 - **Workstation cards keep their model number** when a name is cut short: "...AMD...W7600

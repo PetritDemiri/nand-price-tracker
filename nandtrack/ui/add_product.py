@@ -12,7 +12,7 @@ import unicodedata
 from typing import Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox,
                                QFormLayout, QGroupBox, QLabel, QLineEdit, QSpinBox,
                                QVBoxLayout, QWidget)
 
@@ -21,6 +21,7 @@ from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..db import Database
 from ..sources import write_rule
 from .focus import focus_by_tab
+from .widgets import DropDown
 
 
 def slugify(*parts: str) -> str:
@@ -54,7 +55,7 @@ class AddProductDialog(QDialog):
         self.name.textChanged.connect(self._on_name_changed)
         form.addRow("Name", self.name)
 
-        self.category = QComboBox()
+        self.category = DropDown()
         for key in CATEGORY_ORDER:
             self.category.addItem(CATEGORIES[key]["label"], key)
         if category:
@@ -74,7 +75,7 @@ class AddProductDialog(QDialog):
         self.capacity.setSingleStep(256)
         form.addRow("Capacity", self.capacity)
 
-        self.form_factor = QComboBox()
+        self.form_factor = DropDown()
         self.form_factor.setEditable(True)
         self.form_factor.addItems(
             ["", "M.2 2280", '2.5"', "DIMM", "SO-DIMM", "Dual-slot", "Triple-slot"])

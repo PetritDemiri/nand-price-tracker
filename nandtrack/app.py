@@ -27,7 +27,7 @@ from .single import SingleInstance
 from .ui.delete_data import delete_everything
 from .ui.icon import app_icon
 from .ui.main_window import MainWindow
-from .ui.theme import STYLE
+from .ui.theme import use_own_style
 
 log = logging.getLogger("nandtrack.app")
 
@@ -75,7 +75,7 @@ def main() -> int:
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
     app = QApplication.instance() or QApplication(sys.argv)
-    app.setStyle(STYLE)                       # the same on every Windows: see theme.py
+    use_own_style(app)
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)      # the tray keeps it alive
 

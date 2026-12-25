@@ -9,7 +9,10 @@ from __future__ import annotations
 import os
 import re
 import struct
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from itertools import product as every
 from pathlib import Path
@@ -30,8 +33,9 @@ try:
     from nandtrack.paths import resource
     from nandtrack.ui import icon
     from nandtrack.ui.names import brief
-    from nandtrack.ui.theme import NUM_FAMILIES, STYLE, UI_FONT, palette, stylesheet
-    from nandtrack.ui.widgets import SortHeader
+    from nandtrack.ui.theme import (NUM_FAMILIES, STYLE, UI_FONT, palette, stylesheet,
+                                    use_own_style)
+    from nandtrack.ui.widgets import DropDown, SortHeader
 except ImportError:                              # pragma: no cover
     QApplication = None
 
@@ -56,12 +60,14 @@ class LookTest(unittest.TestCase):
         self.app.setStyle(STYLE)
         self.addCleanup(self.app.setStyle, before)
 
-    def shown(self, widget: "QWidget", theme: str, size=None) -> "QWidget":
+    def shown(self, widget: "QWidget", theme: str, size=None, real=False) -> "QWidget":
+        """real: Qt treats it as on the screen, and keeps its lists there. Offscreen
+        nobody sees it either way."""
         # What the main window gives every page: its background, then the stylesheet.
         widget.setStyleSheet(f"QWidget#Test {{ background: {palette(theme)['bg']}; }}"
                              + stylesheet(theme))
         widget.setObjectName("Test")
-        widget.setAttribute(Qt.WA_DontShowOnScreen)
+        widget.setAttribute(Qt.WA_DontShowOnScreen, not real)
         if size:
             widget.resize(*size)
         widget.show()
@@ -247,6 +253,125 @@ class ControlTests(LookTest):
             gone = menu.actionGeometry(menu.actions()[1])
             self.assertNotIn(ink, colours(picture.copy(gone)))
             self.assertIn(palette(theme)["ink_faint"].lower(), colours(picture.copy(gone)))
+
+
+class PopupTests(LookTest):
+    """Lists, menus and tooltips are there at once and whole. What is on the screen frame by
+    frame can't be seen here: these check what made them slide, vanish and jump."""
+
+    EFFECTS = (Qt.UI_General, Qt.UI_AnimateMenu, Qt.UI_FadeMenu, Qt.UI_AnimateCombo,
+               Qt.UI_AnimateTooltip) if QApplication is not None else ()
+
+    def setUp(self) -> None:
+        super().setUp()
+        before = {e: self.app.isEffectEnabled(e) for e in self.EFFECTS}
+        for effect in self.EFFECTS:                     # as Windows has them
+            self.app.setEffectEnabled(effect, True)
+        self.addCleanup(lambda: [self.app.setEffectEnabled(e, on) for e, on in before.items()])
+
+    def box(self, entries: int, theme: str = "dark") -> "DropDown":
+        """Made as the app makes one: filled first, given its stylesheet later."""
+        combo = DropDown()
+        combo.addItems([f"entry {i}" for i in range(entries)])
+        return self.shown(combo, theme, (160, 31), real=True)
+
+    def opened(self, combo) -> "QWidget":
+        combo.showPopup()
+        self.addCleanup(combo.hidePopup)
+        return combo.view().window()
+
+    def rolling(self) -> list:
+        return [w for w in self.app.topLevelWidgets()
+                if w.isVisible() and w.metaObject().className() == "QRollEffect"]
+
+    def test_nothing_slides(self) -> None:
+        self.assertTrue(self.app.isEffectEnabled(Qt.UI_AnimateCombo))
+        combo = self.box(5)
+        self.opened(combo)
+        self.assertEqual(len(self.rolling()), 1)        # what Qt does when left to itself
+        combo.hidePopup()
+        end = time.monotonic() + 5                      # it slides on for a moment
+        while self.rolling() and time.monotonic() < end:
+            self.app.processEvents()
+        use_own_style(self.app)
+        self.assertEqual([e for e in self.EFFECTS if self.app.isEffectEnabled(e)], [])
+        self.assertEqual(self.app.style().objectName(), STYLE.lower())
+        combo = self.box(5)
+        popup = self.opened(combo)                      # there already, before any event
+        self.assertTrue(popup.isVisible())
+        self.assertEqual(self.rolling(), [])
+        place = popup.geometry()
+        self.assertEqual(place.topLeft(), combo.mapToGlobal(QPoint(0, combo.height() - 1)))
+        self.app.processEvents()
+        self.assertEqual(popup.geometry(), place)       # and there it stays
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows draws the shadow")
+    def test_no_shadow_comes_before_a_list_or_a_menu(self) -> None:
+        # Asked of Windows: Qt doesn't give the flag back. Nothing is shown.
+        code = (
+            "import ctypes, os\n"
+            "from PySide6.QtWidgets import QApplication, QMenu\n"
+            "from nandtrack.ui.widgets import DropDown, without_shadow\n"
+            "app = QApplication([])\n"
+            "ask = ctypes.windll.user32.GetClassLongPtrW\n"
+            "ask.restype, ask.argtypes = ctypes.c_size_t, [ctypes.c_void_p, ctypes.c_int]\n"
+            "box, ours, qts = DropDown(), without_shadow(QMenu()), QMenu()\n"
+            "print([bool(ask(int(w.winId()), -26) & 0x20000)\n"     # CS_DROPSHADOW
+            "       for w in (box.view().window(), ours, qts)], flush=True)\n"
+            "os._exit(0)\n")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                             cwd=str(ROOT), env={**os.environ, "QT_QPA_PLATFORM": "windows"},
+                             timeout=30)
+        self.assertEqual(out.stdout.strip(), "[False, False, True]", out.stderr[-1500:])
+
+    def test_a_long_list_has_a_scroll_bar_you_can_see(self) -> None:
+        use_own_style(self.app)
+        for theme in THEMES:
+            for entries in (3, 20, 21, 87):
+                with self.subTest(theme=theme, entries=entries):
+                    combo = self.box(entries, theme)
+                    popup, view = self.opened(combo), combo.view()
+                    self.app.processEvents()
+                    bar = view.verticalScrollBar()
+                    self.assertEqual(bar.isVisible(), entries > 20)
+                    self.assertEqual(view.viewport().height() // view.sizeHintForRow(0),
+                                     min(entries, 20))
+                    self.assertEqual(bar.maximum(), max(0, entries - 20))
+                    if bar.isVisible():
+                        beside = popup.grab().toImage().copy(popup.width() - 12, 0, 12, 60)
+                        self.assertIn(palette(theme)["scroll"].lower(), colours(beside))
+                    combo.hidePopup()
+
+    def test_a_list_stays_on_the_screen(self) -> None:
+        use_own_style(self.app)
+        combo = self.box(87)
+        combo.setMaxVisibleItems(87)                    # taller than any screen here
+        popup = self.opened(combo)
+        self.app.processEvents()
+        self.assertTrue(combo.screen().geometry().contains(popup.geometry()), popup.geometry())
+        self.assertTrue(combo.view().verticalScrollBar().isVisible())
+
+    def test_every_drop_down_and_menu_in_the_app_is_one_of_these(self) -> None:
+        for path in (ROOT / "nandtrack").rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"\bQComboBox\((?!\):)[^)]*\)(?!:)", path.name)
+            self.assertNotRegex(text, r"(?<!without_shadow\()\bQMenu\(", path.name)
+
+    def test_scroll_bars_stand_out(self) -> None:
+        def light(colour: str) -> float:
+            parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            r, g, b = (p / 12.92 if p <= 0.03928 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        for theme in THEMES:
+            c = palette(theme)
+            for ground in ("bg", "panel", "panel_hi"):
+                low, high = sorted((light(c["scroll"]), light(c[ground])))
+                self.assertGreaterEqual((high + 0.05) / (low + 0.05), 3, (theme, ground))
+            area = QScrollArea()
+            area.setWidget(QLabel("a long line of text\n" * 40))
+            self.shown(area, theme, (100, 100))
+            for bar in (area.verticalScrollBar(), area.horizontalScrollBar()):
+                self.assertIn(c["scroll"].lower(), colours(bar.grab().toImage()))
 
 
 class SortArrowTests(LookTest):

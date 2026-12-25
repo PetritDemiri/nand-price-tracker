@@ -43,7 +43,7 @@ from PySide6.QtWidgets import QLabel, QMenu, QToolTip, QVBoxLayout, QWidget
 from ..market import BASELINE_DATE
 from .names import Label, shorten
 from .theme import palette
-from .widgets import FlowLayout, num_font
+from .widgets import FlowLayout, num_font, without_shadow
 
 pg.setConfigOption("antialias", True)
 pg.setConfigOption("foreground", "#8996A8")
@@ -683,7 +683,7 @@ class PriceChart(QWidget):
     def menu(self) -> QMenu:
         """Made when first asked for, so a theme switch has none to restyle."""
         if self._menu is None:
-            self._menu = QMenu(self)
+            self._menu = without_shadow(QMenu(self))
             self._menu.addAction("View all (double-click)", self.reset_view)
         return self._menu
 

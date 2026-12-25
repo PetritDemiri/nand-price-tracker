@@ -10,7 +10,7 @@ from typing import Iterable, List, Optional
 from PySide6.QtCore import (QAbstractTableModel, QCollator, QEvent, QItemSelection,
                             QItemSelectionModel, QModelIndex, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QDialog,
                                QMenu, QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSplitter, QStyle,
@@ -26,9 +26,9 @@ from .charts import SERIES_COLOURS, PriceChart, Series
 from .focus import Cells
 from .names import Label
 from .theme import change_colour
-from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, NameDelegate, NameLabel, SortHeader,
-                      StockMark, at_shop, fit_columns, format_change, num_font, open_shop_page,
-                      paint_star, paint_stock_mark)
+from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, DropDown, NameDelegate, NameLabel,
+                      SortHeader, StockMark, at_shop, fit_columns, format_change, num_font,
+                      open_shop_page, paint_star, paint_stock_mark, without_shadow)
 
 DIM_INK = "#8996A8"
 OUT_OF_STOCK_ROLE = int(Qt.UserRole) + 2      # the price cell: out of stock at the last check
@@ -164,10 +164,10 @@ class CategoryView(QWidget):
         self._search_pause.timeout.connect(self._apply_filters)
         self.search.textChanged.connect(self._search_pause.start)
 
-        self.shop = QComboBox()
-        self.brand = QComboBox()
-        self.capacity = QComboBox()
-        self.form = QComboBox()
+        self.shop = DropDown()
+        self.brand = DropDown()
+        self.capacity = DropDown()
+        self.form = DropDown()
         for combo, label in ((self.shop, "All shops"),
                              (self.brand, "All brands"),
                              (self.capacity, "Any capacity"),
@@ -318,7 +318,7 @@ class CategoryView(QWidget):
 
         controls = QHBoxLayout()
         controls.setSpacing(8)
-        self.mode = QComboBox()
+        self.mode = DropDown()
         self.mode.addItem("Price", "price")
         self.mode.addItem("Change since first price", "percent")
         self._opens_in = self.settings.default_chart_mode
@@ -656,7 +656,7 @@ class CategoryView(QWidget):
             open_shop_page(self._url(self.model.rows[index.row()].id))
 
     def _show_move_menu(self) -> None:
-        menu = QMenu(self)
+        menu = without_shadow(QMenu(self))
         for key, spec in CATEGORIES.items():
             if key == self.category:
                 continue

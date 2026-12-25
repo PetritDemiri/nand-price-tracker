@@ -9,8 +9,8 @@ from typing import Callable, Iterable, List, Optional, Sequence, Union
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
                            QPen, QPixmap, QPolygonF)
-from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QHeaderView, QLabel, QLayout,
-                               QPushButton, QSizePolicy, QStyle, QTableView, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel,
+                               QLayout, QPushButton, QSizePolicy, QStyle, QTableView, QVBoxLayout, QWidget)
 
 from .. import scrape
 from .focus import Cells
@@ -169,6 +169,26 @@ def fit_columns(table: QTableView, columns: Sequence[int],
             index = model.index(-longest[1], col)
             width = max(width, table.sizeHintForIndex(index).width())
         header.resizeSection(col, width)
+
+
+class DropDown(QComboBox):
+    """Every drop-down in the app. Its list shows up to 20 entries, fewer where the screen
+    is too low, and has a scroll bar when there are more."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setMaxVisibleItems(20)
+        # Qt settles this as it makes the list, by the style of that moment. The first
+        # entry makes it, before the page has its stylesheet, and Fusion's lists have none.
+        self.view().setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        without_shadow(self.view().window())
+
+
+def without_shadow(popup: QWidget) -> QWidget:
+    """Windows draws a pop-up's shadow at once and its contents a frame or more later, so
+    the shadow of nothing flashed first. The pop-up's own border sets it off instead."""
+    popup.setWindowFlag(Qt.NoDropShadowWindowHint)
+    return popup
 
 
 class SortHeader(QHeaderView):

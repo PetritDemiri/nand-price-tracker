@@ -10,7 +10,7 @@ from typing import Dict, Optional
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame,
+from PySide6.QtWidgets import (QCheckBox, QFormLayout, QFrame,
                                QGroupBox, QHBoxLayout, QLabel, QMessageBox,
                                QLineEdit, QPushButton, QScrollArea, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
@@ -20,6 +20,7 @@ from .. import discovery, marketdata, scrape
 from ..config import CURRENCIES, FIRST_SHOP, INDEX_URL, is_web_address
 from ..paths import data_dir, sources_path
 from ..sources import HttpSource
+from .widgets import DropDown
 
 SOURCES_TEMPLATE = {
     "retailer": "my-retailer",
@@ -130,14 +131,14 @@ class SettingsView(QWidget):
         form = QFormLayout(box)
         form.setSpacing(9)
 
-        self.theme = QComboBox()
+        self.theme = DropDown()
         self.theme.addItem("Dark", "dark")
         self.theme.addItem("Light", "light")
         self.theme.setCurrentIndex(0 if self.settings.theme == "dark" else 1)
         self.theme.currentIndexChanged.connect(self._on_theme)
         form.addRow("Theme", self.theme)
 
-        self.currency = QComboBox()
+        self.currency = DropDown()
         for code in CURRENCIES:
             self.currency.addItem(code, code)
         index = self.currency.findData(self.settings.currency)
@@ -151,7 +152,7 @@ class SettingsView(QWidget):
         note.setWordWrap(True)
         form.addRow("", note)
 
-        self.chart_mode = QComboBox()
+        self.chart_mode = DropDown()
         self.chart_mode.addItem("Price", "price")
         self.chart_mode.addItem("Change since start of view", "percent")
         self.chart_mode.setCurrentIndex(0 if self.settings.default_chart_mode == "price" else 1)
@@ -330,7 +331,7 @@ class SettingsView(QWidget):
         form = QFormLayout()
         form.setSpacing(9)
 
-        self.index_provider = QComboBox()
+        self.index_provider = DropDown()
         self.index_provider.addItem("Off \u2014 use the shipped curve", "off")
         self.index_provider.addItem("Stanford memory prices, monthly", marketdata.FEED)
         index = self.index_provider.findData(self.settings.index_provider)

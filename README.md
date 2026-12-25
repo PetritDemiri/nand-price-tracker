@@ -524,7 +524,8 @@ column; everything else uses the system UI face.
 The look doesn't depend on the version of Windows. Left alone, Qt takes a different
 style on 10 and 11; NANDTrack always runs on Qt's own (Fusion) and gives every kind of
 control its look in `theme.py`. `tests/test_look.py` fails for a control that takes a
-colour from Windows, or a new kind without rules.
+colour from Windows, or a new kind without rules. Qt's sliding pop-ups are off, and
+drop-downs are the `DropDown` in `widgets.py`: up to 20 entries, then a scroll bar.
 
 The database grows by one row per product per crawl, about a million a year for
 both shops. Opening a view doesn't slow down with it: two small tables hold what

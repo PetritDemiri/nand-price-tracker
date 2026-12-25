@@ -20,7 +20,8 @@ from __future__ import annotations
 
 from typing import Dict
 
-from PySide6.QtCore import QDir
+from PySide6.QtCore import QDir, Qt
+from PySide6.QtWidgets import QApplication
 
 from ..paths import resource
 
@@ -43,6 +44,7 @@ DARK: Dict[str, str] = {
     "focus": "#6C8CFF",
     "grid": "#1F2733",
     "select": "#22303F",
+    "scroll": "#68758A",        # 3 to 1 or more on every background it lies on
     "warn": "#4A3208",
     "warn_line": "#8A6420",
     "warn_ink": "#FFE3B0",
@@ -66,6 +68,7 @@ LIGHT: Dict[str, str] = {
     "focus": "#3D63E0",
     "grid": "#E4E9F0",
     "select": "#E3EBF6",
+    "scroll": "#7D8A9C",
     "warn": "#FFE9BF",
     "warn_line": "#D9A441",
     "warn_ink": "#573800",
@@ -80,6 +83,14 @@ UI_FONT = '"Segoe UI", "Inter", "Noto Sans", sans-serif'
 # the stylesheet and widgets.num_font, which is for what a stylesheet can't reach.
 NUM_FAMILIES = ("Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Courier New")
 NUM_FONT = ", ".join(f'"{family}"' for family in NUM_FAMILIES) + ", monospace"
+
+
+def use_own_style(app: QApplication) -> None:
+    """The same look on every Windows, and pop-ups that are simply there. Qt slides them
+    open in a picture of their own for 0.15 s and puts the real one in its place after:
+    for a frame or two there was neither, and a list came back lower than it had been."""
+    app.setStyle(STYLE)
+    app.setEffectEnabled(Qt.UI_General, False)       # lists, menus and tooltips alike
 
 
 def palette(theme: str) -> Dict[str, str]:
@@ -361,10 +372,10 @@ QCheckBox::indicator:checked:disabled, QRadioButton::indicator:checked:disabled 
 }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: {c['line']}; border-radius: 5px; min-height: 30px; }}
-QScrollBar::handle:vertical:hover {{ background: {c['ink_faint']}; }}
+QScrollBar::handle:vertical {{ background: {c['scroll']}; border-radius: 3px; min-height: 30px; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: {c['line']}; border-radius: 5px; min-width: 30px; }}
+QScrollBar::handle:horizontal {{ background: {c['scroll']}; border-radius: 3px; min-width: 30px; }}
+QScrollBar::handle:hover, QScrollBar::handle:pressed {{ background: {c['ink_dim']}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 

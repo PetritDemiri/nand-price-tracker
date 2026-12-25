@@ -13,13 +13,13 @@ from typing import List, Optional
 
 from PySide6.QtCore import QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import review, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
-from .widgets import SortHeader, fit_columns, num_font
+from .widgets import DropDown, SortHeader, fit_columns, num_font
 
 WAITING, SET_ASIDE = "waiting", "set_aside"
 COLUMNS = ["Product", "Shop", "Why it is here", "Price"]
@@ -86,7 +86,7 @@ class ReviewView(QWidget):
         for row in (tools, actions):
             row.setSpacing(9)
             rows.addLayout(row)
-        self.which = QComboBox()
+        self.which = DropDown()
         self.which.addItem("Waiting for review", WAITING)
         self.which.addItem("Set aside", SET_ASIDE)
         self.which.currentIndexChanged.connect(self.refresh)
@@ -99,7 +99,7 @@ class ReviewView(QWidget):
         tools.addWidget(self.search, 1)
         actions.addStretch(1)
 
-        self.category = QComboBox()
+        self.category = DropDown()
         for key in CATEGORY_ORDER:
             self.category.addItem(CATEGORIES[key]["label"], key)
         self.assign_btn = QPushButton("Put in this category")

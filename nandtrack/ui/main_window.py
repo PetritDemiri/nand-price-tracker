@@ -28,7 +28,7 @@ from .pages import NavButton, Pages
 from .review import ReviewView
 from .settings_view import SettingsView
 from .theme import palette, stylesheet
-from .widgets import ElidedLabel
+from .widgets import ElidedLabel, without_shadow
 
 
 # A drop shorter than this shows no banner; a longer one than the other is told in
@@ -264,7 +264,7 @@ class MainWindow(QMainWindow):
     def _build_tray(self) -> None:
         self.tray = QSystemTrayIcon(app_icon(), self)
         self.tray.setToolTip(APP_NAME)
-        menu = QMenu()
+        menu = without_shadow(QMenu())
         show = QAction("Open NANDTrack", self)
         show.triggered.connect(self.restore)
         check = QAction("Check prices now", self)
