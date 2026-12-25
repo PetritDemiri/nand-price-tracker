@@ -6,16 +6,21 @@ import math
 from functools import lru_cache
 from typing import Callable, Iterable, List, Optional, Sequence, Union
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
                            QPen, QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel,
-                               QLayout, QPushButton, QSizePolicy, QStyle, QTableView, QVBoxLayout, QWidget)
+                               QLayout, QPushButton, QSizePolicy, QStyle, QStyleOptionViewItem, QTableView,
+                               QVBoxLayout, QWidget)
 
 from .. import scrape
 from .focus import Cells
 from .names import GAP, Label, brief, shorten
 from .theme import NUM_FAMILIES, change_colour, palette
+
+
+DOT_SIZE = 8                                    # a category's dot
+DOT_ROLE = Qt.UserRole + 20                     # its colour, for DottedNames
 
 
 def num_font(size: int = 13, weight: int = QFont.Normal) -> QFont:
@@ -144,6 +149,16 @@ class StockMark(QWidget):
         paint_stock_mark(painter, 1, self.height() / 2,
                          self._ink_of.palette().color(QPalette.WindowText))
         painter.end()
+
+
+def paint_dot(painter: QPainter, x: float, y: float, colour: str) -> None:
+    """A category's dot, with its corner at x, y: in the sidebar and in a table."""
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(colour))
+    painter.drawEllipse(QRectF(x, y, DOT_SIZE, DOT_SIZE))
+    painter.restore()
 
 
 def at_shop(price: str, shop: str) -> str:
@@ -360,6 +375,7 @@ class NameDelegate(Cells):
     table goes on holding the full name: to sort, search, export and read aloud."""
 
     KEPT = 4000                                 # texts, before starting over
+    ENDS = True                                 # "\u2026" where a name's start or end is missing
 
     def __init__(self, table: QTableView) -> None:
         super().__init__(table)
@@ -367,6 +383,7 @@ class NameDelegate(Cells):
 
     def initStyleOption(self, option, index) -> None:  # noqa: N802
         super().initStyleOption(option, index)
+        self.make_room(option)
         name, width = option.text, option.rect.width()
         if not name or width <= 0:              # measured, not drawn
             return
@@ -378,11 +395,45 @@ class NameDelegate(Cells):
             room = (style.subElementRect(QStyle.SE_ItemViewItemText, option, option.widget).width()
                     - 2 * margin)
             across = option.fontMetrics.horizontalAdvance
-            text = brief(name, lambda part: across(part) <= room)
+            text = brief(name, lambda part: across(part) <= room, self.ENDS)
             if len(self._texts) >= self.KEPT:
                 self._texts.clear()
             self._texts[key] = text
         option.text = text
+
+    def make_room(self, option) -> None:
+        """For what is drawn beside the name."""
+
+
+class DottedNames(NameDelegate):
+    """The names after a dot in their category's colour, the sidebar's dot and the
+    chart legend's: DOT_ROLE of the cell. The name itself is in the text's own colour,
+    and does without the "\u2026" at its ends, to make up for the dot's room."""
+
+    ENDS = False
+    SPACE = 7                                   # between the dot and the name
+
+    def make_room(self, option) -> None:
+        # Qt keeps the room of a picture there and draws none; its margins come on top.
+        option.features |= QStyleOptionViewItem.HasDecoration
+        option.decorationSize = QSize(DOT_SIZE + self.SPACE - self._margin(option), DOT_SIZE)
+
+    @staticmethod
+    def _margin(option) -> int:
+        style = option.widget.style() if option.widget else QApplication.style()
+        return style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, option.widget) + 1
+
+    def paint(self, painter, option, index) -> None:
+        super().paint(painter, option, index)
+        colour = index.data(DOT_ROLE)
+        if not colour:
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        text = style.subElementRect(QStyle.SE_ItemViewItemText, opt, opt.widget)
+        paint_dot(painter, text.left() + self._margin(opt) - self.SPACE - DOT_SIZE,
+                  text.top() + (text.height() - DOT_SIZE) / 2, colour)
 
 
 class NameLabel(QLabel):

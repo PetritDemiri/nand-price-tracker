@@ -18,6 +18,7 @@ from itertools import product as every
 from pathlib import Path
 
 from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests.contrast import TEXT, contrast
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
@@ -198,7 +199,7 @@ class ControlTests(LookTest):
                 self.shown(box, theme, (120, 31))
                 right = box.grab().toImage().copy(100, 1, 18, 29)
                 up, down = colours(right.copy(0, 0, 18, 14)), colours(right.copy(0, 15, 18, 14))
-                self.assertIn(c["ink_faint"].lower(), up)         # at its limit
+                self.assertIn(c["ink_off"].lower(), up)           # at its limit
                 self.assertNotIn(c["ink"].lower(), up)
                 self.assertIn(c["ink"].lower(), down)
                 box.setEnabled(False)
@@ -208,8 +209,8 @@ class ControlTests(LookTest):
     def test_the_arrows_are_in_the_themes_colours(self) -> None:
         for theme in THEMES:
             c = palette(theme)
-            for name, ink in (("up", "ink"), ("down", "ink"), ("up-off", "ink_faint"),
-                              ("down-off", "ink_faint"), ("clear", "ink_dim")):
+            for name, ink in (("up", "ink"), ("down", "ink"), ("up-off", "ink_off"),
+                              ("down-off", "ink_off"), ("clear", "ink_dim")):
                 text = resource("art", f"{name}-{theme}.svg").read_text(encoding="utf-8")
                 self.assertIn(f'fill="{c[ink]}"', text, name)
             wanted = set(re.findall(r"url\(\w+:([\w-]+\.svg)\)", stylesheet(theme)))
@@ -252,7 +253,7 @@ class ControlTests(LookTest):
             self.assertGreaterEqual(picture.width() - 1 - max(xs), 14)
             gone = menu.actionGeometry(menu.actions()[1])
             self.assertNotIn(ink, colours(picture.copy(gone)))
-            self.assertIn(palette(theme)["ink_faint"].lower(), colours(picture.copy(gone)))
+            self.assertIn(palette(theme)["ink_off"].lower(), colours(picture.copy(gone)))
 
 
 class PopupTests(LookTest):
@@ -358,20 +359,104 @@ class PopupTests(LookTest):
             self.assertNotRegex(text, r"(?<!without_shadow\()\bQMenu\(", path.name)
 
     def test_scroll_bars_stand_out(self) -> None:
-        def light(colour: str) -> float:
-            parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-            r, g, b = (p / 12.92 if p <= 0.03928 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
-            return 0.2126 * r + 0.7152 * g + 0.0722 * b
         for theme in THEMES:
             c = palette(theme)
             for ground in ("bg", "panel", "panel_hi"):
-                low, high = sorted((light(c["scroll"]), light(c[ground])))
-                self.assertGreaterEqual((high + 0.05) / (low + 0.05), 3, (theme, ground))
+                self.assertGreaterEqual(contrast(c["scroll"], c[ground]), 3, (theme, ground))
             area = QScrollArea()
             area.setWidget(QLabel("a long line of text\n" * 40))
             self.shown(area, theme, (100, 100))
             for bar in (area.verticalScrollBar(), area.horizontalScrollBar()):
                 self.assertIn(c["scroll"].lower(), colours(bar.grab().toImage()))
+
+
+class TextColourTests(LookTest):
+    """Every colour of text can be read on every background it lies on, in both themes. The
+    colours the stylesheet doesn't set are in test_ui_views (TextInTheWindowTests)."""
+
+    PAGE = ("bg", "panel", "panel_hi")
+    # What lies on something else than a page, a card or every other row of a table.
+    ON = {"#BannerTitle": ("warn",), "#BannerText": ("warn",), "#BannerButton": ("warn",)}
+
+    @classmethod
+    def pairs(cls, theme: str) -> list:
+        """(selector, colour, background) for all the text the stylesheet describes."""
+        c, out, rules = palette(theme), [], {}
+        sheet = re.sub(r"/\*.*?\*/", "", stylesheet(theme), flags=re.S)
+        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", sheet):
+            found = dict(re.findall(r"([\w-]+)\s*:\s*(#[0-9A-Fa-f]{6}|transparent)\b", body))
+            for selector in selectors.split(","):
+                rules.setdefault(selector.strip(), {}).update(found)
+        for selector, found in rules.items():
+            if ":disabled" in selector:
+                continue
+            base = rules.get(re.sub(r":(?!:)[\w-]+$", "", selector), {})
+            ink = found.get("color") or base.get("color") or c["ink"]
+            ground = found.get("background") or base.get("background") or "transparent"
+            grounds = ([c[key] for key in cls.ON.get(re.sub(r":.*", "", selector), cls.PAGE)]
+                       if ground == "transparent" else [ground])
+            if "color" in found or found.get("background", "transparent") != "transparent":
+                if not re.search("::(?:indicator|handle|(?:up|down)-button)|#Rule|QSplitter", selector):
+                    out += [(selector, ink, each) for each in grounds]
+            if "placeholder-text-color" in found:
+                out += [(selector + " placeholder", found["placeholder-text-color"], each)
+                        for each in grounds]
+            if "alternate-background-color" in found:
+                out.append((selector + " every other row", ink, found["alternate-background-color"]))
+            if "selection-background-color" in found:
+                out.append((selector + " selected", found["selection-color"],
+                            found["selection-background-color"]))
+        return out
+
+    def test_the_stylesheets_text_can_be_read(self) -> None:
+        for theme in THEMES:
+            pairs = self.pairs(theme)
+            self.assertGreaterEqual({s for s, _, _ in pairs}, {
+                "QWidget", "#CardFoot", "#NavGroup", "#NavRail QPushButton:checked",
+                "QHeaderView::section", "#StatusText", "#Warning", "#DangerText",
+                "QPushButton#Primary", "QPushButton#Danger", "#BannerButton:pressed",
+                "QLineEdit placeholder", "QTableView selected", "QTableView every other row",
+                "QToolTip", "QMenu::item:selected"})
+            for selector, ink, ground in pairs:
+                self.assertGreaterEqual(contrast(ink, ground), TEXT, (theme, selector, ink, ground))
+
+    def test_what_is_switched_off_has_a_fainter_colour_of_its_own(self) -> None:
+        for theme in THEMES:
+            c = palette(theme)
+            for ground in self.PAGE:
+                off = contrast(c["ink_off"], c[ground])
+                self.assertGreater(off, 2, (theme, ground))              # there, all the same
+                for ink in ("ink", "ink_dim", "ink_faint"):
+                    self.assertLess(off, 0.7 * contrast(c[ink], c[ground]), (theme, ground, ink))
+            sheet = re.sub(r"/\*.*?\*/", "", stylesheet(theme), flags=re.S)
+            for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", sheet):
+                if ":disabled" in selectors:
+                    self.assertNotIn(c["ink_faint"], body, selectors)
+                else:
+                    self.assertNotIn(c["ink_off"], body, selectors)
+
+    def test_the_words_in_an_empty_box_are_in_the_themes_colour(self) -> None:
+        for theme in THEMES:
+            c, line = palette(theme), QLineEdit()
+            line.setPlaceholderText("Filter by name")
+            self.shown(line, theme, (200, 32))
+            self.assertIn(c["ink_faint"].lower(), colours(line.grab().toImage()))
+            line.setEnabled(False)
+            seen = colours(line.grab().toImage())
+            self.assertIn(c["ink_off"].lower(), seen)
+            self.assertNotIn(c["ink_faint"].lower(), seen)
+
+    def test_a_colour_outside_the_theme_is_a_picture_not_text(self) -> None:
+        """A fixed colour can't suit both themes. These are lines, dots and stars."""
+        allowed = {"charts.py": 10, "category.py": 4, "widgets.py": 1}
+        for path in sorted((ROOT / "nandtrack" / "ui").glob("*.py")):
+            if path.name in ("theme.py", "icon.py"):
+                continue
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(len(re.findall(r"#[0-9A-Fa-f]{6}\b", text)), allowed.get(path.name, 0),
+                             path.name)
+            self.assertNotRegex(text, r"Qt\.(?:red|green|blue|gray|darkGray|lightGray|white|black)\b",
+                                path.name)
 
 
 class SortArrowTests(LookTest):

@@ -46,7 +46,6 @@ from .theme import palette
 from .widgets import FlowLayout, num_font, without_shadow
 
 pg.setConfigOption("antialias", True)
-pg.setConfigOption("foreground", "#8996A8")
 
 SERIES_COLOURS = [
     "#F2994A", "#3ECFB0", "#6C8CFF", "#B47DE8", "#E85D75",
@@ -274,8 +273,7 @@ class PriceChart(QWidget):
                        self.plot.addLegend(offset=LEGEND_OFFSET, labelTextSize=f"{LEGEND_SIZE}pt"))
         self.plot.getPlotItem().vb.sigResized.connect(self._fit_legend)
 
-        self.vline = pg.InfiniteLine(angle=90, movable=False,
-                                     pen=pg.mkPen("#6C8CFF", width=1, style=Qt.DashLine))
+        self.vline = pg.InfiniteLine(angle=90, movable=False)
         self.vline.setZValue(20)
         self.vline.hide()
         self.plot.addItem(self.vline, ignoreBounds=True)
@@ -288,9 +286,8 @@ class PriceChart(QWidget):
         self.surge_line = pg.InfiniteLine(
             pos=epoch(datetime(2025, 10, 15, tzinfo=timezone.utc)),
             angle=90, movable=False,
-            pen=pg.mkPen("#E85D75", width=1, style=Qt.DotLine),
-            label="shortage begins", labelOpts={"position": 0.04, "color": "#E85D75",
-                                                "movable": False, "fill": (0, 0, 0, 0)},
+            label="shortage begins", labelOpts={"position": 0.04, "movable": False,
+                                                "fill": (0, 0, 0, 0)},
         )
         self.plot.addItem(self.surge_line, ignoreBounds=True)
 
@@ -312,6 +309,11 @@ class PriceChart(QWidget):
             ax = self.plot.getAxis(side)
             ax.setPen(pg.mkPen(c["line"]))
             ax.setTextPen(pg.mkPen(c["ink_dim"]))
+        self.vline.setPen(pg.mkPen(c["focus"], width=1, style=Qt.DashLine))
+        self.surge_line.setPen(pg.mkPen(c["surge"], width=1, style=Qt.DotLine))
+        self.surge_line.label.setColor(QColor(c["surge"]))
+        if self.legend is not None:
+            self.legend.setLabelTextColor(c["ink_dim"])
         self.readout.setColor(QColor(c["ink"]))
         self.readout.fill = pg.mkBrush(QColor(c["panel_hi"]))
         self.readout.border = pg.mkPen(QColor(c["line"]))

@@ -36,17 +36,22 @@ DARK: Dict[str, str] = {
     "line": "#2A3441",
     "line_soft": "#212A36",
     "ink": "#E7ECF3",
-    "ink_dim": "#8996A8",
-    "ink_faint": "#5F6B7C",
+    # Every colour of text is 4.5 to 1 or more on every background it lies on, which
+    # tests/test_look.py works out. Only what is switched off is fainter: ink_off.
+    "ink_dim": "#A3B0C1",
+    "ink_faint": "#8290A2",
+    "ink_off": "#5F6B7C",
     "rise": "#F2994A",
     "fall": "#3ECFB0",
-    "flat": "#8996A8",
+    "flat": "#A3B0C1",
+    "surge": "#E85D75",         # where the chart says the shortage begins
     "focus": "#6C8CFF",
+    "focus_ink": "#0F131A",     # the words on a button in that blue
     "grid": "#1F2733",
     "select": "#22303F",
     "scroll": "#68758A",        # 3 to 1 or more on every background it lies on
     "warn": "#4A3208",
-    "warn_line": "#8A6420",
+    "warn_line": "#85601F",
     "warn_ink": "#FFE3B0",
     # Deleting for good. Prices never use it: there a rise is copper, a fall mint.
     "danger": "#B93A3A",
@@ -60,12 +65,15 @@ LIGHT: Dict[str, str] = {
     "line": "#DCE2EA",
     "line_soft": "#E7ECF2",
     "ink": "#121924",
-    "ink_dim": "#5D6B7E",
-    "ink_faint": "#8A97A8",
-    "rise": "#C0651A",
-    "fall": "#128C72",
-    "flat": "#5D6B7E",
+    "ink_dim": "#475466",
+    "ink_faint": "#606D81",
+    "ink_off": "#8A97A8",
+    "rise": "#9C5215",
+    "fall": "#0F735D",
+    "flat": "#475466",
+    "surge": "#D3223F",
     "focus": "#3D63E0",
+    "focus_ink": "#FFFFFF",
     "grid": "#E4E9F0",
     "select": "#E3EBF6",
     "scroll": "#7D8A9C",
@@ -133,7 +141,7 @@ QMenu {{ border: 1px solid {c['line']}; padding: 3px; }}
 /* Room on the right as on the left: the text ran into the menu's edge on Windows 11. */
 QMenu::item {{ background: transparent; padding: 3px 17px 3px 16px; }}
 QMenu::item:selected {{ background: {c['select']}; }}
-QMenu::item:disabled {{ color: {c['ink_faint']}; background: transparent; }}
+QMenu::item:disabled {{ color: {c['ink_off']}; background: transparent; }}
 QMenu::separator {{ background: {c['line']}; height: 1px; margin: 4px 2px; }}
 
 /* ---- left navigation rail ---- */
@@ -224,6 +232,9 @@ QHeaderView::section {{
     font-weight: 600;
     font-size: 12px;
 }}
+/* What the sides give up here is the room of the names' dots (DottedNames). */
+QTableView#Movers::item {{ padding: 5px; }}
+QTableView#Movers QHeaderView::section {{ padding: 10px 7px; }}
 QHeaderView {{ background: transparent; border: none; }}
 QTableCornerButton::section, QAbstractScrollArea::corner {{ background: {c['panel']}; border: none; }}
 
@@ -237,11 +248,11 @@ QPushButton {{
 }}
 QPushButton:hover {{ border-color: {c['focus']}; }}
 QPushButton:pressed {{ background: {c['select']}; }}
-QPushButton:disabled {{ color: {c['ink_faint']}; border-color: {c['line_soft']}; }}
+QPushButton:disabled {{ color: {c['ink_off']}; border-color: {c['line_soft']}; }}
 QPushButton#Primary {{
     background: {c['focus']};
     border-color: {c['focus']};
-    color: #FFFFFF;
+    color: {c['focus_ink']};
     font-weight: 600;
 }}
 QPushButton#Ghost {{ background: transparent; border-color: {c['line']}; }}
@@ -250,11 +261,11 @@ QPushButton#Ghost {{ background: transparent; border-color: {c['line']}; }}
 QPushButton#Primary:disabled {{
     background: transparent;
     border-color: {c['line']};
-    color: {c['ink_faint']};
+    color: {c['ink_off']};
 }}
 QPushButton#Ghost:disabled, QPushButton#Range:disabled {{
     border-color: {c['line_soft']};
-    color: {c['ink_faint']};
+    color: {c['ink_off']};
 }}
 QPushButton#Danger {{
     background: {c['danger']};
@@ -266,7 +277,7 @@ QPushButton#Danger:hover {{ border-color: {c['ink']}; }}
 QPushButton#Danger:disabled {{
     background: transparent;
     border-color: {c['line']};
-    color: {c['ink_faint']};
+    color: {c['ink_off']};
 }}
 QPushButton#Range {{ background: transparent; border-color: {c['line']}; padding: 4px 10px; }}
 /* No bold here: it is wider, so the label would move whenever it is selected. */
@@ -277,7 +288,7 @@ QPushButton#Range:checked {{
 }}
 QPushButton#Range:checked:disabled {{
     border-color: {c['line']};
-    color: {c['ink_faint']};
+    color: {c['ink_off']};
 }}
 
 QComboBox, QSpinBox, QLineEdit, QDoubleSpinBox {{
@@ -288,6 +299,7 @@ QComboBox, QSpinBox, QLineEdit, QDoubleSpinBox {{
     min-height: 18px;
     selection-background-color: {c['focus']};
     selection-color: {c['bg']};
+    placeholder-text-color: {c['ink_faint']};
 }}
 QComboBox:editable:focus, QSpinBox:focus, QLineEdit:focus, QDoubleSpinBox:focus {{
     border-color: {c['focus']};
@@ -295,7 +307,8 @@ QComboBox:editable:focus, QSpinBox:focus, QLineEdit:focus, QDoubleSpinBox:focus 
 QComboBox:disabled, QSpinBox:disabled, QLineEdit:disabled, QDoubleSpinBox:disabled {{
     background: transparent;
     border-color: {c['line_soft']};
-    color: {c['ink_faint']};
+    color: {c['ink_off']};
+    placeholder-text-color: {c['ink_off']};
 }}
 QLineEdit {{ lineedit-clear-button-icon: {art('clear')}; }}
 QSpinBox, QDoubleSpinBox {{ padding: 4px 8px 3px 8px; min-height: 17px; }}     /* as high as the rest */
@@ -329,7 +342,7 @@ QSpinBox::up-arrow:off, QDoubleSpinBox::up-arrow:off {{ image: {art('up-off')}; 
 QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled,
 QSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:off {{ image: {art('down-off')}; }}
 QLabel {{ selection-background-color: {c['focus']}; selection-color: {c['bg']}; }}
-QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled {{ color: {c['ink_faint']}; }}
+QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled {{ color: {c['ink_off']}; }}
 QComboBox {{ combobox-popup: 0; }}                /* a list under the box, not over it */
 QComboBox::drop-down {{ border: none; width: 18px; }}
 QComboBox::down-arrow {{ image: none; }}
@@ -367,8 +380,8 @@ QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
     border-color: {c['line_soft']};
 }}
 QCheckBox::indicator:checked:disabled, QRadioButton::indicator:checked:disabled {{
-    background: {c['ink_faint']};
-    border-color: {c['ink_faint']};
+    background: {c['ink_off']};
+    border-color: {c['ink_off']};
 }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

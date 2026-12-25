@@ -345,7 +345,7 @@ of every category's real index, opening on the period your crawls cover. Once
 two shops have an index, the solid lines are the two combined and a button for
 each shop adds its own as thin lines. Its 3M, 1Y and All views add the modelled
 curve behind it, as context. The products that moved most in the last 7 days,
-each a double-click from its row in its category or a button from its page at
+each after a dot in its category's colour, and a double-click from its row in its category or a button from its page at
 the shop. The chart can be saved as a PNG and the real indexes exported as CSV,
 never the dashed context. And a mid-range build's memory bill: the cheapest
 in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 at any shop, with its
@@ -520,6 +520,11 @@ and falling prices read mint-cool — deliberately the opposite of a stock
 ticker, because on this screen a rising line is the bad news. Prices and
 percentages are set in a tabular monospace so decimal points line up down a
 column; everything else uses the system UI face.
+
+Every colour of text is at least 4.5 to 1 against every background it lies on, in both
+themes; only what is switched off is fainter (`ink_off`). The tests work it out from
+`theme.py` and from the open window, so a new colour that is too faint fails them. A
+category's colour is for dots, lines and bars, never for words.
 
 The look doesn't depend on the version of Windows. Left alone, Qt takes a different
 style on 10 and 11; NANDTrack always runs on Qt's own (Fusion) and gives every kind of

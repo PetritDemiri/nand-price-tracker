@@ -25,12 +25,11 @@ from .add_product import AddProductDialog
 from .charts import SERIES_COLOURS, PriceChart, Series
 from .focus import Cells
 from .names import Label
-from .theme import change_colour
+from .theme import change_colour, palette
 from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, DropDown, NameDelegate, NameLabel,
                       SortHeader, StockMark, at_shop, fit_columns, format_change, num_font,
                       open_shop_page, paint_star, paint_stock_mark, without_shadow)
 
-DIM_INK = "#8996A8"
 OUT_OF_STOCK_ROLE = int(Qt.UserRole) + 2      # the price cell: out of stock at the last check
 WATCHED_ROLE = int(Qt.UserRole) + 3           # the star's cell: on your watchlist
 # What ProductModel.data() answers.
@@ -894,7 +893,7 @@ class ProductModel(QAbstractTableModel):
             return ("#E8C547" if dark else "#B07A00") if s.watched else \
                 ("#7F8B9B" if dark else "#6B7888")
         if (col == 1 and not s.listed) or (col == 4 and s.out_of_stock):
-            return DIM_INK
+            return palette(self.settings.theme)["ink_dim"]
         if col in (5, 6):                            # by direction, in the theme's colours
             return change_colour(self.settings.theme, s.since_first if col == 5 else s.week)
         return None

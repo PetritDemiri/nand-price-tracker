@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Dict, Optional
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (QCheckBox, QFormLayout, QFrame,
                                QGroupBox, QHBoxLayout, QLabel, QMessageBox,
@@ -20,6 +20,7 @@ from .. import discovery, marketdata, scrape
 from ..config import CURRENCIES, FIRST_SHOP, INDEX_URL, is_web_address
 from ..paths import data_dir, sources_path
 from ..sources import HttpSource
+from .theme import palette
 from .widgets import DropDown
 
 SOURCES_TEMPLATE = {
@@ -504,7 +505,7 @@ class SettingsView(QWidget):
                 r, 2, QTableWidgetItem(self.settings.money(rule["reference"])))
             remove = QTableWidgetItem("Remove")
             remove.setData(Qt.UserRole, int(rule["id"]))
-            remove.setForeground(Qt.red)
+            remove.setForeground(QColor(palette(self.settings.theme)["danger_ink"]))
             self.alerts_table.setItem(r, 3, remove)
         self.alerts_note.setText(
             "Set an alert from any category view: select one product, then "

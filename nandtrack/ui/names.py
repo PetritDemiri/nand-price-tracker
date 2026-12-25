@@ -9,7 +9,8 @@ it - the shop, a price - is not.
 
 shorten() is for the few names side by side in a chart, each compared with the rest.
 brief() is for a table's: a row's name goes by itself alone, so it reads the same
-however the rows are sorted, and costs the same however many there are.
+however the rows are sorted, and costs the same however many there are. Without its
+`ends` it says only what is missing in the middle.
 """
 
 from __future__ import annotations
@@ -153,27 +154,46 @@ def shorten(labels: Sequence[Label], fits: Callable[[int, str], bool]) -> List[s
     return [label.lead + name + label.tail for label, name in zip(labels, names)]
 
 
-def brief(name: str, fits: Callable[[str], bool]) -> str:
+def brief(name: str, fits: Callable[[str], bool], ends: bool = True) -> str:
     """The name whole if it fits; else without its words for the kind of thing; else
-    the maker, the model, the capacity and the speed, and what more there is room for."""
+    the maker, the model, the capacity and the speed, and what more there is room for.
+    ends=False: no "\u2026" where its start or its end is left out."""
+    if not ends:
+        name = name.strip(" ,;:")
     if fits(name):
         return name
+    text, kept = _worthiest(name, fits, ends)
+    if not ends and not _says_capacity(name, kept):
+        # What fits only without the "\u2026" must not take the capacity's place.
+        kept = _worthiest(name, fits, True)[1]
+        if _says_capacity(name, kept):
+            text = _drawn(name, _pieces(name), kept, ends)
+    return text or _cut_letters(name, fits)
+
+
+def _worthiest(name: str, fits: Callable[[str], bool], ends: bool) -> Tuple[str, Set[int]]:
+    """As many of a name's pieces as fit, by their worth, and which they are."""
     pieces, order = _pieces(name), _by_worth(name)
     best, low, high = "", 0, len(order)
     while low < high:                       # how many of them fit, in a few tries
         count = (low + high + 1) // 2
-        text = _drawn(name, pieces, set(order[:count]))
+        text = _drawn(name, pieces, set(order[:count]), ends)
         if fits(text):
             best, low = text, count
         else:
             high = count - 1
     kept = set(order[:low])
     for k in order[low + 1:_CORE] if low else ():       # one too long: perhaps the next
-        text = _drawn(name, pieces, kept | {k})
+        text = _drawn(name, pieces, kept | {k}, ends)
         if fits(text):
             best = text
             kept.add(k)
-    return best or _cut_letters(name, fits)
+    return best, kept
+
+
+def _says_capacity(name: str, kept: Set[int]) -> bool:
+    pieces = _pieces(name)
+    return any(_CAPACITY.search(pieces[k].key) for k in kept)
 
 
 @lru_cache(maxsize=4096)
@@ -230,8 +250,9 @@ def _fill(name: str, pieces: Sequence[_Piece], must: Set[int],
     return kept | kind if kind and fits(_drawn(name, pieces, kept | kind)) else kept
 
 
-def _drawn(name: str, pieces: Sequence[_Piece], kept: Set[int]) -> str:
-    """The kept pieces as the name has them, with a gap for each stretch left out."""
+def _drawn(name: str, pieces: Sequence[_Piece], kept: Set[int], ends: bool = True) -> str:
+    """The kept pieces as the name has them, with a gap for each stretch left out:
+    without `ends`, only for those between two that are kept."""
     runs: List[List[int]] = []
     for k in sorted(kept):
         if runs and runs[-1][1] == k - 1:
@@ -241,6 +262,8 @@ def _drawn(name: str, pieces: Sequence[_Piece], kept: Set[int]) -> str:
     text = GAP.join(_tidy(name[pieces[a].start:pieces[b].end]) for a, b in runs)
     if not runs:
         return GAP
+    if not ends:
+        return text
     return (GAP * (runs[0][0] > 0) + text + GAP * (runs[-1][1] < len(pieces) - 1))
 
 

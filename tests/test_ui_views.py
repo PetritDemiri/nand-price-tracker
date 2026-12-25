@@ -1822,8 +1822,9 @@ class TableNameTests(WindowTest):
             full = board.movers.item(row, 0)
             self.assertTrue(full.text().startswith("Kartelë grafike "))
             self.assertEqual(full.toolTip().splitlines()[0], full.text())
-            if board.movers.visualItemRect(full).isValid():
-                self.assertRegex(self.drawn(board.movers, row, 0).text, "^\u2026(XFX|Asus)")
+            said = self.drawn(board.movers, row, 0).text
+            self.assertRegex(said, "^(XFX|Asus) .*16GB")
+            self.assertNotRegex(said, "[\u2026,]$")
         line = board.watch_note.text()
         names = re.split(", (?=\u2026)", line.removeprefix("On your watchlist: "))
         self.assertEqual(len(names), 3, line)
@@ -2212,6 +2213,233 @@ class DisabledLookTests(WindowTest):
             for part in (view.index_url, view.index_hours, *view.index_labels):
                 self.assertEqual(part.isEnabled(), on)
             self.assertEqual(len(view.index_labels), 2)
+
+
+class MoversListTests(WindowTest):
+    """ "Moved most this week": a dot in the category's colour, then the name in the text's."""
+
+    NAMES = {"gpu": "Kartelë grafike XFX Swift AMD Radeon RX 9070XT, 16GB GDDR6, PCI Express 5.0",
+             "ram": "Memorie RAM Kingston Fury Beast KF560C30BWE-16, DDR5, 16GB 6000MHz CL30, e bardhë",
+             "ram_sodimm": "Memorie RAM për laptop AFOX DDR4, 16GB, 3200MHz",
+             "sata_ssd": "SSD i brendshëm ADATA SU650 512GB, 2.5-inch, SATA III, 520 MB/s, i zi",
+             "nvme_ssd": "SSD M.2 Transcend MTE260S 2TB, PCIe Gen5 x4 NVMe, M.2 2280, 9000 MB/s"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        now = datetime.now(timezone.utc)
+        ids = [self.product(name, key, 500.0) for key, name in self.NAMES.items()]
+        for days, factor in ((8, 1.0), (0, 1.6)):
+            stamp = iso(now - timedelta(days=days))
+            crawl = self.db.start_crawl("gjirafa50", "daily", stamp, "{}")
+            self.db.insert_prices([(pid, stamp, 500.0 * (factor + factor * i / 50), "gjirafa50", True)
+                                   for i, pid in enumerate(ids)])
+            self.db.end_crawl(crawl, "done", True, stamp, "{}")
+        self.main = self.window()
+        self.board = self.main.dashboard
+        self.table = self.board.movers
+
+    def at(self, width: int, height: int, theme: str) -> None:
+        self.main.resize(width, height)
+        self.main.apply_theme(theme)
+        self.main.show_view("dashboard")
+        for _ in range(6):
+            self.app.processEvents()
+
+    def rows(self):
+        from nandtrack.catalog import CATEGORIES
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            key = next(k for k, name in self.NAMES.items() if name == item.text())
+            yield row, item, CATEGORIES[key]
+
+    def test_a_dot_in_the_exact_colour_and_the_name_in_the_texts(self) -> None:
+        from PySide6.QtGui import QColor, QPalette
+        from nandtrack.ui.theme import palette
+        self.assertEqual(self.table.rowCount(), 5)
+        for theme in ("light", "dark"):
+            for width, height in ((1040, 640), (1360, 860)):
+                self.at(width, height, theme)
+                ink = palette(theme)["ink"].lower()
+                for picked in (False, True):
+                    for row, item, category in self.rows():
+                        self.table.clearSelection()
+                        if picked:
+                            self.table.selectRow(row)
+                        self.table.scrollToItem(item)
+                        cell = self.table.visualItemRect(item)
+                        image = self.table.viewport().grab(cell).toImage()
+                        ratio = image.devicePixelRatio()
+                        seen = {}
+                        for x in range(image.width()):
+                            for y in range(image.height()):
+                                seen.setdefault(image.pixelColor(x, y).name(), []).append(x / ratio)
+                        dot = seen[category["colour"].lower()]
+                        where = (theme, width, picked, category["label"])
+                        self.assertGreater(len(dot), 30 * ratio * ratio, where)
+                        self.assertLess(max(dot) - min(dot), 8.1, where)
+                        self.assertGreater(min(seen[ink]), max(dot) + 3, where)
+                        self.assertNotIn(QColor(category["colour"]).lighter(120).name(), seen, where)
+                        self.assertIsNone(item.data(Qt.ForegroundRole))
+                self.assertEqual(self.table.palette().color(QPalette.Text).name(), ink)
+
+    def test_hovering_says_the_category_and_the_whole_name(self) -> None:
+        for _, item, category in self.rows():
+            lines = item.toolTip().splitlines()
+            self.assertEqual(lines[0], item.text())
+            self.assertTrue(lines[1].startswith(category["label"] + " \u00b7 "), lines[1])
+            # The dot is in the name's own cell, so it is the same tooltip on both.
+        self.at(1360, 860, "dark")
+        for _, item, _ in self.rows():
+            cell = self.table.visualItemRect(item)
+            self.assertIs(self.table.itemAt(cell.left() + 12, cell.center().y()), item)
+
+    def test_a_name_has_the_room_it_had_before_the_dot(self) -> None:
+        """Beside the same prices, in a table of the same width with neither dots nor their
+        narrower sides, as it was before."""
+        from PySide6.QtWidgets import (QHeaderView, QStyle, QTableWidget, QTableWidgetItem)
+        from nandtrack.ui.theme import stylesheet
+        from nandtrack.ui.widgets import DottedNames, NameDelegate, num_font
+
+        def room(name: str, delegate, width: int, texts) -> int:
+            table = QTableWidget(1, 3)
+            self.addCleanup(table.deleteLater)
+            table.setObjectName(name)
+            table.setHorizontalHeaderLabels(["Product", "Now", "7 days"])
+            table.setItemDelegateForColumn(0, delegate(table))
+            table.verticalHeader().setVisible(False)
+            for column, text in enumerate(("A name", *texts)):
+                item = QTableWidgetItem(text)
+                if column:
+                    item.setFont(num_font(10))
+                table.setItem(0, column, item)
+                table.horizontalHeader().setSectionResizeMode(
+                    column, QHeaderView.ResizeToContents if column else QHeaderView.Stretch)
+            table.setStyleSheet(stylesheet("dark"))
+            table.resize(width, 200)
+            table.show()
+            self.app.processEvents()
+            option = TableNameTests.drawn(table, 0, 0)
+            return table.style().subElementRect(QStyle.SE_ItemViewItemText, option, table).width()
+        for texts in (("\u20ac9.90", "+0.1%"), ("\u20ac175.50", "+160.0%"),
+                      ("\u20ac12,345.00", "+1,160.0%")):
+            for width in (270, 358, 736):
+                self.assertGreaterEqual(room("Movers", DottedNames, width, texts),
+                                        room("", NameDelegate, width, texts), (texts, width))
+        self.assertEqual(self.table.objectName(), "Movers")
+        for width, height in ((1040, 640), (1360, 860)):
+            self.at(width, height, "dark")
+            self.assertEqual(self.table.horizontalScrollBar().maximum(), 0)
+
+
+class TextInTheWindowTests(WindowTest):
+    """The colours of text that the stylesheet doesn't set, taken from the window itself just
+    after a switch of theme: readable, and none left from the theme before. What the
+    stylesheet sets is in test_look (TextColourTests)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        now = datetime.now(timezone.utc)
+        ids = [self.product(f"Kartelë grafike MSI GeForce RTX 5070 nr {i}, 12GB", "gpu", 700.0)
+               for i in range(9)]
+        for days, factor in ((8, 1.0), (0, 1.0)):
+            stamp = iso(now - timedelta(days=days))
+            crawl = self.db.start_crawl("gjirafa50", "daily", stamp, "{}")
+            self.db.insert_prices([(pid, stamp, 700.0 + (0, 90, -90)[i % 3] * (days == 0),
+                                    "gjirafa50", i < 6) for i, pid in enumerate(ids)])
+            self.db.end_crawl(crawl, "done", True, stamp, "{}")
+        with self.db.conn:
+            self.db.conn.execute("UPDATE products SET status='delisted' WHERE id=?", (ids[-1],))
+        self.db.add_alert(ids[0], "both", 2.0, 700.0)
+        self.main = self.window()
+        self.main.resize(1360, 860)
+
+    def used(self, theme: str) -> dict:
+        """what -> (its colour, the backgrounds it lies on)"""
+        import re
+        from PySide6.QtGui import QColor
+        from nandtrack.ui.theme import palette
+        from nandtrack.ui.widgets import ChangePill
+        from tests.contrast import over
+        c, out = palette(theme), {}
+        page = [c["bg"], c["panel"], c["panel_hi"]]
+        view = self.main._views["gpu"]
+        view.show_gone.setChecked(True)
+        for row, col in ((r, k) for r in range(view.model.rowCount()) for k in range(1, 8)):
+            brush = view.model.data(view.model.index(row, col), Qt.ForegroundRole)
+            if brush is not None:
+                stat = view.model.rows[row]
+                kind = "unlisted" if col == 1 else "out of stock" if col == 4 else (
+                    "flat" if not stat.week else "rise" if stat.week > 0 else "fall")
+                out[f"table: {kind}"] = (brush.color().name(), page + [c["select"]])
+        board = self.main.dashboard
+        for row in range(board.movers.rowCount()):
+            item = board.movers.item(row, 2)
+            out[f"movers: {item.text()[0]}"] = (item.foreground().color().name(), page)
+        for pill in board.findChildren(ChangePill):
+            sheet = pill.styleSheet()
+            ink = re.search(r"color:(#\w{6})", sheet).group(1)
+            r, g, b, alpha = re.search(r"rgba\((\d+),(\d+),(\d+),([\d.]+)\)", sheet).groups()
+            ground = over(QColor(int(r), int(g), int(b)).name(), c["panel"], float(alpha))
+            out[f"pill: {pill.text()}"] = (ink, [ground])
+        for name, chart in (("index", board.chart), ("prices", view.chart)):
+            for side in ("left", "bottom"):
+                axis = chart.plot.getAxis(side)
+                out[f"{name}: {side} numbers"] = (axis.textPen().color().name(), [c["panel"]])
+            out[f"{name}: axis title"] = (
+                re.search(r"#\w{6}", chart.plot.getAxis("left").labelString()).group(), [c["panel"]])
+            out[f"{name}: shortage"] = (chart.surge_line.label.color.name(), [c["panel"]])
+            out[f"{name}: readout"] = (chart.readout.textItem.defaultTextColor().name(),
+                                       [c["panel_hi"]])
+        for _, entry in view.chart.legend.items:
+            shown = re.search(r"color: ?#(?:ff)?(\w{6})\b", entry.item.toHtml()).group(1)
+            out["prices: legend"] = ("#" + shown, [c["panel"]])
+        alerts = self.main.settings_view.alerts_table
+        out["alerts: Remove"] = (alerts.item(0, 3).foreground().color().name(), page)
+        for state in ("ok", "checking", "error"):
+            self.main._set_status(state)
+            out[f"status: {state}"] = (
+                re.search(r"#\w{6}", self.main.status_dot.styleSheet()).group(), [c["panel"]])
+        return out
+
+    def test_every_other_text_can_be_read_and_changes_with_the_theme(self) -> None:
+        from tests.contrast import TEXT, contrast
+        for page in ("gpu", "settings", "dashboard"):
+            self.main.show_view(page)
+        seen = {}
+        for theme in ("light", "dark", "light"):
+            self.main.apply_theme(theme)
+            self.wait_for_pages()
+            seen[theme] = self.used(theme)
+            for what, (ink, grounds) in seen[theme].items():
+                for ground in grounds:
+                    self.assertGreaterEqual(contrast(ink, ground), TEXT, (theme, what, ink, ground))
+        self.assertEqual(set(seen["dark"]), set(seen["light"]))
+        self.assertGreaterEqual(set(seen["dark"]), {
+            "table: unlisted", "table: out of stock", "table: rise", "table: fall", "table: flat",
+            "movers: +", "movers: \u2212", "prices: legend", "prices: shortage", "index: axis title",
+            "alerts: Remove", "status: ok"})
+        for what, (ink, _) in seen["dark"].items():
+            self.assertNotEqual(ink, seen["light"][what][0], what)
+
+    def wait_for_pages(self) -> None:
+        for _ in range(30):
+            self.app.processEvents()
+
+    def test_the_page_on_the_screen_changes_at_once(self) -> None:
+        """No event has passed: the hidden pages follow, this one never waits."""
+        from PySide6.QtGui import QPalette
+        from nandtrack.ui.theme import palette
+        self.main.show_view("gpu")
+        self.wait_for_pages()
+        view = self.main._views["gpu"]
+        for theme in ("light", "dark"):
+            self.main.apply_theme(theme)
+            c = palette(theme)
+            self.assertEqual(view.search.palette().color(QPalette.PlaceholderText).name(),
+                             c["ink_faint"].lower())
+            self.assertEqual(view.chart.plot.getAxis("left").textPen().color().name(),
+                             c["ink_dim"].lower())
+            self.assertEqual(view.chart.legend.opts["labelTextColor"].name(), c["ink_dim"].lower())
 
 
 class SmallWindowTests(WindowTest):

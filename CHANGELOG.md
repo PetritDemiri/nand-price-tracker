@@ -61,6 +61,17 @@
 - **Category subtitles match what is listed**: older graphics cards, PCIe 3.0 drives, and
   M.2 and mSATA drives under SATA were left out.
 - **Delete all data** no longer counts what the rules set aside among your review decisions.
+- **Grey text can be read.** The greys were too faint in both themes. Every colour of text now
+  has a contrast of at least 4.5 to 1 on every background it lies on, and a test works it
+  out. In the light theme the orange and green of changes are darker too, as are "shortage
+  begins" and Remove in the alerts list; in the dark theme the words on a blue button are
+  dark. What is switched off keeps its fainter grey, now a colour of its own.
+- **Names in "Moved most this week" are in the normal text colour**, after a dot in their
+  category's colour. In the light theme the coloured names could hardly be read. A shortened
+  name has "..." only where something is missing in the middle, and shows at least as much as
+  before. Hovering over it also says the category.
+- **Chart legends and out-of-stock prices follow the theme.** Their grey was the dark theme's
+  in both.
 
 ## v2.6.0
 

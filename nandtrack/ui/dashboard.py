@@ -24,8 +24,8 @@ from ..market import LAST_REPORTED, MODEL_OF
 from .charts import PriceChart, Series
 from .names import Label, shorten
 from .theme import change_colour, palette
-from .widgets import (CategoryCard, NameDelegate, NoteLabel, StatBlock, ToggleButton, at_shop,
-                      format_change, open_shop_page, num_font, set_sheet)
+from .widgets import (DOT_ROLE, CategoryCard, DottedNames, NoteLabel, StatBlock, ToggleButton,
+                      at_shop, format_change, open_shop_page, num_font, set_sheet)
 
 
 # The meta key that remembers "Not now".
@@ -342,8 +342,9 @@ class Dashboard(QWidget):
         layout.addLayout(head)
 
         self.movers = QTableWidget(0, 3)
+        self.movers.setObjectName("Movers")
         self.movers.setHorizontalHeaderLabels(["Product", "Now", "7 days"])
-        self.movers.setItemDelegateForColumn(0, NameDelegate(self.movers))
+        self.movers.setItemDelegateForColumn(0, DottedNames(self.movers))
         self.movers.verticalHeader().setVisible(False)
         self.movers.setAlternatingRowColors(True)
         self.movers.setSelectionBehavior(QTableWidget.SelectRows)
@@ -607,11 +608,10 @@ class Dashboard(QWidget):
         for r, (stat, change) in enumerate(rows):
             name = QTableWidgetItem(stat.name)
             name.setData(Qt.UserRole, stat.id)
-            name.setToolTip(f"{stat.name}\n{at_shop(stat.brand, stat.shop)} \u00b7 "
-                            f"{stat.interface}\n"
+            name.setToolTip(f"{stat.name}\n{CATEGORIES[stat.category]['label']} \u00b7 "
+                            f"{at_shop(stat.brand, stat.shop)} \u00b7 {stat.interface}\n"
                             "Double-click to open the chart")
-            dot = QColor(CATEGORIES[stat.category]["colour"])
-            name.setForeground(QBrush(dot.lighter(120)))
+            name.setData(DOT_ROLE, CATEGORIES[stat.category]["colour"])
 
             price = QTableWidgetItem(self.settings.money(stat.current))
             price.setFont(num_font(10))

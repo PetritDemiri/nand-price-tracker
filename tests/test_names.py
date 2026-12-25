@@ -1,5 +1,6 @@
 """Cutting product names without two of them coming to look the same."""
 
+import re
 import unittest
 
 from nandtrack.ui.names import Label, brief, shorten
@@ -176,6 +177,28 @@ class BriefTests(unittest.TestCase):
         for room in range(4, 80):
             self.assertNotIn("(2)", self.at(self.KIT, room))
             self.assertRegex(self.at(self.KIT, room), "[A-Z]")
+
+    def test_without_its_ends_only_the_middle_is_marked(self) -> None:
+        for room, text in ((len(self.KIT) - 1, self.KIT[len("Memorie RAM "):]),
+                           (36, "Kingston Fury Beast\u202616GB 6000MHz"), (22, "Kingston Fury\u202616GB")):
+            self.assertEqual(brief(self.KIT, lambda part: len(part) <= room, False), text)
+        self.assertEqual(brief("AFOX DDR4, 16GB, ", lambda part: True, False), "AFOX DDR4, 16GB")
+
+    def test_without_its_ends_no_less_of_it_is_said(self) -> None:
+        names = (self.KIT, "Kartelë grafike PowerColor Hellhound Radeon RX 9070 XT, 16GB GDDR6, PCIe 5.0",
+                 "Memorie RAM Corsair CMK5X8G1A52Z40B2, DDR5, 8GB, 5200MHz, e zezë",
+                 "Memorie RAM për laptop CoreParts MMDE059-4GB, 4GB, DDR4, 2666MHz",
+                 "SSD M.2 Transcend MTE260S 2TB, PCIe Gen5 x4 NVMe, M.2 2280, 9000 MB/s, me heatsink",
+                 "Memorie RAM Transcend JetRam, 16GB DDR4, 3200MHz")
+        for name in names:
+            for room in range(12, len(name) + 1):
+                with self.subTest(name=name, room=room):
+                    before = self.at(name, room)
+                    now = brief(name, lambda part, room=room: len(part) <= room, False)
+                    self.assertLessEqual(len(now), room)
+                    self.assertNotRegex(now, r"^[\s,;:\u2026]|[\s,;:\u2026]$")
+                    if re.search(r"\d\s?[GT]B(?!/)", before):
+                        self.assertRegex(now, r"\d\s?[GT]B(?!/)")
 
     def test_a_few_tries_do(self) -> None:
         tries = []

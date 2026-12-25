@@ -28,7 +28,7 @@ from .pages import NavButton, Pages
 from .review import ReviewView
 from .settings_view import SettingsView
 from .theme import palette, stylesheet
-from .widgets import ElidedLabel, without_shadow
+from .widgets import ElidedLabel, paint_dot, without_shadow
 
 
 # A drop shorter than this shows no banner; a longer one than the other is told in
@@ -223,10 +223,7 @@ class MainWindow(QMainWindow):
             dot = QPixmap(10, 10)
             dot.fill(Qt.transparent)
             painter = QPainter(dot)
-            painter.setRenderHint(QPainter.Antialiasing)
-            painter.setBrush(QColor(colour))
-            painter.setPen(Qt.NoPen)
-            painter.drawEllipse(1, 1, 8, 8)
+            paint_dot(painter, 1, 1, colour)
             painter.end()
             button.setIcon(QIcon(dot))
             button.setIconSize(QSize(10, 10))
