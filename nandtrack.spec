@@ -5,6 +5,7 @@ Build with:  pyinstaller nandtrack.spec --noconfirm --clean
 """
 
 import os
+from pathlib import Path
 
 block_cipher = None
 
@@ -56,9 +57,11 @@ if os.name == "nt" and not any("qnetworklistmanager" in name.lower() for name, *
 if not any(name.replace("\\", "/") == "rules/decisions.json" for name, *_ in a.datas):
     raise SystemExit("nandtrack.spec: rules/decisions.json was not collected")
 
-# Without these the number boxes have no arrows, and nothing else would say so.
-if not any(name.replace("\\", "/") == "art/up-dark.svg" for name, *_ in a.datas):
-    raise SystemExit("nandtrack.spec: nandtrack/art was not collected")
+# Without these the ticks and arrows are missing, and nothing else would say so.
+missing = ({f"art/{path.name}" for path in Path(SPECPATH, "nandtrack", "art").glob("*")}
+           - {name.replace("\\", "/") for name, *_ in a.datas})
+if missing:
+    raise SystemExit(f"nandtrack.spec: not collected: {sorted(missing)}")
 if os.name == "nt" and not any("qsvg." in name.lower() for name, *_ in a.binaries):
     raise SystemExit("nandtrack.spec: Qt's SVG picture plugin was not collected")
 

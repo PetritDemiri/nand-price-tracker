@@ -12,8 +12,8 @@ import unicodedata
 from typing import Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox,
-                               QFormLayout, QGroupBox, QLabel, QLineEdit, QSpinBox,
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox,
+                               QFormLayout, QLabel, QLineEdit, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from .. import scrape
@@ -21,7 +21,7 @@ from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..db import Database
 from ..sources import write_rule
 from .focus import focus_by_tab
-from .widgets import DropDown
+from .widgets import DropDown, TickBox, TickGroup
 
 
 def slugify(*parts: str) -> str:
@@ -91,8 +91,7 @@ class AddProductDialog(QDialog):
 
         layout.addLayout(form)
 
-        self.live_group = QGroupBox("Where its price comes from")
-        self.live_group.setCheckable(True)
+        self.live_group = TickGroup("Where its price comes from")
         self.live_group.setChecked(True)
         live_form = QFormLayout(self.live_group)
         self.url = QLineEdit()
@@ -110,7 +109,7 @@ class AddProductDialog(QDialog):
         live_form.addRow("", live_hint)
         layout.addWidget(self.live_group)
 
-        self.watch = QCheckBox("Follow this one on the dashboard")
+        self.watch = TickBox("Follow this one on the dashboard")
         self.watch.setChecked(True)
         layout.addWidget(self.watch)
 

@@ -10,7 +10,7 @@ from typing import Iterable, List, Optional
 from PySide6.QtCore import (QAbstractTableModel, QCollator, QEvent, QItemSelection,
                             QItemSelectionModel, QModelIndex, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QDialog,
                                QMenu, QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSplitter, QStyle,
@@ -27,7 +27,7 @@ from .focus import Cells
 from .names import Label
 from .theme import change_colour, palette
 from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, DropDown, NameDelegate, NameLabel,
-                      SortHeader, StockMark, at_shop, fit_columns, format_change, num_font,
+                      SortHeader, StockMark, TickBox, at_shop, fit_columns, format_change, num_font,
                       open_shop_page, paint_star, paint_stock_mark, without_shadow)
 
 OUT_OF_STOCK_ROLE = int(Qt.UserRole) + 2      # the price cell: out of stock at the last check
@@ -155,7 +155,7 @@ class CategoryView(QWidget):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter by name")
         self.search.setClearButtonEnabled(True)
-        self.search.setMinimumWidth(130)
+        self.search.setMinimumWidth(110)         # what is left beside the longest chips
         # Filter once typing pauses, not on every key: a category can hold 2,000 rows.
         self._search_pause = QTimer(self)
         self._search_pause.setSingleShot(True)
@@ -172,17 +172,16 @@ class CategoryView(QWidget):
                              (self.capacity, "Any capacity"),
                              (self.form, KIND_PLACEHOLDER.get(self.category, "Any kind"))):
             combo.addItem(label, None)
-            combo.setMinimumWidth(124 if combo in (self.capacity, self.form) else 112)
             combo.currentIndexChanged.connect(self._apply_filters)
 
-        self.watch_only = QCheckBox("Watchlist only")
+        self.watch_only = TickBox("Watchlist only")
         self.watch_only.toggled.connect(self._apply_filters)
-        self.show_gone = QCheckBox("No longer listed")
+        self.show_gone = TickBox("No longer listed")
         self.show_gone.setToolTip("Also show products the shop has stopped listing")
         self.show_gone.toggled.connect(lambda: self.refresh())
 
         # One choice for every category, kept in the settings. The watchlist has none.
-        self.in_stock = QCheckBox("In stock only")
+        self.in_stock = TickBox("In stock only")
         self.in_stock.setToolTip("Hide what was out of stock at the last check. One choice for "
                                  "every category; no figure or index follows it.")
         self.in_stock.toggled.connect(self._on_in_stock)
@@ -326,7 +325,7 @@ class CategoryView(QWidget):
             lambda: self.chart.set_mode(self.mode.currentData()))
         controls.addWidget(self.mode)
 
-        self.log_toggle = QCheckBox("Log scale")
+        self.log_toggle = TickBox("Log scale")
         self.log_toggle.setChecked(self.settings.log_scale)
         controls.addWidget(self.log_toggle)
         controls.addStretch(1)
@@ -893,7 +892,7 @@ class ProductModel(QAbstractTableModel):
             return ("#E8C547" if dark else "#B07A00") if s.watched else \
                 ("#7F8B9B" if dark else "#6B7888")
         if (col == 1 and not s.listed) or (col == 4 and s.out_of_stock):
-            return palette(self.settings.theme)["ink_dim"]
+            return palette(self.settings.theme)["ink_faint"]
         if col in (5, 6):                            # by direction, in the theme's colours
             return change_colour(self.settings.theme, s.since_first if col == 5 else s.week)
         return None

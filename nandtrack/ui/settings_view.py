@@ -10,7 +10,7 @@ from typing import Dict, Optional
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import (QCheckBox, QFormLayout, QFrame,
+from PySide6.QtWidgets import (QFormLayout, QFrame,
                                QGroupBox, QHBoxLayout, QLabel, QMessageBox,
                                QLineEdit, QPushButton, QScrollArea, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
@@ -21,7 +21,7 @@ from ..config import CURRENCIES, FIRST_SHOP, INDEX_URL, is_web_address
 from ..paths import data_dir, sources_path
 from ..sources import HttpSource
 from .theme import palette
-from .widgets import DropDown
+from .widgets import DropDown, TickBox
 
 SOURCES_TEMPLATE = {
     "retailer": "my-retailer",
@@ -90,13 +90,13 @@ class SettingsView(QWidget):
         self.interval.valueChanged.connect(self._save)
         form.addRow("Check for new prices every", self.interval)
 
-        self.tray = QCheckBox("Close to the notification area instead of quitting")
+        self.tray = TickBox("Close to the notification area instead of quitting")
         self.tray.setChecked(self.settings.minimise_to_tray)
         self.tray.toggled.connect(self._save)
         form.addRow("", self.tray)
 
         from .. import autostart
-        self.autostart = QCheckBox("Start with Windows, minimised to the notification area")
+        self.autostart = TickBox("Start with Windows, minimised to the notification area")
         self.autostart.setToolTip(
             "Crawls only run while NANDTrack is open. With this on it opens at "
             "sign-in, in the notification area, and keeps collecting prices.")
@@ -166,7 +166,7 @@ class SettingsView(QWidget):
         form = QFormLayout(box)
         form.setSpacing(9)
 
-        self.notify = QCheckBox("Show a desktop notification when an alert fires")
+        self.notify = TickBox("Show a desktop notification when an alert fires")
         self.notify.setChecked(self.settings.notifications)
         self.notify.toggled.connect(self._save)
         form.addRow("", self.notify)
@@ -196,10 +196,10 @@ class SettingsView(QWidget):
         explain.setWordWrap(True)
         layout.addWidget(explain)
 
-        self.shop_boxes: Dict[str, QCheckBox] = {}
+        self.shop_boxes: Dict[str, TickBox] = {}
         self.shop_status: Dict[str, QLabel] = {}
         for shop in scrape.shops():
-            tick = QCheckBox(f"Track what {shop.name} sells")
+            tick = TickBox(f"Track what {shop.name} sells")
             tick.setChecked(self.settings.tracks(shop.key))
             tick.toggled.connect(self._save)
             layout.addWidget(tick)
@@ -285,7 +285,7 @@ class SettingsView(QWidget):
         explain.setWordWrap(True)
         layout.addWidget(explain)
 
-        self.live = QCheckBox("Use sources.json for live prices")
+        self.live = TickBox("Use sources.json for live prices")
         self.live.setChecked(self.settings.use_live_sources)
         self.live.toggled.connect(self._save)
         layout.addWidget(self.live)

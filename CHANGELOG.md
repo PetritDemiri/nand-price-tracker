@@ -61,7 +61,8 @@
 - **Category subtitles match what is listed**: older graphics cards, PCIe 3.0 drives, and
   M.2 and mSATA drives under SATA were left out.
 - **Delete all data** no longer counts what the rules set aside among your review decisions.
-- **Grey text can be read.** The greys were too faint in both themes. Every colour of text now
+- **Grey text can be read.** The greys were too faint in both themes, most of all in small
+  print, which Windows draws with thin strokes. Every colour of text now
   has a contrast of at least 4.5 to 1 on every background it lies on, and a test works it
   out. In the light theme the orange and green of changes are darker too, as are "shortage
   begins" and Remove in the alerts list; in the dark theme the words on a blue button are
@@ -72,6 +73,11 @@
   before. Hovering over it also says the category.
 - **Chart legends and out-of-stock prices follow the theme.** Their grey was the dark theme's
   in both.
+- **A ticked box has a tick in it**, not just a blue square: dark in the dark theme, white in
+  the light one, also when it can't be changed. It is sharp at 125 and 150% scaling too.
+- **Drop-downs have an arrow**, the one of the number boxes and in line with theirs. They
+  looked like text boxes. Each is as wide as its longest entry needs, so long graphics
+  chips are no longer cut off in the filters.
 
 ## v2.6.0
 

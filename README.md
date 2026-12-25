@@ -487,7 +487,7 @@ nandtrack/
   rules/gjirafa50.json  Gjirafa50 pages and listings (data, overridable)
   rules/foleja.json     Foleja's, with the few names only it uses
   rules/classify.json   what product names mean, the same for every shop (data, overridable)
-  art/                  the arrows and the clear cross the stylesheet needs, per theme
+  art/                  the arrows, the tick and the clear cross, per theme
   sources.py            product-page polling and the plug-in point for other sources
   fetcher.py            QThread worker: polls on a timer, carries crawls forward
   net.py                tells being offline from a shop not answering, by really trying
@@ -522,7 +522,8 @@ percentages are set in a tabular monospace so decimal points line up down a
 column; everything else uses the system UI face.
 
 Every colour of text is at least 4.5 to 1 against every background it lies on, in both
-themes; only what is switched off is fainter (`ink_off`). The tests work it out from
+themes; only what is switched off is fainter (`ink_off`). Hints in
+empty boxes (`ink_hint`) and out-of-stock prices are kept apart from the text beside them. The tests work it out from
 `theme.py` and from the open window, so a new colour that is too faint fails them. A
 category's colour is for dots, lines and bars, never for words.
 
@@ -530,7 +531,9 @@ The look doesn't depend on the version of Windows. Left alone, Qt takes a differ
 style on 10 and 11; NANDTrack always runs on Qt's own (Fusion) and gives every kind of
 control its look in `theme.py`. `tests/test_look.py` fails for a control that takes a
 colour from Windows, or a new kind without rules. Qt's sliding pop-ups are off, and
-drop-downs are the `DropDown` in `widgets.py`: up to 20 entries, then a scroll bar.
+drop-downs are the `DropDown` in `widgets.py`: up to 20 entries, then a scroll bar, and as
+wide as its longest entry needs. Tick boxes are its `TickBox` and `TickGroup`, which draw
+their tick from the svg's lines: as a stylesheet's `image`, Qt blurs it at 125 and 150%.
 
 The database grows by one row per product per crawl, about a million a year for
 both shops. Opening a view doesn't slow down with it: two small tables hold what

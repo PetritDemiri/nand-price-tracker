@@ -22,11 +22,14 @@ from tests.contrast import TEXT, contrast
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtCore import QPoint, QSize, Qt
-    from PySide6.QtGui import QColor, QImage, QPalette
+    from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QRegion
+    from PySide6.QtSvg import QSvgRenderer
     from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialogButtonBox,
                                    QDoubleSpinBox, QGroupBox, QLabel, QLineEdit, QMenu,
                                    QPushButton, QRadioButton, QScrollArea, QSpinBox, QSplitter,
+                                   QStyle, QStyleOptionButton, QStyleOptionComboBox,
+                                   QStyleOptionGroupBox,
                                    QTableWidget, QTableWidgetItem, QVBoxLayout,
                                    QWidget)
     import make_icon
@@ -36,7 +39,7 @@ try:
     from nandtrack.ui.names import brief
     from nandtrack.ui.theme import (NUM_FAMILIES, STYLE, UI_FONT, palette, stylesheet,
                                     use_own_style)
-    from nandtrack.ui.widgets import DropDown, SortHeader
+    from nandtrack.ui.widgets import DropDown, SortHeader, TickBox, TickGroup
 except ImportError:                              # pragma: no cover
     QApplication = None
 
@@ -210,11 +213,130 @@ class ControlTests(LookTest):
         for theme in THEMES:
             c = palette(theme)
             for name, ink in (("up", "ink"), ("down", "ink"), ("up-off", "ink_off"),
-                              ("down-off", "ink_off"), ("clear", "ink_dim")):
+                              ("down-off", "ink_off"), ("clear", "ink_dim"),
+                              ("tick", "focus_ink")):
                 text = resource("art", f"{name}-{theme}.svg").read_text(encoding="utf-8")
-                self.assertIn(f'fill="{c[ink]}"', text, name)
+                self.assertIn(f'{"stroke" if name == "tick" else "fill"}="{c[ink]}"', text, name)
             wanted = set(re.findall(r"url\(\w+:([\w-]+\.svg)\)", stylesheet(theme)))
             self.assertEqual(wanted, {p.name for p in resource("art").glob(f"*-{theme}.svg")})
+
+    def inside(self, box) -> "QImage":
+        """What is drawn inside a tick box, without its border."""
+        if isinstance(box, QGroupBox):
+            option = QStyleOptionGroupBox()
+            box.initStyleOption(option)
+            at = box.style().subControlRect(QStyle.CC_GroupBox, option,
+                                            QStyle.SC_GroupBoxCheckBox, box)
+        else:
+            option = QStyleOptionButton()
+            box.initStyleOption(option)
+            at = box.style().subElementRect(QStyle.SE_CheckBoxIndicator, option, box)
+        self.assertEqual((at.width(), at.height()), (17, 17))
+        return box.grab().toImage().copy(at.adjusted(3, 3, -3, -3))
+
+    def test_a_ticked_box_has_a_tick_in_it(self) -> None:
+        for theme, kind, on in every(THEMES, (TickBox, TickGroup), (True, False)):
+            with self.subTest(theme=theme, kind=kind.__name__, on=on):
+                c, box = palette(theme), kind("Follow this one")
+                box.setCheckable(True)
+                box.setChecked(True)
+                box.setEnabled(on)
+                self.shown(box, theme, (160, 60))
+                image = self.inside(box)
+                tick, ground = QColor(c["focus_ink"]), QColor(c["focus" if on else "ink_off"])
+                marked = {(x, y) for x in range(image.width()) for y in range(image.height())
+                          if image.pixelColor(x, y) == tick}
+                self.assertGreater(len(marked), 8)
+                self.assertEqual({image.pixelColor(x, 0).name() for x in (0, 1)}, {ground.name()})
+                # Its lowest point is left of the middle, its highest at the right.
+                self.assertLess(max(marked, key=lambda p: p[1])[0], image.width() / 2)
+                self.assertGreater(min(marked, key=lambda p: p[1])[0], image.width() / 2)
+                box.setChecked(False)
+                self.assertEqual(len(colours(self.inside(box))), 1)
+
+    def test_a_group_that_is_off_has_a_fainter_title(self) -> None:
+        for theme in THEMES:
+            c, box = palette(theme), TickGroup("Where its price comes from")
+            box.setEnabled(False)
+            self.shown(box, theme, (220, 60))
+            title = colours(box.grab().toImage().copy(35, 0, 180, 17))
+            self.assertIn(c["ink_off"].lower(), title)
+            self.assertNotIn(c["ink_dim"].lower(), title)
+
+    def test_a_tick_is_sharp_at_every_scale(self) -> None:
+        """As sharp as its lines drawn at that size, wherever the box lies: at 125 and 150 %
+        that is between two pixels."""
+        def solid(image: "QImage", colour: str) -> int:
+            return sum(image.pixelColor(x, y).name() == colour.lower()
+                       for x in range(image.width()) for y in range(image.height()))
+        for theme, scale, left in every(THEMES, (1.0, 1.25, 1.5, 2.0), (4, 5)):
+            c, page = palette(theme), QWidget()
+            box = TickBox("", page)
+            box.setChecked(True)
+            box.setGeometry(left, 4, 17, 17)
+            self.shown(page, theme, (28, 28))
+            image, ideal = (QImage(QSize(round(28 * scale), round(28 * scale)), QImage.Format_RGB32)
+                            for _ in range(2))
+            image.setDevicePixelRatio(scale)
+            page.render(image, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+            image.setDevicePixelRatio(1)
+            ideal.fill(QColor(c["focus"]))
+            painter = QPainter(ideal)
+            painter.setRenderHint(QPainter.Antialiasing)
+            QSvgRenderer(str(resource("art", f"tick-{theme}.svg"))).render(
+                painter, QRectF((left + 1) * scale, 5 * scale, 15 * scale, 15 * scale))
+            painter.end()
+            middle = QRect(round((left + 3) * scale), round(7 * scale), round(11 * scale),
+                           round(11 * scale))
+            drawn, best = (solid(each.copy(middle), c["focus_ink"]) for each in (image, ideal))
+            self.assertGreater(best, 8)
+            self.assertGreaterEqual(drawn, 0.9 * best, (theme, scale, left))
+
+    def test_a_drop_down_has_the_number_boxes_arrow_in_line_with_theirs(self) -> None:
+        for theme, on in every(THEMES, (True, False)):
+            with self.subTest(theme=theme, on=on):
+                c, places = palette(theme), []
+                combo, spin = DropDown(), QSpinBox()
+                spin.setRange(0, 9), spin.setValue(4)
+                for box in (combo, spin):
+                    box.setEnabled(on)
+                    self.shown(box, theme, (160, 31))
+                    image = QImage(box.size(), QImage.Format_RGB32)      # a dead one is see-through
+                    image.fill(QColor(c["bg"]))
+                    box.render(image, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+                    image = image.copy(138, 2, 20, 27)
+                    ink = c["ink" if on else "ink_off"].lower()
+                    at = [(x, y) for x in range(20) for y in range(27)
+                          if image.pixelColor(x, y).name() == ink]
+                    self.assertGreater(len(at), 8, type(box).__name__)
+                    places.append({x for x, _ in at})
+                    if box is combo:
+                        self.assertNotIn(c["ink_off" if on else "ink"].lower(), colours(image))
+                self.assertEqual(*places)
+
+    def test_a_drop_down_is_as_wide_as_its_longest_entry_needs(self) -> None:
+        for theme in THEMES:
+            combo = DropDown()
+            combo.addItem("Any chip")
+            self.shown(combo, theme)
+            for text in ("Radeon AI Pro R9700S", "RTX PRO 6000 Blackwell Max-Q"):
+                combo.addItem(text)                     # a crawl brings a longer one
+                combo.setCurrentIndex(combo.count() - 1)
+                combo.resize(combo.minimumSizeHint())
+                option = QStyleOptionComboBox()
+                combo.initStyleOption(option)
+                self.assertEqual(option.currentText, text)
+                edit, arrow = (combo.style().subControlRect(QStyle.CC_ComboBox, option, part, combo)
+                               for part in (QStyle.SC_ComboBoxEditField, QStyle.SC_ComboBoxArrow))
+                self.assertGreaterEqual(edit.width(), combo.fontMetrics().horizontalAdvance(text))
+                self.assertLess(edit.right(), arrow.left())
+                size = combo.size()
+                time.sleep(0.03)                        # Qt would resize it by then
+                self.app.processEvents()
+                self.assertEqual(combo.size(), size)
+                combo.resize(combo.width() - 30, combo.height())
+                combo.initStyleOption(option)
+                self.assertTrue(option.currentText.endswith("\u2026"))     # and not under the arrow
 
     def test_a_selected_row_is_one_band_in_the_apps_colour(self) -> None:
         for theme in THEMES:
@@ -358,6 +480,13 @@ class PopupTests(LookTest):
             self.assertNotRegex(text, r"\bQComboBox\((?!\):)[^)]*\)(?!:)", path.name)
             self.assertNotRegex(text, r"(?<!without_shadow\()\bQMenu\(", path.name)
 
+    def test_every_tick_box_in_the_app_is_one_with_a_tick(self) -> None:
+        for path in (ROOT / "nandtrack").rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"\bQCheckBox\((?!\):)", path.name)
+            if path.name != "widgets.py":
+                self.assertFalse("QGroupBox" in text and "setCheckable(True)" in text, path.name)
+
     def test_scroll_bars_stand_out(self) -> None:
         for theme in THEMES:
             c = palette(theme)
@@ -435,16 +564,22 @@ class TextColourTests(LookTest):
                 else:
                     self.assertNotIn(c["ink_off"], body, selectors)
 
+    def test_the_greys_are_told_apart_from_the_text_beside_them(self) -> None:
+        """An out-of-stock price (ink_faint) among prices, a hint among what was chosen."""
+        for theme, (grey, least) in every(THEMES, (("ink_faint", 1.75), ("ink_hint", 2.5))):
+            c = palette(theme)
+            self.assertGreaterEqual(contrast(c["ink"], c[grey]), least, (theme, grey))
+
     def test_the_words_in_an_empty_box_are_in_the_themes_colour(self) -> None:
         for theme in THEMES:
             c, line = palette(theme), QLineEdit()
             line.setPlaceholderText("Filter by name")
             self.shown(line, theme, (200, 32))
-            self.assertIn(c["ink_faint"].lower(), colours(line.grab().toImage()))
+            self.assertIn(c["ink_hint"].lower(), colours(line.grab().toImage()))
             line.setEnabled(False)
             seen = colours(line.grab().toImage())
             self.assertIn(c["ink_off"].lower(), seen)
-            self.assertNotIn(c["ink_faint"].lower(), seen)
+            self.assertNotIn(c["ink_hint"].lower(), seen)
 
     def test_a_colour_outside_the_theme_is_a_picture_not_text(self) -> None:
         """A fixed colour can't suit both themes. These are lines, dots and stars."""

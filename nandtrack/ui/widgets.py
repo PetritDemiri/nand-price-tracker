@@ -6,11 +6,13 @@ import math
 from functools import lru_cache
 from typing import Callable, Iterable, List, Optional, Sequence, Union
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import Property, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
                            QPen, QPixmap, QPolygonF)
-from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel,
-                               QLayout, QPushButton, QSizePolicy, QStyle, QStyleOptionViewItem, QTableView,
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+                               QLayout, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QStyleOptionComboBox,
+                               QStyleOptionGroupBox, QStyleOptionViewItem, QTableView,
                                QVBoxLayout, QWidget)
 
 from .. import scrape
@@ -188,7 +190,8 @@ def fit_columns(table: QTableView, columns: Sequence[int],
 
 class DropDown(QComboBox):
     """Every drop-down in the app. Its list shows up to 20 entries, fewer where the screen
-    is too low, and has a scroll bar when there are more."""
+    is too low, and has a scroll bar when there are more. As wide as its longest entry and
+    the arrow need, also when a crawl brings a longer one."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -197,6 +200,89 @@ class DropDown(QComboBox):
         # entry makes it, before the page has its stylesheet, and Fusion's lists have none.
         self.view().setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         without_shadow(self.view().window())
+        for changed in (self.model().rowsInserted, self.model().rowsRemoved,
+                        self.model().modelReset):
+            changed.connect(self._on_entries)
+
+    def _on_entries(self, *_which) -> None:
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        """For the entries there are now. Qt keeps the width of those at the first show, or
+        else (AdjustToContents) resizes the box itself, over the head of its layout."""
+        height = super().sizeHint().height()        # which gives it its style first
+        option, across = QStyleOptionComboBox(), self.fontMetrics().horizontalAdvance
+        super().initStyleOption(option)
+        widest = max((across(self.itemText(i)) for i in range(self.count())), default=0)
+        size = self.style().sizeFromContents(QStyle.CT_ComboBox, option, QSize(widest, height), self)
+        return QSize(size.width(), height)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return self.sizeHint()
+
+    def initStyleOption(self, option) -> None:  # noqa: N802
+        """Without the room, what it says ends in an ellipsis, clear of the arrow."""
+        super().initStyleOption(option)
+        room = self.style().subControlRect(QStyle.CC_ComboBox, option,
+                                           QStyle.SC_ComboBoxEditField, self).width()
+        option.currentText = self.fontMetrics().elidedText(option.currentText, Qt.ElideRight, room)
+
+
+@lru_cache(maxsize=8)
+def _drawing(path: str) -> QSvgRenderer:
+    return QSvgRenderer(path)
+
+
+def _paint_tick(box: QWidget, path: str, at: QRect) -> None:
+    """The stylesheet's picture in a ticked box, drawn from its lines at any scale."""
+    painter = QPainter(box)
+    painter.setRenderHint(QPainter.Antialiasing)
+    _drawing(path).render(painter, QRectF(at.adjusted(1, 1, -1, -1)))    # inside the border
+    painter.end()
+
+
+class TickBox(QCheckBox):
+    """Every tick box in the app. `tick` is the picture's path, from the stylesheet."""
+
+    _path = ""
+
+    def _set_tick(self, path: str) -> None:
+        self._path = path
+        self.update()
+
+    tick = Property(str, lambda self: self._path, _set_tick)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if self.isChecked() and self._path:
+            option = QStyleOptionButton()
+            self.initStyleOption(option)
+            _paint_tick(self, self._path,
+                        self.style().subElementRect(QStyle.SE_CheckBoxIndicator, option, self))
+
+
+class TickGroup(QGroupBox):
+    """A group with a tick box that switches it on and off."""
+
+    _path = ""
+
+    def __init__(self, title: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(title, parent)
+        self.setCheckable(True)
+
+    def _set_tick(self, path: str) -> None:
+        self._path = path
+        self.update()
+
+    tick = Property(str, lambda self: self._path, _set_tick)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if self.isChecked() and self._path:
+            option = QStyleOptionGroupBox()
+            self.initStyleOption(option)
+            _paint_tick(self, self._path, self.style().subControlRect(
+                QStyle.CC_GroupBox, option, QStyle.SC_GroupBoxCheckBox, self))
 
 
 def without_shadow(popup: QWidget) -> QWidget:

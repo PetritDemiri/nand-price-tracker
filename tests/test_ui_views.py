@@ -6,6 +6,7 @@ Needs Qt: runs offscreen, and skips if PySide6 is not installed.
 
 from __future__ import annotations
 
+import itertools
 import ast
 import json
 import os
@@ -2184,7 +2185,7 @@ class DisabledLookTests(WindowTest):
             self.assertGreaterEqual({k[1] for k in seen if k[0] == "QPushButton"},
                                     {"", "Primary", "Ghost", "Danger", "BannerButton"})
             self.assertGreaterEqual({k[0] for k in seen},
-                                    {"QCheckBox", "QLineEdit", "QSpinBox", "DropDown", "QLabel"})
+                                    {"TickBox", "QLineEdit", "QSpinBox", "DropDown", "QLabel"})
             for dialog in dialogs:
                 dialog.deleteLater()
 
@@ -2420,6 +2421,10 @@ class TextInTheWindowTests(WindowTest):
             "alerts: Remove", "status: ok"})
         for what, (ink, _) in seen["dark"].items():
             self.assertNotEqual(ink, seen["light"][what][0], what)
+        from nandtrack.ui.theme import palette
+        for theme, what in itertools.product(("dark", "light"), ("out of stock", "unlisted")):
+            self.assertGreaterEqual(contrast(seen[theme][f"table: {what}"][0], palette(theme)["ink"]),
+                                    1.75, "not to be taken for the prices and names beside it")
 
     def wait_for_pages(self) -> None:
         for _ in range(30):
@@ -2436,7 +2441,20 @@ class TextInTheWindowTests(WindowTest):
             self.main.apply_theme(theme)
             c = palette(theme)
             self.assertEqual(view.search.palette().color(QPalette.PlaceholderText).name(),
-                             c["ink_faint"].lower())
+                             c["ink_hint"].lower())
+            for box, ink in ((view.watch_only, "focus_ink"), (view.brand, "ink")):
+                box.blockSignals(True)
+                view.watch_only.setChecked(True)
+                image = box.grab().toImage()
+                part = (image.copy(0, 0, 17, image.height()) if box is view.watch_only
+                        else image.copy(image.width() - 20, 2, 18, image.height() - 4))
+                seen = {part.pixelColor(x, y).name() for x in range(part.width())
+                        for y in range(part.height())}
+                self.assertIn(c[ink].lower(), seen)
+                self.assertNotIn(palette("dark" if theme == "light" else "light")["focus"].lower(), seen)
+            view.watch_only.setChecked(False)
+            view.watch_only.blockSignals(False)
+            view.brand.blockSignals(False)
             self.assertEqual(view.chart.plot.getAxis("left").textPen().color().name(),
                              c["ink_dim"].lower())
             self.assertEqual(view.chart.legend.opts["labelTextColor"].name(), c["ink_dim"].lower())
@@ -2502,6 +2520,31 @@ class SmallWindowTests(WindowTest):
         self.assertIsNone(chart.legend)
         self.assertEqual(chart._key.count(), 5)
         self.assertLessEqual(chart._key.geometry().bottom(), chart.plot.geometry().top())
+
+    def test_the_longest_entries_of_the_filters_fit_beside_their_arrows(self) -> None:
+        from PySide6.QtWidgets import QStyle, QStyleOptionComboBox
+        for i, (name, brand) in enumerate((("PowerColor R9700S AI PRO 32GB GDDR6", "PowerColor"),
+                                           ("Sapphire Radeon Pro WX 3200 4GB", "Sapphire"),
+                                           ("Gainward GeForce RTX 5070 Ti 16GB", "Gainward"))):
+            for shop in ("gjirafa50", "foleja"):
+                self.product("Kartelë grafike " + name, "gpu", 500.0 + i, shop=shop, brand=brand,
+                             capacity_gb=32)
+        window = self.window()
+        for size in ((1040, 640), (1360, 860)):
+            window.resize(*size)
+            window.show_view("gpu")
+            for _ in range(6):
+                self.app.processEvents()
+            view = window._views["gpu"]
+            self.assertGreater(view.form.count(), 3)
+            for combo in (view.shop, view.brand, view.capacity, view.form, view.mode):
+                option = QStyleOptionComboBox()
+                combo.initStyleOption(option)
+                room = combo.style().subControlRect(QStyle.CC_ComboBox, option,
+                                                    QStyle.SC_ComboBoxEditField, combo).width()
+                for i in range(combo.count()):
+                    self.assertLessEqual(combo.fontMetrics().horizontalAdvance(combo.itemText(i)),
+                                         room, (size, combo.itemText(i)))
 
     def test_a_fresh_install_at_the_minimum(self) -> None:
         self.check()

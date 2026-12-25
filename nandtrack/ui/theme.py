@@ -38,15 +38,16 @@ DARK: Dict[str, str] = {
     "ink": "#E7ECF3",
     # Every colour of text is 4.5 to 1 or more on every background it lies on, which
     # tests/test_look.py works out. Only what is switched off is fainter: ink_off.
-    "ink_dim": "#A3B0C1",
-    "ink_faint": "#8290A2",
+    "ink_dim": "#C6CFDB",
+    "ink_faint": "#A6B2C2",
+    "ink_hint": "#8290A2",      # in an empty box: not to be taken for what was typed
     "ink_off": "#5F6B7C",
     "rise": "#F2994A",
     "fall": "#3ECFB0",
-    "flat": "#A3B0C1",
+    "flat": "#C6CFDB",
     "surge": "#E85D75",         # where the chart says the shortage begins
     "focus": "#6C8CFF",
-    "focus_ink": "#0F131A",     # the words on a button in that blue
+    "focus_ink": "#0F131A",     # the words on a button in that blue, and the tick in a box
     "grid": "#1F2733",
     "select": "#22303F",
     "scroll": "#68758A",        # 3 to 1 or more on every background it lies on
@@ -65,12 +66,13 @@ LIGHT: Dict[str, str] = {
     "line": "#DCE2EA",
     "line_soft": "#E7ECF2",
     "ink": "#121924",
-    "ink_dim": "#475466",
-    "ink_faint": "#606D81",
+    "ink_dim": "#2F3947",
+    "ink_faint": "#465264",
+    "ink_hint": "#606D81",
     "ink_off": "#8A97A8",
     "rise": "#9C5215",
     "fall": "#0F735D",
-    "flat": "#475466",
+    "flat": "#2F3947",
     "surge": "#D3223F",
     "focus": "#3D63E0",
     "focus_ink": "#FFFFFF",
@@ -299,7 +301,7 @@ QComboBox, QSpinBox, QLineEdit, QDoubleSpinBox {{
     min-height: 18px;
     selection-background-color: {c['focus']};
     selection-color: {c['bg']};
-    placeholder-text-color: {c['ink_faint']};
+    placeholder-text-color: {c['ink_hint']};
 }}
 QComboBox:editable:focus, QSpinBox:focus, QLineEdit:focus, QDoubleSpinBox:focus {{
     border-color: {c['focus']};
@@ -344,8 +346,17 @@ QSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:off {{ image: {art('down-of
 QLabel {{ selection-background-color: {c['focus']}; selection-color: {c['bg']}; }}
 QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled {{ color: {c['ink_off']}; }}
 QComboBox {{ combobox-popup: 0; }}                /* a list under the box, not over it */
-QComboBox::drop-down {{ border: none; width: 18px; }}
-QComboBox::down-arrow {{ image: none; }}
+/* As wide as a number box's arrows, so in a column of boxes they are all in one line. */
+QComboBox::drop-down {{
+    subcontrol-origin: border;
+    subcontrol-position: center right;
+    width: 21px;
+    margin: 1px;
+    border: none;
+    border-left: 1px solid transparent;
+}}
+QComboBox::down-arrow {{ image: {art('down')}; width: 7px; height: 4px; }}
+QComboBox::down-arrow:disabled {{ image: {art('down-off')}; }}
 QComboBox QAbstractItemView {{
     background: {c['panel_hi']};
     border: 1px solid {c['line']};
@@ -358,6 +369,9 @@ QMessageBox {{ icon-size: 32px; }}
 QDialogButtonBox {{ button-layout: 0; dialogbuttonbox-buttons-have-icons: 0; }}
 
 QCheckBox {{ spacing: 7px; }}
+/* Not as an "image": at 125 and 150 % Qt draws that on whole pixels and squeezes it into
+   place, which blurs it. The boxes draw this one's lines themselves (widgets.py). */
+TickBox, TickGroup {{ qproperty-tick: {art('tick')}; }}
 QCheckBox::indicator, QGroupBox::indicator {{
     width: 15px; height: 15px;
     border: 1px solid {c['line']};
@@ -375,11 +389,12 @@ QRadioButton::indicator {{
 }}
 QRadioButton::indicator:checked {{ background: {c['focus']}; border-color: {c['focus']}; }}
 /* Switched off, a tick stays readable as one, without the colour of a live control. */
-QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+QCheckBox::indicator:disabled, QGroupBox::indicator:disabled, QRadioButton::indicator:disabled {{
     background: transparent;
     border-color: {c['line_soft']};
 }}
-QCheckBox::indicator:checked:disabled, QRadioButton::indicator:checked:disabled {{
+QCheckBox::indicator:checked:disabled, QGroupBox::indicator:checked:disabled,
+QRadioButton::indicator:checked:disabled {{
     background: {c['ink_off']};
     border-color: {c['ink_off']};
 }}
@@ -415,4 +430,5 @@ QGroupBox {{
     padding: 10px;
 }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 5px; color: {c['ink_dim']}; }}
+QGroupBox::title:disabled {{ color: {c['ink_off']}; }}
 """
