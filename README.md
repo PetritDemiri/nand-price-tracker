@@ -228,7 +228,9 @@ the rules. A shipped decision is for one product of one shop, by the shop's own 
 and only while the name is the one it was decided under, as a shop can give a number to
 something else. In an existing installation it settles what waits for review and corrects
 what only the rules had placed, after a backup, and the app says once how many; what you
-decided stays. You can change a shipped decision like any other. `python -m
+decided stays. You can change a shipped decision like any other. The file also lists
+memory the rules place by its part number, marked as such: an earlier version that didn't
+know the number put it in Desktop RAM, and this moves it, still as the rules' doing. `python -m
 nandtrack.decisions` makes the file from a database, before a release.
 
 In **To review** you put products in a category or set them aside, several at

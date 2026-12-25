@@ -25,6 +25,10 @@
   placed, after a backup (`prices.db.pre-decisions.bak`); the app says once how many, and
   the log names each one corrected. Nothing you decided is touched, and you can change a
   shipped decision like any other.
+- **Memory that v2.6.0 took for Desktop RAM is moved too.** Laptop and server modules known
+  only by their part number stayed there in an existing installation, as a crawl never
+  moves a product that has a category. The same file lists them, marked as placed by part
+  number and not by anyone's decision.
 - **Listings of one part number are compared.** When another listing of exactly the same
   number says SO-DIMM, ECC or registered, that counts for a new product as well. If they
   contradict each other, or something already decided, the product waits under To review.

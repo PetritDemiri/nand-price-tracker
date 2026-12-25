@@ -542,7 +542,8 @@ class Database:
             "alerts": len(self.alerts(enabled_only=False)),         # as Settings lists them
             "reviewed": one("SELECT COUNT(*) FROM products "
                             "WHERE reviewed IN ('assigned', 'ignored') "
-                            "AND decided_by IS NOT 'shipped'"),
+                            "AND decided_by IS NOT 'shipped' "
+                            f"AND COALESCE(review_reason, '') NOT LIKE '{BY_RULE}%'"),
             "added": one("SELECT COUNT(*) FROM products WHERE custom=1 AND active=1"),
         }
 

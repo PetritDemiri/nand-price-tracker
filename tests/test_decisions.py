@@ -20,7 +20,7 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import classify, decisions, partnumbers, recheck, review, scrape  # noqa: E402
 from nandtrack.catalog import CATEGORIES  # noqa: E402
-from nandtrack.db import DECISIONS_BACKUP_SUFFIX, Database  # noqa: E402
+from nandtrack.db import BY_RULE, DECISIONS_BACKUP_SUFFIX, Database, yours  # noqa: E402
 from nandtrack.decisions import Decision, Shipped  # noqa: E402
 from nandtrack.discovery import DAILY, WEEKLY, Crawler  # noqa: E402
 from nandtrack.ui.theme import palette  # noqa: E402
@@ -320,6 +320,95 @@ class ChangedTests(ShippedTest):
         self.assertEqual((self.at("901"), self.at("902")), (IN_LAPTOP, ASIDE))
 
 
+# Desktop RAM to a version that knows no part numbers; the rules know both now.
+NUMBERED = "Memorie RAM Crucial CT32G48C40S5, 32GB DDR5"             # Laptop RAM
+NUMBERED_SERVER = "Memorie RAM Kingston KTD-PE432E, 16GB DDR4"      # server memory
+
+
+class ByPartNumberTests(ShippedTest):
+    """What the rules place by part number and an earlier version put in Desktop RAM."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.list(p901=NUMBERED, p902=NUMBERED_SERVER, p903=NUMBERED + ", e zezë")
+        self.crawl(WEEKLY)
+        self.new_install = {i: self.at(i) for i in ("901", "902", "903")}
+        # What v2.6.0 leaves behind.
+        self.db.conn.execute("DELETE FROM prices")
+        self.db.conn.execute("DELETE FROM products")
+        self.db.conn.commit()
+        for shop_id, name in (("901", NUMBERED), ("902", NUMBERED_SERVER),
+                              ("903", NUMBERED + ", e zezë")):
+            self.db.add_discovered({
+                "shop": "gjirafa50", "shop_id": shop_id, "sku": f"gjirafa50:{shop_id}",
+                "name": name, "url": f"/p-{shop_id}", "category": "ram", "brand": "Crucial",
+                "capacity_gb": 32, "form_factor": "", "interface": "DDR5", "review_reason": None,
+                "seen": "2026-12-01T03:00:00Z"})
+        by = decisions.BY_PART_NUMBER
+        self.ship(p901=("ram_sodimm", NUMBERED, by), p902=("ignored", NUMBERED_SERVER, by),
+                  p903=("ram_sodimm", NUMBERED + ", e zezë", by))
+
+    def test_start_up_puts_them_where_the_rules_do_and_nobody_decided(self) -> None:
+        self.assertEqual(self.new_install, {"901": ("ram_sodimm", None, None), "902": None,
+                                            "903": ("ram_sodimm", None, None)})
+        with self.assertLogs("nandtrack.decisions", "INFO") as log:
+            self.assertEqual(decisions.apply_to(self.db, self.shipped), (0, 3))
+        self.assertEqual((self.at("901"), self.at("902")),
+                         (("ram_sodimm", None, None), ("unclassified", "ignored", None)))
+        for shop_id in ("901", "902"):
+            row = self.product(shop_id)
+            self.assertFalse(yours(row))
+            self.assertIsNone(row["decided_name"])
+        self.assertEqual(self.product("901")["form_factor"], "SO-DIMM")
+        self.assertTrue(self.product("902")["review_reason"].startswith(BY_RULE))
+        self.assertIn(f"{NUMBERED!r} was in Desktop RAM and is in Laptop RAM now, by its part "
+                      "number", "\n".join(log.output))
+        self.assertEqual(self.db.tally()["reviewed"], 0)
+        self.assertEqual(recheck.plan(self.db), {})
+        written = self.db.conn.total_changes
+        self.assertEqual(decisions.apply_to(self.db, self.shipped), (0, 0))
+        self.assertEqual(self.db.conn.total_changes, written)        # nothing at every start
+        self.assertTrue(Path(self.db.path + DECISIONS_BACKUP_SUFFIX).exists())
+
+    def test_your_own_decision_stays(self) -> None:
+        ids = {i: int(self.product(i)["id"]) for i in ("901", "902", "903")}
+        review.recategorise(self.db, [ids["901"]], "ram")
+        self.db.send_to_review(ids["902"], "sellers disagree")
+        self.db.conn.execute("UPDATE products SET custom=1 WHERE id=?", (ids["903"],))
+        self.db.conn.commit()
+        self.assertEqual(decisions.apply_to(self.db, self.shipped), (0, 0))
+        self.next_crawl()
+        self.assertEqual([self.at(i) for i in ("901", "902", "903")],
+                         [("ram", "assigned", None), ("unclassified", "waiting", None),
+                          ("ram", None, None)])
+
+    def test_a_crawl_leaves_it_to_the_rules(self) -> None:
+        self.db.conn.execute("DELETE FROM products")
+        self.db.conn.commit()
+        self.next_crawl()
+        self.assertEqual({i: self.at(i) for i in ("901", "902", "903")}, self.new_install)
+
+    def test_the_command_finds_them_and_marks_them(self) -> None:
+        decisions.apply_to(self.db, self.shipped)
+        self.list(p901=NUMBERED, p902=NUMBERED_SERVER, p903=NUMBERED + ", e zezë", p904=SURE,
+                  p905="Memorie RAM Kingston FURY Impact SO-DIMM, 16GB DDR5",   # its name says it
+                  p906="Memorie RAM Crucial CT16G48C40U5, 16GB DDR5")            # desktop anyway
+        self.next_crawl()
+        review.recategorise(self.db, [int(self.product("903")["id"])], "ram_sodimm")
+        file = Path(tempfile.mkdtemp(dir=_HOME)) / "decisions.json"
+        for _ in range(2):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                decisions.main(["--db", str(self.path), "--to", str(file)])
+            self.assertIn("1 decisions", out.getvalue())
+            self.assertIn("2 product(s) the rules place by part number", out.getvalue())
+            self.assertEqual(decisions.read(file).shops, {"gjirafa50": {
+                "901": Decision("ram_sodimm", NUMBERED, "part number"),
+                "902": Decision("ignored", NUMBERED_SERVER, "part number"),
+                "903": Decision("ram_sodimm", NUMBERED + ", e zezë")}})
+        self.assertEqual((self.at("905")[0], self.at("906")[0]), ("ram_sodimm", "ram"))
+
+
 class ExportTests(ShippedTest):
     def setUp(self) -> None:
         super().setUp()
@@ -411,12 +500,15 @@ class ShippedFileTests(unittest.TestCase):
             for shop_id, d in found.items():
                 self.assertRegex(shop_id, r"^[\w.-]+$")
                 self.assertEqual(d.name, classify.normalise(d.name))
-                self.assertEqual(shipped.get(shop, shop_id, d.name), d.where)
-                self.assertEqual(len(raw[shop][shop_id]), 2)            # nothing else goes along
+                self.assertEqual(shipped.find(shop, shop_id, d.name), d)
+                self.assertEqual(shipped.get(shop, shop_id, d.name), None if d.by else d.where)
+                # Nothing else goes along but the mark of what nobody decided.
+                self.assertIn(raw[shop][shop_id][2:], ([], [decisions.BY_PART_NUMBER]))
 
     def test_the_app_goes_on_without_it(self) -> None:
         self.addCleanup(decisions.load.cache_clear)
-        for content in (None, "{", '{"gjirafa50": {"1": ["fridges", "X"]}}', '{"gjirafa50": 3}', "[]"):
+        for content in (None, "{", '{"gjirafa50": {"1": ["fridges", "X"]}}', '{"gjirafa50": 3}', "[]",
+                        '{"gjirafa50": {"1": ["ram", "X", "a guess"]}}'):
             folder = Path(tempfile.mkdtemp(dir=_HOME))
             if content is not None:
                 (folder / decisions.FILE).write_text(content, encoding="utf-8")

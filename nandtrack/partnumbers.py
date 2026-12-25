@@ -18,7 +18,8 @@ Known part numbers - what a maker's code means whoever lists it - are data, in t
 from __future__ import annotations
 
 import re
-from typing import Dict, List, NamedTuple, Optional, Set, Tuple
+import sqlite3
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
 from . import classify
 from .db import ASSIGNED, BY_RULE, IGNORED, Database
@@ -101,11 +102,12 @@ def _conflict(reason: str) -> classify.Classification:
     return classify.Classification(classify.UNCLASSIFIED, reason=reason, conflict=True)
 
 
-def of(db: Database, classifier: classify.Classifier) -> Listings:
+def of(db: Union[Database, sqlite3.Connection], classifier: classify.Classifier) -> Listings:
     """The memory listings in a database. Products you typed in yourself are left
     out: their names are yours, not a shop's."""
     listings = Listings(classifier)
-    for pid, name, category, reviewed, reason in db.conn.execute(
+    conn = db if isinstance(db, sqlite3.Connection) else db.conn
+    for pid, name, category, reviewed, reason in conn.execute(
             "SELECT id, name, category, reviewed, review_reason FROM products "
             "WHERE active = 1 AND NOT custom").fetchall():
         # Waiting because it was sent to review is no decision.
