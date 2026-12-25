@@ -6,6 +6,7 @@ Needs Qt: runs offscreen, and skips if PySide6 is not installed.
 
 from __future__ import annotations
 
+import math
 import os
 import unittest
 import warnings
@@ -103,9 +104,10 @@ class LogScaleTests(unittest.TestCase):
                             (low, high))
 
     def test_a_small_move_fills_the_chart_however_it_is_fitted(self) -> None:
-        """Half a point on an index of 100 is the movement the chart is for. Every
-        fit frames it as pyqtgraph's own did (the "A" button): padding by a share
-        of the level drew it as a flat line, 95 to 105."""
+        """Half a point on an index of 100 is the movement the dashboard's chart is
+        for, and every fit frames it alike: 95 to 105 drew it as a flat line."""
+        from nandtrack.ui.dashboard import INDEX_SMALLEST_RANGE
+        self.chart._smallest = INDEX_SMALLEST_RANGE
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         start = datetime(2026, 12, 14, 3, tzinfo=timezone.utc)
@@ -122,7 +124,7 @@ class LogScaleTests(unittest.TestCase):
             return tuple(round(v, 6) for v in vb.viewRange()[1])
 
         a_button = fitted_by(vb.enableAutoRange)
-        self.assertLess(a_button[1] - a_button[0], 1.0)       # the move fills it
+        self.assertLess(a_button[1] - a_button[0], 1.2)       # the move fills near half of it
         where = self.chart.plot.mapFromScene(vb.sceneBoundingRect().center())
         for name, step in (("reset", self.chart.reset_view),
                            ("double-click", lambda: QTest.mouseDClick(
@@ -144,6 +146,98 @@ class LogScaleTests(unittest.TestCase):
         self.app.processEvents()
         low, high = self.chart.plot.getPlotItem().vb.viewRange()[1]
         self.assertTrue(low < 236.5 < high)
+
+    # -- the numbers beside it, and the smallest range --------------------
+    def show_prices(self, ys, mode="price", log=False):
+        start = datetime(2026, 12, 14, 3, tzinfo=timezone.utc)
+        self.chart.set_mode(mode)
+        self.chart.set_log(log)
+        self.chart.set_series([Series("one", [(start + timedelta(days=i), y)
+                                              for i, y in enumerate(ys)])])
+        for _ in range(3):
+            self.app.processEvents()
+
+    def numbers(self):
+        """What the value axis says, and where that is on it."""
+        from PySide6.QtGui import QPainter, QPicture
+        axis, picture = self.chart.plot.getAxis("left"), QPicture()
+        painter = QPainter(picture)
+        texts = axis.generateDrawSpecs(painter)[2]
+        painter.end()
+        return sorted((float(text), rect.center().y()) for rect, _, text in texts)
+
+    def test_the_numbers_are_the_real_ones_however_small(self) -> None:
+        """pyqtgraph wrote 0.4 % as 400, and "(x0.001)" after the title."""
+        vb = self.chart.plot.getPlotItem().vb
+        for mode, log, ys in (("percent", False, [250.0, 251.0]), ("price", False, [0.4, 0.5]),
+                              ("price", False, [2e6, 3e6]), ("price", True, [0.4, 0.5])):
+            for near in (1, 50):                          # as fitted, and zoomed far in
+                with self.subTest(mode=mode, log=log, near=near, prices=ys):
+                    self.show_prices(ys, mode, log)
+                    low, high = vb.viewRange()[1]
+                    middle, half = (low + high) / 2, (high - low) / 2 / near
+                    vb.setYRange(middle - half, middle + half, padding=0)
+                    for _ in range(3):                    # the axis takes the width they need
+                        self.chart.plot.grab()
+                        self.app.processEvents()
+                    said, top = self.numbers(), vb.sceneBoundingRect().height()
+                    self.assertGreaterEqual(len(said), 3)
+                    self.assertNotIn("(x", self.chart.plot.getAxis("left").label.toPlainText())
+                    for value, y in said:
+                        there = math.log10(value) if log else value
+                        self.assertAlmostEqual(
+                            (middle + half - there) / (2 * half), y / top, delta=0.02)
+
+    def test_a_price_that_never_moved_is_a_calm_line_in_every_view(self) -> None:
+        for before in (None, [100.0, 900.0]):             # nothing kept from what it showed
+            for price in (9.9, 245.5, 1800.0):
+                for mode, log in (("price", False), ("price", True), ("percent", False)):
+                    with self.subTest(price=price, mode=mode, log=log, before=before):
+                        if before:
+                            self.show_prices(before, mode, log)
+                        self.show_prices([price] * 6, mode, log)
+                        low, high = self.y_range()
+                        if log:
+                            low, high = 10 ** low, 10 ** high
+                        at, wide = (0.0, 10.0) if mode == "percent" else (price, price / 10)
+                        self.assertAlmostEqual((low + high) / 2, at, delta=wide / 50)
+                        self.assertTrue(wide <= high - low <= wide * 1.2, (low, high))
+                        self.assertGreaterEqual(len(self.numbers()), 3)
+
+    def test_log_put_on_and_off_a_flat_price_keeps_the_range_near_it(self) -> None:
+        """With no range to give, pyqtgraph keeps the one it had: 500 euros, read as
+        500 powers of ten."""
+        self.show_prices([100.0, 900.0])
+        self.show_prices([245.5] * 6)
+        self.chart.plot.setYRange(0, 900, padding=0)
+        seen = []
+        self.chart.plot.getPlotItem().vb.sigYRangeChanged.connect(lambda _, r: seen.append(tuple(r)))
+        self.assertEqual(self.run_quietly(lambda: self.chart.set_log(True)), [])
+        self.assertTrue(seen and all(2 < low < high < 3 for low, high in seen), seen)
+
+    def test_a_tiny_change_does_not_fill_the_chart_and_a_big_one_does(self) -> None:
+        for mode in ("price", "percent"):
+            for ys, least, most in (([245.5, 246.5], 0.02, 0.06), ([100.0, 250.0], 0.8, 1.0)):
+                with self.subTest(mode=mode, prices=ys):
+                    self.show_prices(ys, mode)
+                    low, high = self.y_range()
+                    moved = ys[1] - ys[0] if mode == "price" else (ys[1] / ys[0] - 1) * 100
+                    self.assertTrue(least < moved / (high - low) < most, (low, high))
+
+    def test_by_hand_it_zooms_in_closer_than_that(self) -> None:
+        vb = self.chart.plot.getPlotItem().vb
+        for mode, log in (("price", False), ("price", True), ("percent", False)):
+            with self.subTest(mode=mode, log=log):
+                self.show_prices([245.5] * 6, mode, log)
+                low, high = self.y_range()
+                for _ in range(10):
+                    vb.scaleBy((0.5, 0.5))
+                    self.app.processEvents()
+                near = self.y_range()
+                self.assertAlmostEqual(near[1] - near[0], (high - low) / 1024, delta=1e-6)
+                self.chart.reset_view()
+                self.app.processEvents()
+                self.assertAlmostEqual(self.y_range()[1], high, places=6)
 
 
 @unittest.skipIf(QApplication is None, "PySide6 not installed")

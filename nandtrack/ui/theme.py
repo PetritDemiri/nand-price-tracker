@@ -51,6 +51,7 @@ DARK: Dict[str, str] = {
     "grid": "#1F2733",
     "select": "#22303F",
     "scroll": "#68758A",        # 3 to 1 or more on every background it lies on
+    "edge": "#68758A",          # of an empty tick box: 3 to 1 or more, as above
     "warn": "#4A3208",
     "warn_line": "#85601F",
     "warn_ink": "#FFE3B0",
@@ -79,6 +80,7 @@ LIGHT: Dict[str, str] = {
     "grid": "#E4E9F0",
     "select": "#E3EBF6",
     "scroll": "#7D8A9C",
+    "edge": "#7D8A9C",
     "warn": "#FFE9BF",
     "warn_line": "#D9A441",
     "warn_ink": "#573800",
@@ -374,7 +376,7 @@ QCheckBox {{ spacing: 7px; }}
 TickBox, TickGroup {{ qproperty-tick: {art('tick')}; }}
 QCheckBox::indicator, QGroupBox::indicator {{
     width: 15px; height: 15px;
-    border: 1px solid {c['line']};
+    border: 1px solid {c['edge']};
     border-radius: 4px;
     background: {c['panel_hi']};
 }}
@@ -385,7 +387,7 @@ QCheckBox::indicator:checked, QGroupBox::indicator:checked {{
 
 QRadioButton::indicator {{
     width: 14px; height: 14px; border-radius: 7px;
-    border: 1px solid {c['line']}; background: {c['panel_hi']};
+    border: 1px solid {c['edge']}; background: {c['panel_hi']};
 }}
 QRadioButton::indicator:checked {{ background: {c['focus']}; border-color: {c['focus']}; }}
 /* Switched off, a tick stays readable as one, without the colour of a live control. */

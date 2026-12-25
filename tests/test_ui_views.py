@@ -1651,7 +1651,7 @@ class LongNameTests(WindowTest):
         chart = PriceChart()
         self.addCleanup(chart.deleteLater)
         chart.set_money_formatter(self.settings.money)
-        chart.resize(420, 320)                            # the narrowest it gets
+        chart.resize(400, 320)                            # a little narrower than it gets
         chart.show()
         name = "Memorie G.Skill Ripjaws M5 RGB, DDR5, 32 GB, 6000 MHz, CL30, F5-6000J3040F16GX2-"
         chart.set_series([Series(name + end, [(NOW, 42268.0, False)], lead="Gjirafa50: ")
@@ -2849,6 +2849,24 @@ class AxisLabelTests(WindowTest):
                                          r"\d\d:\d\d", r"\d\d:\d\d:\d\d"):
                                 self.assertTrue(any(re.fullmatch(kind, t) for t in self.seen),
                                                 f"never saw a label like {kind}")
+
+    def test_the_value_axis_title_is_whole_at_every_size(self) -> None:
+        low = self.main.minimumSize()
+        for size in ((low.width(), low.height()), (1360, 860)):
+            self.main.resize(*size)
+            for key in ("dashboard", "ram", "gpu", "watchlist"):
+                self.main.show_view(key)
+                chart = self.main._views[key].chart
+                for mode in ("price",) if key == "dashboard" else ("price", "percent"):
+                    chart.set_mode(mode)
+                    for _ in range(4):
+                        self.app.processEvents()
+                    axis = chart.plot.getAxis("left")
+                    title = axis.label.mapRectToParent(axis.label.boundingRect())
+                    with self.subTest(size=size, view=key, mode=mode):
+                        self.assertGreaterEqual(title.top(), 0)
+                        self.assertLessEqual(title.bottom(), axis.height())
+                        self.assertNotIn("(x", axis.label.toPlainText())
 
     def test_the_month_is_kept_and_the_day_beside_it_goes(self) -> None:
         self.main.show_view("dashboard")

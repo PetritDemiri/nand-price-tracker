@@ -254,6 +254,26 @@ class ControlTests(LookTest):
                 box.setChecked(False)
                 self.assertEqual(len(colours(self.inside(box))), 1)
 
+    def test_an_empty_box_can_be_seen_and_a_disabled_one_is_fainter(self) -> None:
+        """Its edge as drawn, against what it lies on: 3 to 1 is what a control needs."""
+        for theme, kind in every(THEMES, (TickBox, TickGroup, QRadioButton)):
+            box, seen = kind(""), {}
+            box.setCheckable(True)
+            box.setChecked(False)
+            self.shown(box, theme, (60, 60))
+            grounds = [palette(theme)[name] for name in ("bg", "panel", "panel_hi")]
+            for on in (True, False):
+                box.setEnabled(on)
+                self.app.processEvents()
+                page = QImage(box.size(), QImage.Format_RGB32)
+                page.fill(QColor(palette(theme)["panel"]))
+                box.render(page, QPoint(), QRegion(), QWidget.DrawChildren)
+                seen[on] = max(min(contrast(c, ground) for ground in grounds)
+                               for c in colours(page))
+            with self.subTest(theme=theme, kind=kind.__name__):
+                self.assertGreaterEqual(seen[True], 3.0)
+                self.assertLess(seen[False], 1.6)
+
     def test_a_group_that_is_off_has_a_fainter_title(self) -> None:
         for theme in THEMES:
             c, box = palette(theme), TickGroup("Where its price comes from")

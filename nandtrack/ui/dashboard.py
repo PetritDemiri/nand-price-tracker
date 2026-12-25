@@ -36,6 +36,8 @@ SHOP_DASHES = ((1, 3), (7, 3, 1, 3), (1, 2, 1, 6), (10, 3, 1, 3, 1, 3))
 # The least that reads: a plot its y-axis label fits beside, and a movers table
 # with room for a product's name.
 CHART_MIN_HEIGHT = 160
+# One point on an index of 100. Half a point is a move the index is there to show.
+INDEX_SMALLEST_RANGE = 0.01
 MOVERS_MIN_WIDTH = 300
 WATCH_NAME_MOST = 48                    # letters of each of the three names under the movers
 MARGIN, GAP, SCROLL_BAR = 20, 14, 10
@@ -286,7 +288,8 @@ class Dashboard(QWidget):
         layout.addLayout(head)
         layout.addWidget(self.shop_row)
 
-        self.chart = PriceChart(self.settings.theme, legend_above=True)
+        self.chart = PriceChart(self.settings.theme, legend_above=True,
+                                smallest=INDEX_SMALLEST_RANGE)
         self.chart.plot.setMinimumHeight(CHART_MIN_HEIGHT)
         self.chart.set_mode("price")
         self.chart.set_value_label("index (100 = first crawl)")

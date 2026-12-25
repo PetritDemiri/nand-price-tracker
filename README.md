@@ -361,7 +361,9 @@ choice for all five categories, kept after a restart, that changes the table and
 no figure. Beside it stands how much is shown, "1,008 of 1,901". Select up to ten
 rows and the chart overlays their prices; switch between price and change since
 the first price, turn on a log scale (kept, for every chart), drag to pan, scroll
-to zoom, double-click to fit everything back in, hover for the nearest price.
+to zoom, double-click to fit everything back in, hover for the nearest price. A price
+that never moved is a flat line with 5 % to spare on either side, and a tiny change
+stays a small step; scroll to look closer.
 Export the prices as CSV or save the chart as a PNG. *Open shop page*, or a
 double-click on a row, opens the product at its shop.
 

@@ -33,7 +33,7 @@ import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, QSizeF, Qt, Signal
@@ -81,6 +81,9 @@ READOUT_GAP = 6
 TITLE_MARGIN = 4
 # The narrowest date range the chart shows.
 MIN_SPAN_SECONDS = 7 * 86400
+# The smallest range of values the chart fits itself to, as a share of their level: 5 %
+# either side of a price that never moved, and the same in percent. An index has its own.
+SMALLEST_RANGE = 0.10
 
 
 @dataclass
@@ -194,7 +197,50 @@ class _DateAxis(_ClearLabels, pg.DateAxisItem):
 
 
 class _ValueAxis(_ClearLabels, pg.AxisItem):
-    pass
+    """The values as they are. Left to itself, pyqtgraph writes those under 1 a thousand
+    times too large and says so in the title: 0.4 % read 400, "(x0.001)"."""
+
+    def __init__(self, orientation: str) -> None:
+        super().__init__(orientation)
+        self.enableAutoSIPrefix(False)
+
+    def logTickValues(self, minVal, maxVal, size, stdTicks):  # noqa: N802, N803
+        """On a log scale pyqtgraph marks 1, 2, 3 ... 9 times a power of ten only. Close
+        up that is one number or none, and then the axis is marked as a plain one is."""
+        ticks = super().logTickValues(minVal, maxVal, size, stdTicks)
+        if sum(minVal <= v <= maxVal for _, values in ticks for v in values) >= 3 \
+                or maxVal - minVal > 1:
+            return ticks
+        self.logMode = False
+        try:
+            plain = self.tickValues(10.0 ** minVal, 10.0 ** maxVal, size)
+        finally:
+            self.logMode = True
+        return [(None, [math.log10(v) for v in values if v > 0]) for _, values in plain]
+
+    def logTickStrings(self, values, scale, spacing):  # noqa: N802
+        """200, not 2·10²; only what no price reaches is left in powers of ten."""
+        if all(-3 <= v <= 6 for v in values):
+            return [f"{10.0 ** v * scale:.7g}" for v in values]
+        return super().logTickStrings(values, scale, spacing)
+
+
+class _View(pg.ViewBox):
+    """Fits the values, but never closer than `least` says. Only the fitting: by hand
+    you can zoom in as far as you like."""
+
+    def __init__(self, least: Callable[[float, float], float]) -> None:
+        super().__init__()
+        self._least = least
+
+    def childrenBounds(self, *args, **kwargs):  # noqa: N802
+        dates, values = super().childrenBounds(*args, **kwargs)
+        if values is not None:
+            low, high = values
+            short = self._least(low, high) - (high - low)
+            if short > 0:
+                values = [low - short / 2, high + short / 2]
+        return [dates, values]
 
 
 class _Plot(pg.PlotWidget):
@@ -231,9 +277,10 @@ class PriceChart(QWidget):
     hovered = Signal(str)
 
     def __init__(self, theme: str = "dark", parent: Optional[QWidget] = None,
-                 legend_above: bool = False) -> None:
+                 legend_above: bool = False, smallest: float = SMALLEST_RANGE) -> None:
         super().__init__(parent)
         self._theme = theme
+        self._smallest = smallest     # see SMALLEST_RANGE
         self._mode = "price"          # price | percent
         self._log = False             # what was asked for
         self._log_applied = False     # what the plot is in now
@@ -252,7 +299,8 @@ class PriceChart(QWidget):
             self._fill_key()                         # its row is there from the start
 
         self.plot = _Plot(axisItems={"bottom": _DateAxis(orientation="bottom"),
-                                     "left": _ValueAxis(orientation="left")})
+                                     "left": _ValueAxis(orientation="left")},
+                          viewBox=_View(self._least_range))
         # Widens for a long label but never narrows again: it is measured while
         # painting, so each change drew the plot once and then moved it sideways.
         self.plot.getAxis("left").setStyle(autoReduceTextSpace=False)
@@ -331,6 +379,14 @@ class PriceChart(QWidget):
         self._rebuild()
         self.reset_view()
 
+    def _least_range(self, low: float, high: float) -> float:
+        """The smallest range to fit, in what the value axis counts in now."""
+        if self._mode == "percent":
+            return self._smallest * 100.0
+        if self._log_applied:                         # powers of ten
+            return math.log10(1.0 + self._smallest)
+        return self._smallest * abs(low + high) / 2
+
     def _y_bounds(self) -> Optional[Tuple[float, float]]:
         """Lowest and highest value as drawn now (after percent scaling)."""
         values: List[float] = []
@@ -351,6 +407,10 @@ class PriceChart(QWidget):
         if wanted == self._log_applied:
             return
         bounds = self._y_bounds()
+        if bounds and bounds[0] > 0:
+            # Never none at all: pyqtgraph would keep the range it had, now as exponents.
+            short = max(0.0, self._smallest * sum(bounds) / 2 - (bounds[1] - bounds[0]))
+            bounds = bounds[0] - short / 2, bounds[1] + short / 2
         if wanted and bounds and bounds[0] > 0:
             self.plot.setYRange(math.log10(bounds[0]), math.log10(bounds[1]), padding=0.05)
         elif wanted:
@@ -616,10 +676,8 @@ class PriceChart(QWidget):
         """A single price (or a few within a day) would zoom the date axis into
         seconds; show at least a week around them instead.
 
-        The value axis is left to pyqtgraph, as its "A" button did: it fits the
-        lines closely, and gives a line that never moves 5 % either side itself.
-        Padding by a share of the price level (as up to v2.3.1) drew a move of
-        half a point on an index of 100 as a flat line."""
+        The value axis is left to pyqtgraph, as its "A" button did, down to the
+        smallest range (_View)."""
         xs = [x for s in self._series.values()
               for x in s.xs + (s.bx if self._backdrop_visible else []) + s.dx]
         if xs and max(xs) - min(xs) < 2 * 86400:
@@ -664,7 +722,7 @@ class PriceChart(QWidget):
             middle = (start + end) / 2.0
             start, end = middle - MIN_SPAN_SECONDS / 2, middle + MIN_SPAN_SECONDS / 2
         self.plot.setXRange(start, end, padding=0.04)
-        self.plot.enableAutoRange(axis="y")             # as closely as the rest: see above
+        self.plot.enableAutoRange(axis="y")             # as closely as the rest
         return True
 
     def zoom_to_baseline(self) -> None:

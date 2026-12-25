@@ -78,6 +78,15 @@
 - **Drop-downs have an arrow**, the one of the number boxes and in line with theirs. They
   looked like text boxes. Each is as wide as its longest entry needs, so long graphics
   chips are no longer cut off in the filters.
+- **The numbers beside a chart are the real ones.** While everything shown was under about
+  1 %, a change of 0.4 % read 400, with "(x0.001)" after the title, which was cut off in a
+  small window. On a log scale the axis now says 200 rather than 2·10², and has numbers
+  close up too.
+- **A price that never moved is a calm flat line.** The chart fitted itself to ten cents
+  around it, or kept the range of the product before. It now shows at least 10 % of the
+  price, 10 points in percent, and one point on the dashboard's index. Zooming by hand
+  goes as close as you like.
+- **Empty tick boxes can be seen.** Their edge was barely lighter than what they lie on.
 
 ## v2.6.0
 
