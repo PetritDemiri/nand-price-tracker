@@ -34,6 +34,28 @@
   contradict each other, or something already decided, the product waits under To review.
 - **recheck can send a product back to review** when its part number contradicts its
   name or another listing: `--apply ram:unclassified`.
+- **The same look on Windows 10 and 11.** The app took its style from Windows, and on
+  Windows 11 the number boxes had two blank squares for arrows, a selected row was bright
+  blue blocks, the entry marked in a drop-down list couldn't be read, and the tray menu's
+  text touched its edge. It now has one style of its own and draws every kind of control
+  itself.
+- **The product column is as wide on Windows 11**, which has wider fonts that Windows 10
+  lacks. The numbers are in Consolas and the text in Segoe UI on both.
+- **Workstation cards keep their model number** when a name is cut short: "...AMD...W7600
+  8GB..." where two different cards both read "...AMD Radeon PRO...8GB...".
+- **No stray arrow over the stars.** The sort arrow shows only over a column with a title.
+- **A sharp icon at every size.** The .exe held one large picture that Windows shrank. It
+  now holds each size Windows uses from 100% to 200% scaling, each drawn for that size,
+  with the line as a smooth curve. The window, taskbar and tray icons too, also offline.
+- **The first day says what to expect.** After the first crawl the category cards showed
+  only a dash; now "First prices saved. Changes appear after the next crawl." With two
+  shops, the first crawl of the second no longer counts as a change of 0.0%. Figures over
+  7 and 30 days are left out until there are any.
+- **No warning after a shop's first full crawl** that products may be missing from it, when
+  nothing was known before. Later on it is in plain words instead of "Delisting paused".
+- **Category subtitles match what is listed**: older graphics cards, PCIe 3.0 drives, and
+  M.2 and mSATA drives under SATA were left out.
+- **Delete all data** no longer counts what the rules set aside among your review decisions.
 
 ## v2.6.0
 

@@ -858,7 +858,7 @@ class ShutdownTests(ViewTest):
             "import sys, time\n"
             "from PySide6.QtCore import QTimer, qInstallMessageHandler\n"
             "from nandtrack import app, fetcher\n"
-            "from nandtrack.ui.main_window import MainWindow\n"
+            "from nandtrack.ui.main_window import MainWindow, QApplication\n"
             "qInstallMessageHandler(lambda t, c, m: print('QT', m, flush=True))\n"
             "fetcher.build_sources = lambda *a: []\n"
             "fetcher.FetchWorker._crawl = lambda self: time.sleep(30) or ''\n"
@@ -867,15 +867,18 @@ class ShutdownTests(ViewTest):
             "begin = MainWindow._start_fetching\n"
             "def start(self):\n"
             "    begin(self); QTimer.singleShot(1800, self._really_quit)\n"
+            "    print('STYLE', QApplication.style().objectName(), flush=True)\n"
             "MainWindow._start_fetching = start\n"
             "sys.argv = ['run.py']\n"
             "sys.exit(app.main())\n")
         home = Path(tempfile.mkdtemp(dir=_HOME))
         env = {**os.environ, "NANDTRACK_HOME": str(home), "QT_QPA_PLATFORM": "offscreen",
-               "PYTHONUTF8": "1"}
+               "PYTHONUTF8": "1",
+               "QT_STYLE_OVERRIDE": "windows"}        # what this Windows would give it
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              cwd=str(Path(__file__).resolve().parent.parent), env=env, timeout=25)
         self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertIn("STYLE fusion", out.stdout)        # its own look all the same
         self.assertNotIn("hread", out.stdout)            # no complaint about any thread
         log = (home / "nandtrack.log").read_text(encoding="utf-8")
         self.assertIn("closing without waiting", log)
@@ -1097,6 +1100,77 @@ class WindowTest(ViewTest):
                 self.db.insert_prices([(pid, stamp, price, shop, True) for pid in ids])
                 self.db.end_crawl(crawl, "done", True, stamp, "{}")
 
+
+
+class FirstDayTests(WindowTest):
+    """A card says in words that there is nothing to compare yet, and shows no dash."""
+
+    def crawled(self, shop: str, day: float, ids=None, complete: bool = True) -> list:
+        ids = ids or [self.product(f"Kartelë grafike MSI GeForce RTX 5070 {shop} {i}", "gpu",
+                                   shop=shop) for i in range(10)]
+        stamp = iso(NOW + timedelta(days=day))
+        crawl = self.db.start_crawl(shop, "daily", stamp, "{}")
+        self.db.insert_prices([(pid, stamp, 700.0 + 7 * day, shop, True) for pid in ids])
+        if complete:
+            self.db.end_crawl(crawl, "done", True, stamp, "{}")
+        return ids
+
+    def card(self):
+        board = Dashboard(self.db, self.settings)
+        board.refresh()
+        self.board = board
+        return board._cards["gpu"]
+
+    def says(self, card) -> tuple:
+        """(what it says instead of figures, the figures), "" for what is hidden."""
+        def text(label) -> str:
+            return "" if label.isHidden() else label.text()
+        self.assertEqual(card.value.isHidden(), card.since.isHidden())
+        for label in (card.value, card.pill, card.waiting):
+            self.assertNotIn("\u2014", text(label))
+        return text(card.waiting), text(card.value)
+
+    def test_before_during_and_after_the_first_crawl(self) -> None:
+        self.assertEqual(self.says(self.card()), ("No prices yet.", ""))
+        ids = self.crawled("gjirafa50", 0, complete=False)
+        self.assertEqual(self.says(self.card()),
+                         ("Prices saved. Changes appear once two crawls are complete.", ""))
+        self.db.end_crawl(1, "done", True, iso(NOW), "{}")
+        self.assertEqual(self.says(self.card()),
+                         ("First prices saved. Changes appear after the next crawl.", ""))
+        self.crawled("gjirafa50", 1, ids)
+        self.assertEqual(self.says(self.card()), ("", "+1.0%"))
+
+    def test_two_shops_first_crawls_are_not_a_change(self) -> None:
+        self.settings.track("foleja", True)
+        self.crawled("gjirafa50", 0)
+        ids = self.crawled("foleja", 1)          # one switched on the day after the other
+        card = self.card()
+        self.assertEqual(self.says(card),
+                         ("First prices saved. Changes appear after the next crawl.", ""))
+        self.assertEqual(card.spark._values, [])
+        self.crawled("foleja", 2, ids)
+        self.assertEqual(self.says(self.card())[0], "")
+
+    def test_the_seven_day_change_shows_once_there_is_one(self) -> None:
+        ids = self.crawled("gjirafa50", 0)
+        self.crawled("gjirafa50", 1, ids)
+        self.assertTrue(self.card().pill.isHidden())
+        for day in range(2, 9):
+            self.crawled("gjirafa50", day, ids)
+        card = self.card()
+        self.assertFalse(card.pill.isHidden())
+        self.assertIn("7d", card.pill.text())
+
+    def test_the_bill_leaves_out_a_change_it_does_not_know(self) -> None:
+        self.crawled("gjirafa50", 0, [self.product(name, category) for name, category in (
+            ("Memorie Kingston FURY, DDR5, 32GB (2x16GB), 6000MHz, DIMM", "ram"),
+            ("SSD Samsung 990 PRO, 2TB, M.2 NVMe, PCIe 4.0", "nvme_ssd"),
+            ("Kartelë grafike MSI GeForce RTX 5070, 12GB GDDR7", "gpu"))])
+        self.card()
+        self.assertIn("2,100", self.board.basket.value.text())
+        self.assertNotIn("30 days", self.board.basket.foot.text())
+        self.assertIn("RTX 5070", self.board.basket.foot.text())
 
 
 class ShopPageTests(WindowTest):
@@ -3696,7 +3770,7 @@ class TaskbarIdentityTests(unittest.TestCase):
 
 class DelistingNoteTests(ViewTest):
     """Delisting that has stopped says so: in Settings at once, in the status
-    bar from the second full crawl in a row."""
+    bar from the second full crawl in a row. A shop's first full crawl is no part of it."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -3754,19 +3828,40 @@ class DelistingNoteTests(ViewTest):
         self.full(counted=True)
         self.full(repeats=4)
         self.daily()                             # says nothing either way
-        self.assertIn("the last full crawl was", self.note())
-        self.assertIn("4 products came up on two pages", self.note())
-        self.assertNotIn("Delisting", self.status())
+        self.assertTrue(self.note().startswith(
+            "Products that Gjirafa50 has stopped selling may still be listed here. The last full "
+            "crawl met 4 products on two pages and may have missed others, so it can't tell what "
+            "is gone. Prices are still recorded."), self.note())
+        self.assertNotIn("no longer sold", self.status())
         self.full(complete=False)
-        self.assertIn("the last 2 full crawls were", self.note())
-        self.assertIn("not every list could be read in full", self.note())
-        self.assertIn("Delisting paused at Gjirafa50 - see Settings", self.status())
+        self.assertIn("The last 2 full crawls couldn't tell what is gone: the latest didn't get "
+                      "through every list.", self.note())
+        self.assertIn("Products no longer sold at Gjirafa50 may still be listed - see Settings",
+                      self.status())
         self.full(counted=True)
         self.assertEqual(self.note(), "")
-        self.assertNotIn("Delisting", self.status())
+        self.assertNotIn("no longer sold", self.status())
+
+    def test_a_first_full_crawl_is_no_cause_for_a_warning(self) -> None:
+        for flaw in ({"repeats": 4}, {"complete": False}):
+            self.db.conn.execute("DELETE FROM crawls")
+            self.daily()                         # reads what is in stock only
+            self.full(**flaw)
+            self.assertEqual(self.note(), "")
+            self.full(**flaw)                    # by now something could be missing
+            self.assertIn("The last full crawl", self.note())
+            self.full(**flaw)
+            self.assertIn("The last 2 full crawls", self.note())
+
+    def test_a_long_history_does_not_hide_a_warning(self) -> None:
+        for _ in range(61):                      # more than are looked at
+            self.full(repeats=1)
+        self.assertEqual(discovery.delisting_paused(self.db, "gjirafa50")[0], 60)
 
     def test_a_shop_switched_off_is_not_mentioned(self) -> None:
+        self.full(counted=True)
         self.full(repeats=1)
+        self.assertNotEqual(self.note(), "")
         self.settings.track("gjirafa50", False)
         self.assertEqual(self.note(), "")
 

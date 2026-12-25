@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout
 
 from .. import review, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
-from .widgets import fit_columns, num_font
+from .widgets import SortHeader, fit_columns, num_font
 
 WAITING, SET_ASIDE = "waiting", "set_aside"
 COLUMNS = ["Product", "Shop", "Why it is here", "Price"]
@@ -125,6 +125,7 @@ class ReviewView(QWidget):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        SortHeader(self.table)
         # Grouped by reason, A-Z within (the sort is stable over the list's order).
         self.table.horizontalHeader().setSortIndicator(2, Qt.AscendingOrder)
         self.table.itemSelectionChanged.connect(self._sync_buttons)
@@ -184,7 +185,7 @@ class ReviewView(QWidget):
             price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             for col, item in enumerate((name, shop, reason, price)):
                 self.table.setItem(i, col, item)
-        self.table.setSortingEnabled(True)
+        self.table.horizontalHeader().switch_on()
         fit_columns(self.table, (1, 3))
         self._sync_buttons()
 

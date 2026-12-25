@@ -260,10 +260,12 @@ class SettingsView(QWidget):
         for shop in self.settings.tracked_shops():
             count, why = discovery.delisting_paused(self.db, shop)
             if count:
-                crawls = "full crawl was" if count == 1 else f"{count} full crawls were"
-                lines.append(f"Delisting paused at {scrape.shop_name(shop)}: the last {crawls} "
-                             f"not complete enough to tell what is gone ({why}). Prices are "
-                             "still recorded.")
+                told = (f"The last full crawl {why}, so it can't tell what is gone."
+                        if count == 1 else f"The last {count} full crawls couldn't tell what "
+                        f"is gone: the latest {why}.")
+                lines.append(f"Products that {scrape.shop_name(shop)} has stopped selling may "
+                             f"still be listed here. {told} Prices are still recorded. This "
+                             "ends by itself with the next full crawl that reads everything.")
         self.delisting_note.setText("\n".join(lines))
         self.delisting_note.setVisible(bool(lines))
 

@@ -813,23 +813,28 @@ def covered_since(db: Database, shop: str) -> Optional[str]:
 
 def delisting_paused(db: Database, shop: str) -> Tuple[int, str]:
     """(How many of the shop's latest full crawls in a row counted no absences,
-    why the last one didn't); (0, "") when the last one counted them. While this
-    goes on, nothing the shop stops selling is ever delisted."""
+    what kept the last one from it); (0, "") when the last one counted them. While
+    this goes on, nothing the shop stops selling is ever delisted. The shop's first full
+    crawl isn't among them: nothing was known before it, so nothing could be missing."""
+    crawls = db.crawls(shop, state="done", limit=60)
+    reports = [json.loads(crawl["report"] or "{}") for crawl in crawls]
+    full = [r for r in reports if any(k.startswith(f"{ALL}/") for k in r)]   # newest first
+    if len(crawls) < 60:
+        full = full[:-1]
     count, why = 0, ""
-    for crawl in db.crawls(shop, state="done", limit=60):
-        report = json.loads(crawl["report"] or "{}")
+    for report in full:
         if "absent" not in report:
-            continue                                       # only read what is in stock
+            continue                                       # from before absences were counted
         if report["absent"] is not None:
             break
         count += 1
         if not why:
             lists = [e for k, e in report.items() if k.startswith(f"{ALL}/")]
             repeats = sum(e.get("repeats", 0) for e in lists)
-            why = ("not every list could be read in full"
+            why = ("didn't get through every list"
                    if not all(e.get("complete") for e in lists) else
-                   f"{repeats} product{'s' if repeats != 1 else ''} came up on two pages, "
-                   "so others may have been missed")
+                   f"met {repeats} product{'s' if repeats != 1 else ''} on two pages and may "
+                   "have missed others")
     return count, why
 
 

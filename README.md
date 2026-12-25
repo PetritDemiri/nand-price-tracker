@@ -265,7 +265,9 @@ doesn't.
 
 While full crawls count no absences, for either reason, nothing is ever
 delisted. Settings says so under the last crawl, with the reason, from the
-first such crawl on; from the second in a row the status bar does too.
+first such crawl on; from the second in a row the status bar does too. A shop's
+first full crawl is never one of them: nothing was known before it, so nothing could
+be missing.
 
 ---
 
@@ -289,7 +291,8 @@ bigger drives never moves it — only the same products changing price do.
 
 So the index is empty on day one, has one point after the first crawl, and its
 first 7-day change needs crawls a week apart. A category that has not reached 10
-products shows "no index yet".
+products stays without one. Until there is a change to show, the card says so in words:
+"First prices saved. Changes appear after the next crawl."
 
 ### The modelled curve, as context
 
@@ -484,6 +487,7 @@ nandtrack/
   rules/gjirafa50.json  Gjirafa50 pages and listings (data, overridable)
   rules/foleja.json     Foleja's, with the few names only it uses
   rules/classify.json   what product names mean, the same for every shop (data, overridable)
+  art/                  the arrows and the clear cross the stylesheet needs, per theme
   sources.py            product-page polling and the plug-in point for other sources
   fetcher.py            QThread worker: polls on a timer, carries crawls forward
   net.py                tells being offline from a shop not answering, by really trying
@@ -494,7 +498,8 @@ nandtrack/
   marketdata.py         monthly memory prices from Stanford, drawn in the curve's place
   logsetup.py           nandtrack.log in %APPDATA%, rotated at 1 MB
   ui/
-    theme.py            palette and Qt stylesheet for both themes
+    theme.py            the one Qt style, and palette and stylesheet for both themes
+    icon.py             the app's icon, drawn for each size: window, tray and .exe
     widgets.py          sparkline, category card, change pill, drawn stars and stock mark
     names.py            shortens long product names so they still differ
     focus.py            the ring around what the keyboard is on
@@ -515,6 +520,11 @@ and falling prices read mint-cool — deliberately the opposite of a stock
 ticker, because on this screen a rising line is the bad news. Prices and
 percentages are set in a tabular monospace so decimal points line up down a
 column; everything else uses the system UI face.
+
+The look doesn't depend on the version of Windows. Left alone, Qt takes a different
+style on 10 and 11; NANDTrack always runs on Qt's own (Fusion) and gives every kind of
+control its look in `theme.py`. `tests/test_look.py` fails for a control that takes a
+colour from Windows, or a new kind without rules.
 
 The database grows by one row per product per crawl, about a million a year for
 both shops. Opening a view doesn't slow down with it: two small tables hold what

@@ -9,8 +9,8 @@ from typing import Callable, Iterable, List, Optional, Sequence, Union
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
                            QPen, QPixmap, QPolygonF)
-from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton,
-                               QSizePolicy, QStyle, QTableView, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QHeaderView, QLabel, QLayout,
+                               QPushButton, QSizePolicy, QStyle, QTableView, QVBoxLayout, QWidget)
 
 from .. import scrape
 from .focus import Cells
@@ -169,6 +169,45 @@ def fit_columns(table: QTableView, columns: Sequence[int],
             index = model.index(-longest[1], col)
             width = max(width, table.sizeHintForIndex(index).width())
         header.resizeSection(col, width)
+
+
+class SortHeader(QHeaderView):
+    """A table's header that draws the sort arrow itself, small and above the title. Qt's
+    own takes 19 pixels from every column, sorted by or not, and those are the names'.
+    None on a column without a title: over the stars it looked like a stray mark."""
+
+    def __init__(self, table: QTableView) -> None:
+        super().__init__(Qt.Horizontal, table)
+        self.setSectionsClickable(True)             # what a table's own header has
+        self.setHighlightSections(True)
+        table.setHorizontalHeader(self)
+
+    def switch_on(self) -> None:
+        """Sort when a title is clicked. Again after every setSortingEnabled(False)."""
+        self.parentWidget().setSortingEnabled(True)
+        self.setSortIndicatorShown(False)
+
+    def arrow_over(self) -> int:
+        """The column that shows the arrow, or -1."""
+        col, model = self.sortIndicatorSection(), self.model()
+        return col if model and model.headerData(col, Qt.Horizontal) else -1
+
+    def paintSection(self, painter, rect, col) -> None:  # noqa: N802
+        painter.save()
+        super().paintSection(painter, rect, col)
+        painter.restore()
+        if col != self.arrow_over():
+            return
+        colour = self.palette().color(QPalette.WindowText)
+        colour.setAlpha(150)
+        way = 1 if self.sortIndicatorOrder() == Qt.DescendingOrder else -1
+        x, y = rect.center().x() + 0.5, rect.top() + 6.5
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(colour, 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolyline(QPolygonF([QPointF(x - 3.5, y - 1.75 * way), QPointF(x, y + 1.75 * way),
+                                        QPointF(x + 3.5, y - 1.75 * way)]))
+        painter.restore()
 
 
 class ToggleButton(QPushButton):
@@ -505,10 +544,14 @@ class CategoryCard(QFrame):
 
         row = FlowLayout(spacing=6)
         self.pill = ChangePill(theme)
-        self.since = QLabel("no index yet")
+        self.since = QLabel()
         self.since.setObjectName("CardFoot")
         row.addWidget(self.pill)
         row.addWidget(self.since)
+        self.waiting = QLabel()              # in place of the figures until there are some
+        self.waiting.setObjectName("CardNote")
+        self.waiting.setContentsMargins(0, 2, 0, 4)
+        self.waiting.setWordWrap(True)
 
         self.spark = Sparkline(theme)
         self.foot = QLabel()
@@ -518,6 +561,7 @@ class CategoryCard(QFrame):
         body.addWidget(self.title)
         body.addWidget(self.value)
         body.addLayout(row)
+        body.addWidget(self.waiting)
         body.addWidget(self.spark)
         body.addWidget(self.foot)
 
@@ -537,16 +581,23 @@ class CategoryCard(QFrame):
             self.bar, f"background:{stat.colour}; border-top-left-radius:8px; border-bottom-left-radius:8px;"
         )
         self.title.setText(stat.label)
-        points = len(stat.index)
+        points, compared = len(stat.index), stat.since_start is not None
         started = stat.started.astimezone().strftime("%d %b %Y") if stat.started else ""
-        self.value.setText(format_change(stat.since_start, 1) if stat.since_start is not None
-                           else "\u2014")
-        self.since.setText("no index yet" if not points else
-                           f"index begins {started}" if points == 1 else f"since {started}")
+        self.value.setText(format_change(stat.since_start, 1))
+        self.since.setText(f"since {started}")
+        self.waiting.setText(
+            "" if compared else
+            "First prices saved. Changes appear after the next crawl." if points else
+            "Prices saved. Changes appear once two crawls are complete." if stat.priced else
+            "No prices yet.")
+        for figure in (self.value, self.since):
+            figure.setVisible(compared)
+        self.pill.setVisible(compared and stat.week is not None)
+        self.waiting.setVisible(not compared)
         self.pill.set_value(stat.week, " 7d")
         self.pill.setToolTip("Change in the index over the last 7 days" if stat.week is not None
                              else "The 7-day change needs crawls a week apart")
-        self.spark.set_values([p.value for p in stat.index])
+        self.spark.set_values([p.value for p in stat.index] if compared else [])
         self.spark._colour = stat.colour
         cheapest = (f"cheapest {at_shop(money(stat.lowest, 0), stat.lowest_shop)}"
                     if stat.lowest else "none in stock")
@@ -561,14 +612,15 @@ class CategoryCard(QFrame):
         if len(stat.by_shop) > 1:
             names = ", ".join(scrape.shop_name(s) for s in stat.by_shop)
             about += f"\nEach shop weighs the same: {names}."
-        if points >= 2:
+        if compared:
             tip = f"{about}\nThe last step matched {stat.index[-1].matched} products."
-        elif points == 1:
+        elif points:
             tip = f"{about}\nIt began on {started}; the first change comes with the next crawl."
         else:
             tip = (f"{about}\nIt begins with the first complete crawl that prices at least "
                    "ten products here.")
         self.value.setToolTip(tip)
+        self.waiting.setToolTip(tip)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:

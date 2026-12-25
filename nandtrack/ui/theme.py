@@ -8,11 +8,25 @@ screen a rising line is the bad news.
 
 Prices and percentages are set in a tabular monospace so decimal points line up
 down a column; everything else uses the system UI face.
+
+Nothing is left to Windows. Its own styles differ from version to version: on Windows
+11 the same code drew a number box's arrows as two blank squares and a selected row as
+bright blue blocks. So the app always runs on Qt's own style, STYLE, which is the same
+code everywhere, and every kind of control it uses is given its look below. A new kind
+needs its rules here too (tests/test_look.py finds what is left out).
 """
 
 from __future__ import annotations
 
 from typing import Dict
+
+from PySide6.QtCore import QDir
+
+from ..paths import resource
+
+STYLE = "Fusion"
+# The name the stylesheet finds its few pictures under, whatever folder the app is in.
+ART = "nandtrackart"
 
 DARK: Dict[str, str] = {
     "bg": "#0F131A",
@@ -59,10 +73,12 @@ LIGHT: Dict[str, str] = {
     "danger_ink": "#A32020",
 }
 
-UI_FONT = '"Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", sans-serif'
+# First in each list is what every Windows has. Segoe UI Variable and Cascadia Mono come
+# with Windows 11 only and are wider, which took the room from the products' names there.
+UI_FONT = '"Segoe UI", "Inter", "Noto Sans", sans-serif'
 # The numbers' font: the first of these that is installed. The one list for both
 # the stylesheet and widgets.num_font, which is for what a stylesheet can't reach.
-NUM_FAMILIES = ("Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Courier New")
+NUM_FAMILIES = ("Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Courier New")
 NUM_FONT = ", ".join(f'"{family}"' for family in NUM_FAMILIES) + ", monospace"
 
 
@@ -79,6 +95,10 @@ def change_colour(theme: str, value) -> str:
 
 def stylesheet(theme: str) -> str:
     c = palette(theme)
+    QDir.setSearchPaths(ART, [str(resource("art"))])
+
+    def art(name: str) -> str:
+        return f"url({ART}:{name}-{theme}.svg)"
     return f"""
 QWidget {{
     color: {c['ink']};
@@ -95,8 +115,15 @@ QToolTip {{
     background: {c['panel_hi']};
     color: {c['ink']};
     border: 1px solid {c['line']};
-    padding: 6px 8px;
+    padding: 5px 10px 5px 11px;
+    opacity: 255;
 }}
+QMenu {{ border: 1px solid {c['line']}; padding: 3px; }}
+/* Room on the right as on the left: the text ran into the menu's edge on Windows 11. */
+QMenu::item {{ background: transparent; padding: 3px 17px 3px 16px; }}
+QMenu::item:selected {{ background: {c['select']}; }}
+QMenu::item:disabled {{ color: {c['ink_faint']}; background: transparent; }}
+QMenu::separator {{ background: {c['line']}; height: 1px; margin: 4px 2px; }}
 
 /* ---- left navigation rail ---- */
 #NavRail {{
@@ -154,6 +181,7 @@ QToolTip {{
 #CardTitle {{ color: {c['ink_dim']}; font-size: 12.5px; }}
 #CardValue {{ font-family: {NUM_FONT}; font-size: 26px; font-weight: 600; }}
 #CardFoot {{ color: {c['ink_faint']}; font-size: 11.5px; }}
+#CardNote {{ color: {c['ink']}; font-size: 11.5px; }}
 #Warning {{ color: {c['rise']}; font-size: 11.5px; }}
 #DangerText {{ color: {c['danger_ink']}; font-weight: 600; }}
 #Rule {{ background: {c['line']}; }}
@@ -181,11 +209,12 @@ QHeaderView::section {{
     color: {c['ink_dim']};
     border: none;
     border-bottom: 1px solid {c['line']};
-    padding: 8px;
+    padding: 10px;
     font-weight: 600;
     font-size: 12px;
 }}
-QTableCornerButton::section {{ background: {c['panel']}; border: none; }}
+QHeaderView {{ background: transparent; border: none; }}
+QTableCornerButton::section, QAbstractScrollArea::corner {{ background: {c['panel']}; border: none; }}
 
 /* ---- controls ---- */
 QPushButton {{
@@ -247,6 +276,7 @@ QComboBox, QSpinBox, QLineEdit, QDoubleSpinBox {{
     padding: 5px 8px;
     min-height: 18px;
     selection-background-color: {c['focus']};
+    selection-color: {c['bg']};
 }}
 QComboBox:editable:focus, QSpinBox:focus, QLineEdit:focus, QDoubleSpinBox:focus {{
     border-color: {c['focus']};
@@ -256,23 +286,64 @@ QComboBox:disabled, QSpinBox:disabled, QLineEdit:disabled, QDoubleSpinBox:disabl
     border-color: {c['line_soft']};
     color: {c['ink_faint']};
 }}
+QLineEdit {{ lineedit-clear-button-icon: {art('clear')}; }}
+QSpinBox, QDoubleSpinBox {{ padding: 4px 8px 3px 8px; min-height: 17px; }}     /* as high as the rest */
+QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    width: 21px;
+    margin: 1px;
+    border: none;
+    border-left: 1px solid {c['line']};
+    background: transparent;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-position: top right;
+    border-top-right-radius: 5px;
+    margin-bottom: 0px;
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-position: bottom right;
+    border-bottom-right-radius: 5px;
+    margin-top: 0px;
+}}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{ background: {c['select']}; }}
+QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed,
+QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {{ background: {c['line']}; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: {art('up')}; width: 7px; height: 4px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: {art('down')}; width: 7px; height: 4px; }}
+/* ":off" is a number at its limit. */
+QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled,
+QSpinBox::up-arrow:off, QDoubleSpinBox::up-arrow:off {{ image: {art('up-off')}; }}
+QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled,
+QSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:off {{ image: {art('down-off')}; }}
+QLabel {{ selection-background-color: {c['focus']}; selection-color: {c['bg']}; }}
 QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled {{ color: {c['ink_faint']}; }}
+QComboBox {{ combobox-popup: 0; }}                /* a list under the box, not over it */
 QComboBox::drop-down {{ border: none; width: 18px; }}
+QComboBox::down-arrow {{ image: none; }}
 QComboBox QAbstractItemView {{
     background: {c['panel_hi']};
     border: 1px solid {c['line']};
     selection-background-color: {c['select']};
+    selection-color: {c['ink']};
     outline: none;
 }}
+QComboBox QAbstractItemView::item {{ min-height: 19px; }}
+QMessageBox {{ icon-size: 32px; }}
+QDialogButtonBox {{ button-layout: 0; dialogbuttonbox-buttons-have-icons: 0; }}
 
 QCheckBox {{ spacing: 7px; }}
-QCheckBox::indicator {{
+QCheckBox::indicator, QGroupBox::indicator {{
     width: 15px; height: 15px;
     border: 1px solid {c['line']};
     border-radius: 4px;
     background: {c['panel_hi']};
 }}
-QCheckBox::indicator:checked {{ background: {c['focus']}; border-color: {c['focus']}; }}
+QCheckBox::indicator:checked, QGroupBox::indicator:checked {{
+    background: {c['focus']};
+    border-color: {c['focus']};
+}}
 
 QRadioButton::indicator {{
     width: 14px; height: 14px; border-radius: 7px;
@@ -311,6 +382,8 @@ QScrollArea > QWidget#qt_scrollarea_viewport > QWidget {{ background: transparen
 #StatusDot {{ font-size: 12px; }}
 
 QSplitter::handle {{ background: {c['line_soft']}; }}
+QSplitter::handle:horizontal {{ width: 5px; }}
+QSplitter::handle:vertical {{ height: 5px; }}
 QGroupBox {{
     border: 1px solid {c['line']};
     border-radius: 8px;

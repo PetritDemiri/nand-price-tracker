@@ -1,0 +1,408 @@
+"""The look is the app's own, the same on every Windows: the style, every kind of control,
+the fonts and the icon.
+
+Needs Qt: runs offscreen, and skips if PySide6 is not installed.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import struct
+import tempfile
+import unittest
+from itertools import product as every
+from pathlib import Path
+
+from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+try:
+    from PySide6.QtCore import QPoint, QSize, Qt
+    from PySide6.QtGui import QColor, QImage, QPalette
+    from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialogButtonBox,
+                                   QDoubleSpinBox, QGroupBox, QLabel, QLineEdit, QMenu,
+                                   QPushButton, QRadioButton, QScrollArea, QSpinBox, QSplitter,
+                                   QTableWidget, QTableWidgetItem, QVBoxLayout,
+                                   QWidget)
+    import make_icon
+    from nandtrack.catalog import CATEGORIES
+    from nandtrack.paths import resource
+    from nandtrack.ui import icon
+    from nandtrack.ui.names import brief
+    from nandtrack.ui.theme import NUM_FAMILIES, STYLE, UI_FONT, palette, stylesheet
+    from nandtrack.ui.widgets import SortHeader
+except ImportError:                              # pragma: no cover
+    QApplication = None
+
+ROOT = Path(__file__).resolve().parent.parent
+THEMES = ("dark", "light")
+
+
+def colours(image: "QImage") -> set:
+    """The colours in a picture, as "#rrggbb"."""
+    return {image.pixelColor(x, y).name() for x in range(image.width())
+            for y in range(image.height())}
+
+
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class LookTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        before = self.app.style().objectName()
+        self.app.setStyle(STYLE)
+        self.addCleanup(self.app.setStyle, before)
+
+    def shown(self, widget: "QWidget", theme: str, size=None) -> "QWidget":
+        # What the main window gives every page: its background, then the stylesheet.
+        widget.setStyleSheet(f"QWidget#Test {{ background: {palette(theme)['bg']}; }}"
+                             + stylesheet(theme))
+        widget.setObjectName("Test")
+        widget.setAttribute(Qt.WA_DontShowOnScreen)
+        if size:
+            widget.resize(*size)
+        widget.show()
+        self.app.processEvents()
+        self.addCleanup(widget.deleteLater)
+        return widget
+
+
+def _table(parent=None) -> "QTableWidget":
+    table = QTableWidget(12, 3, parent)
+    table.setHorizontalHeaderLabels(["", "Product", "Now"])
+    for r, c in every(range(12), range(3)):
+        table.setItem(r, c, QTableWidgetItem(f"{r} {c}"))
+    table.setSelectionBehavior(QTableWidget.SelectRows)
+    table.setShowGrid(False)
+    table.verticalHeader().hide()
+    SortHeader(table).switch_on()
+    table.selectRow(1)
+    return table
+
+
+class ControlTests(LookTest):
+    def gallery(self) -> "QWidget":
+        """One of every kind of control the app has, in each state."""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        group = QGroupBox("Group")
+        group.setCheckable(True)
+        inside = QVBoxLayout(group)
+        spin, limit, off = QSpinBox(), QDoubleSpinBox(), QSpinBox()
+        spin.setRange(0, 9), spin.setValue(4), off.setEnabled(False)
+        line = QLineEdit("found")
+        line.setClearButtonEnabled(True)
+        combo, editable = QComboBox(), QComboBox()
+        combo.addItems(["one", "two"]), editable.setEditable(True)
+        checked, radio, dead = QCheckBox("on"), QRadioButton("on"), QCheckBox("off")
+        checked.setChecked(True), radio.setChecked(True), dead.setEnabled(False)
+        gone = QPushButton("no")
+        gone.setEnabled(False)
+        table, area, split = _table(), QScrollArea(), QSplitter()
+        area.setWidget(QLabel("a long line\n" * 20))
+        split.addWidget(QLabel("left")), split.addWidget(QLabel("right"))
+        for each in (spin, limit, off, line, combo, editable, checked, radio, dead,
+                     QPushButton("yes"), gone, QCheckBox("no"),
+                     QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)):
+            inside.addWidget(each)
+        for each in (group, table, area, split):
+            layout.addWidget(each)
+        return page
+
+    def menu(self) -> "QMenu":
+        menu = QMenu()
+        first = menu.addAction("Open NANDTrack")
+        menu.addAction("Gone").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("Quit")
+        menu.first = first
+        return menu
+
+    def pictures(self, theme: str) -> dict:
+        page = self.shown(self.gallery(), theme, (420, 900))
+        page.setFocus()
+        out = {"controls": page.grab().toImage()}
+        menu = self.shown(self.menu(), theme)
+        menu.setActiveAction(menu.first)
+        out["menu"] = menu.grab().toImage()
+        combo = page.findChild(QComboBox)
+        combo.showPopup()
+        out["list"] = combo.view().window().grab().toImage()
+        combo.hidePopup()
+        line = self.shown(QLineEdit("selected"), theme)
+        line.selectAll()
+        out["selected text"] = line.grab().toImage()
+        label = self.shown(QLabel("selected"), theme)
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        label.setSelection(0, 8)
+        out["selected label"] = label.grab().toImage()
+        return out
+
+    def test_no_control_takes_a_colour_from_windows(self) -> None:
+        # Windows' colours reach an app as its palette. With a shrill one in its place,
+        # whatever a rule doesn't cover shows.
+        self.addCleanup(self.app.setPalette, QPalette(self.app.palette()))
+        for theme in THEMES:
+            before = self.pictures(theme)
+            shrill = QPalette()
+            for role in QPalette.ColorRole:
+                if role != QPalette.ColorRole.NColorRoles:
+                    text = "Text" in role.name
+                    shrill.setColor(role, QColor("#00ff00" if text else "#ff00ff"))
+            self.app.setPalette(shrill)
+            after = self.pictures(theme)
+            self.app.setPalette(self.app.style().standardPalette())
+            for name, picture in before.items():
+                with self.subTest(theme=theme, control=name):
+                    self.assertGreater(len(colours(picture)), 1)          # it drew something
+                    self.assertEqual(picture, after[name])
+
+    def test_every_kind_of_control_the_app_uses_is_known_here(self) -> None:
+        # A new one needs its rules in theme.py, and a place in gallery() or menu().
+        known = {"QCheckBox", "QComboBox", "QDialogButtonBox", "QDoubleSpinBox", "QGroupBox",
+                 "QLabel", "QLineEdit", "QMenu", "QPushButton", "QRadioButton", "QScrollArea",
+                 "QSpinBox", "QSplitter", "QTableView", "QTableWidget", "QHeaderView", "QToolTip"}
+        built_of_those = {"QDialog", "QInputDialog", "QMessageBox"}
+        drawn_by_windows = {"QFileDialog", "QSystemTrayIcon"}
+        plain = {"QWidget", "QFrame", "QMainWindow", "QStackedWidget", "QAbstractScrollArea",
+                 "QSizePolicy", "QTableWidgetItem", "QLayout", "QLayoutItem", "QApplication",
+                 "QButtonGroup", "QStyle", "QStyledItemDelegate",
+                 "QAbstractItemView", "QAbstractButton", "QAbstractSpinBox"}
+        used = set()
+        for path in [*(ROOT / "nandtrack" / "ui").glob("*.py"), ROOT / "nandtrack" / "app.py"]:
+            for names in re.findall(r"from PySide6\.QtWidgets import (\([^)]*\)|.*)",
+                                    path.read_text(encoding="utf-8")):
+                used |= {n for n in re.findall(r"Q\w+", names) if not n.endswith("Layout")
+                         and not n.startswith("QStyleOption")}
+        self.assertIn("QSpinBox", used)
+        self.assertEqual(used - known - built_of_those - drawn_by_windows - plain, set())
+        sheet = stylesheet("dark")
+        for kind in known - {"QTableWidget", "QDialogButtonBox", "QLabel"}:
+            self.assertRegex(sheet, rf"\b{kind}\b", kind)
+
+    def test_number_boxes_have_their_arrows(self) -> None:
+        for theme, kind in every(THEMES, (QSpinBox, QDoubleSpinBox)):
+            with self.subTest(theme=theme, kind=kind.__name__):
+                c = palette(theme)
+                box = kind()
+                box.setRange(0, 9), box.setValue(9)
+                self.shown(box, theme, (120, 31))
+                right = box.grab().toImage().copy(100, 1, 18, 29)
+                up, down = colours(right.copy(0, 0, 18, 14)), colours(right.copy(0, 15, 18, 14))
+                self.assertIn(c["ink_faint"].lower(), up)         # at its limit
+                self.assertNotIn(c["ink"].lower(), up)
+                self.assertIn(c["ink"].lower(), down)
+                box.setEnabled(False)
+                self.assertNotIn(c["ink"].lower(),
+                                 colours(box.grab().toImage().copy(100, 1, 18, 29)))
+
+    def test_the_arrows_are_in_the_themes_colours(self) -> None:
+        for theme in THEMES:
+            c = palette(theme)
+            for name, ink in (("up", "ink"), ("down", "ink"), ("up-off", "ink_faint"),
+                              ("down-off", "ink_faint"), ("clear", "ink_dim")):
+                text = resource("art", f"{name}-{theme}.svg").read_text(encoding="utf-8")
+                self.assertIn(f'fill="{c[ink]}"', text, name)
+            wanted = set(re.findall(r"url\(\w+:([\w-]+\.svg)\)", stylesheet(theme)))
+            self.assertEqual(wanted, {p.name for p in resource("art").glob(f"*-{theme}.svg")})
+
+    def test_a_selected_row_is_one_band_in_the_apps_colour(self) -> None:
+        for theme in THEMES:
+            table = self.shown(_table(), theme, (400, 300))
+            port = table.viewport().grab().toImage()
+            y = table.rowViewportPosition(1) + 2               # above the letters
+            across = {port.pixelColor(x, y).name() for x in range(port.width())
+                      if table.columnAt(x) >= 0}
+            self.assertEqual(across, {palette(theme)["select"].lower()})
+
+    def test_a_list_marks_its_entry_readably(self) -> None:
+        for theme in THEMES:
+            c = palette(theme)
+            combo = QComboBox()
+            combo.addItems(["one", "two"])
+            self.shown(combo, theme)
+            combo.showPopup()
+            self.app.processEvents()
+            view = combo.view()
+            row = view.viewport().grab(view.visualRect(view.model().index(0, 0))).toImage()
+            combo.hidePopup()
+            seen = colours(row)
+            self.assertIn(c["select"].lower(), seen)
+            self.assertIn(c["ink"].lower(), seen)
+
+    def test_a_menu_leaves_room_on_both_sides(self) -> None:
+        for theme in THEMES:
+            menu = self.shown(self.menu(), theme)
+            picture, ink = menu.grab().toImage(), palette(theme)["ink"].lower()
+            line = menu.actionGeometry(menu.first)
+            band = picture.pixelColor(line.left() + 2, line.center().y())
+            xs = [x for x in range(line.left() + 2, line.right() - 2)
+                  for y in range(line.top() + 2, line.bottom() - 1)
+                  if picture.pixelColor(x, y) != band]
+            self.assertGreaterEqual(min(xs), 14)
+            self.assertGreaterEqual(picture.width() - 1 - max(xs), 14)
+            gone = menu.actionGeometry(menu.actions()[1])
+            self.assertNotIn(ink, colours(picture.copy(gone)))
+            self.assertIn(palette(theme)["ink_faint"].lower(), colours(picture.copy(gone)))
+
+
+class SortArrowTests(LookTest):
+    def marked(self, table, col: int) -> bool:
+        """Whether there is anything above that column's title."""
+        header = table.horizontalHeader()
+        left, width = header.sectionViewportPosition(col), header.sectionSize(col)
+        # Clear of the line between two sections and of the letters.
+        return len(colours(header.viewport().grab().toImage().copy(left + 3, 3, width - 6, 7))) > 1
+
+    def test_it_is_over_the_sorted_column_and_never_over_the_stars(self) -> None:
+        for theme in THEMES:
+            table = self.shown(_table(), theme, (400, 300))
+            for by, over in ((1, 1), (2, 2), (0, None)):
+                table.sortByColumn(by, Qt.DescendingOrder)
+                self.app.processEvents()
+                self.assertEqual([c for c in range(3) if self.marked(table, c)],
+                                 [over] if over else [], (theme, by))
+
+    def test_it_points_the_way_of_the_sort(self) -> None:
+        table = self.shown(_table(), "dark", (400, 300))
+        pictures = []
+        for order in (Qt.DescendingOrder, Qt.AscendingOrder):
+            table.sortByColumn(1, order)
+            self.app.processEvents()
+            header = table.horizontalHeader()
+            pictures.append(header.viewport().grab().toImage().copy(
+                header.sectionViewportPosition(1) + header.sectionSize(1) // 2 - 6, 3, 13, 7))
+        self.assertNotEqual(*pictures)
+        # Greatest first points down: its lowest row is the tip, near the middle.
+        low = [x for x in range(13) if pictures[0].pixelColor(x, 5).lightness() > 80]
+        high = [x for x in range(13) if pictures[1].pixelColor(x, 1).lightness() > 80]
+        self.assertTrue(low and high and max(low) - min(low) <= 4 and max(high) - min(high) <= 4,
+                        (low, high))
+
+    def test_it_takes_no_width_from_the_columns(self) -> None:
+        # Qt's own arrow takes 19 pixels from every column, and the names pay for it.
+        table = self.shown(_table(), "dark")
+        header = table.horizontalHeader()
+        ours = header.sectionSizeHint(1)
+        header.setSortIndicatorShown(True)
+        self.assertGreater(header.sectionSizeHint(1), ours + 10)
+
+    def test_a_click_on_a_title_still_sorts(self) -> None:
+        from PySide6.QtTest import QTest
+        table = self.shown(_table(), "dark", (400, 300))
+        header = table.horizontalHeader()
+        where = QPoint(header.sectionViewportPosition(1) + 20, 15)
+        QTest.mouseClick(header.viewport(), Qt.LeftButton, Qt.NoModifier, where)
+        self.assertEqual(header.arrow_over(), 1)
+        first = table.item(0, 1).text()
+        QTest.mouseClick(header.viewport(), Qt.LeftButton, Qt.NoModifier, where)
+        self.assertNotEqual(table.item(0, 1).text(), first)
+
+
+class FontTests(unittest.TestCase):
+    def test_the_first_choice_is_what_every_windows_has(self) -> None:
+        self.assertEqual(NUM_FAMILIES[0], "Consolas")
+        self.assertTrue(UI_FONT.startswith('"Segoe UI",'))
+        self.assertNotIn("Variable", UI_FONT)
+
+    def test_workstation_cards_keep_their_model_number(self) -> None:
+        for name, model in (
+                ("Kartelë grafike AMD Radeon PRO W7600 8GB GDDR6", "W7600"),
+                ("Kartë grafike AMD Radeon Pro W7500, 8GB GDDR6, PCIe 4.0 x8", "W7500"),
+                ("Kartelë grafike AMD Radeon Pro WX 3200 4GB GDDR5", "WX 3200"),
+                ("Kartelë grafike PNY NVIDIA RTX PRO 2000, 16GB GDDR7, ray tracing", "PRO 2000"),
+                ("Kartelë grafike ASRock Intel Arc Pro B70 Creator, 32GB GDDR6", "Pro B70"),
+                ("Kartelë grafike Gigabyte Radeon AI PRO R9700 Turbo Fan, 32GB GDDR6", "R9700"),
+                ("Kartelë grafike NVIDIA Quadro T400 4GB GDDR6, 3x mini DisplayPort", "T400"),
+                ("Kartelë grafike PNY NVIDIA L40S 48GB GDDR6, PCI Express 4.0", "L40S")):
+            self.assertIn(model, brief(name, lambda text: len(text) <= 26), name)
+
+
+class SubtitleTests(unittest.TestCase):
+    def test_they_leave_nothing_out_that_is_listed(self) -> None:
+        self.assertNotIn("GDDR6", CATEGORIES["gpu"]["blurb"])      # DDR3 cards are listed too
+        self.assertIn("3.0", CATEGORIES["nvme_ssd"]["blurb"])
+        for form in ("2.5-inch", "M.2", "mSATA"):
+            self.assertIn(form, CATEGORIES["sata_ssd"]["blurb"])
+
+
+class IconTests(LookTest):
+    # Title bar and tray, taskbar, Alt+Tab, desktop: at 100, 125, 150, 175 and 200%.
+    ASKED = {int(base * scale) for base in (16, 24, 32, 48) for scale in (1, 1.25, 1.5, 1.75, 2)}
+
+    def pictures(self, data: bytes) -> dict:
+        """What an .ico holds, by size, read as its format says."""
+        zero, kind, count = struct.unpack_from("<HHH", data)
+        self.assertEqual((zero, kind), (0, 1))
+        out, end = {}, 6 + 16 * count
+        for i in range(count):
+            w, h, _, _, planes, bits, length, at = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
+            self.assertEqual((w, planes, bits, at), (h, 1, 32, end))
+            size, end = w or 256, at + length
+            body = data[at:end]
+            if body.startswith(b"\x89PNG"):
+                image = QImage.fromData(body)
+            else:
+                head, width, height = struct.unpack_from("<Iii", body)
+                self.assertEqual((head, width, height), (40, size, 2 * size))
+                self.assertEqual(length, 40 + size * size * 4 + (size + 31) // 32 * 4 * size)
+                image = QImage(body[40:], size, size, size * 4, QImage.Format_ARGB32)
+                image = image.flipped(Qt.Vertical)
+            self.assertEqual((image.width(), image.height()), (size, size))
+            out[size] = image.convertToFormat(QImage.Format_ARGB32)
+        self.assertEqual(end, len(data))
+        return out
+
+    def test_the_file_has_every_size_each_drawn_for_itself(self) -> None:
+        found = self.pictures(icon.ico())
+        self.assertEqual(self.ASKED - set(found), set())
+        self.assertIn(256, found)
+        for size, image in found.items():
+            drawn = icon.draw(size).convertToFormat(QImage.Format_ARGB32)
+            self.assertEqual(image, drawn, size)
+
+    def test_make_icon_writes_that_file(self) -> None:
+        from unittest import mock
+        folder = Path(tempfile.mkdtemp(dir=_HOME))
+        with mock.patch.object(make_icon, "__file__", str(folder / "make_icon.py")), \
+                mock.patch.object(make_icon, "QGuiApplication"), mock.patch("builtins.print"):
+            self.assertEqual(make_icon.main(), 0)
+        self.assertEqual((folder / "nandtrack.ico").read_bytes(), icon.ico())
+
+    def test_the_window_and_the_tray_have_every_size_too(self) -> None:
+        for offline in (False, True):
+            made = icon.app_icon(offline)
+            self.assertEqual(self.ASKED - {s.width() for s in made.availableSizes()}, set())
+            for size in sorted(self.ASKED):
+                got = made.pixmap(QSize(size, size), 1.0).toImage()
+                self.assertEqual(got.convertToFormat(QImage.Format_ARGB32),
+                                 icon.draw(size, offline).convertToFormat(QImage.Format_ARGB32),
+                                 (size, offline))
+        self.assertNotEqual(icon.draw(16), icon.draw(16, True))
+
+    def test_the_line_is_smooth_and_goes_through_its_points(self) -> None:
+        path = icon.curve(icon.POINTS)
+        ends = [(path.elementAt(i).x, path.elementAt(i).y) for i in range(0, path.elementCount(), 3)]
+        self.assertEqual(ends, [tuple(map(float, p)) for p in icon.POINTS])
+        for i in range(3, path.elementCount() - 3, 3):          # no corner at any of them
+            before, at, after = (path.elementAt(i + d) for d in (-1, 0, 1))
+            self.assertAlmostEqual((at.y - before.y) / (at.x - before.x),
+                                   (after.y - at.y) / (after.x - at.x))
+        heights = [path.pointAtPercent(t / 200).y() for t in range(201)]
+        self.assertEqual(heights, sorted(heights, reverse=True))          # it only rises
+
+    def test_the_small_ones_are_still_clear(self) -> None:
+        for size in (16, 20, 24):
+            image = icon.draw(size)
+            middle = image.pixelColor(size // 2, size // 32)
+            self.assertEqual(middle.name(), icon.EDGE.lower(), size)       # a crisp edge
+            full = sum(1 for x in range(size) for y in range(size)
+                       if image.pixelColor(x, y).name() == icon.RISING.lower())
+            self.assertGreater(full, size // 2, size)                      # a line in full colour
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -33,8 +33,9 @@ a = Analysis(
     ["run.py"],
     pathex=[],
     binaries=[],
-    # Retailer extraction rules; paths.resource("rules", ...) finds them here.
-    datas=[("nandtrack/rules/*.json", "rules")],
+    # Retailer extraction rules, and the pictures the stylesheet uses;
+    # paths.resource("rules", ...) and resource("art") find them here.
+    datas=[("nandtrack/rules/*.json", "rules"), ("nandtrack/art/*.svg", "art")],
     hiddenimports=["pyqtgraph", "numpy"],
     hookspath=[],
     hooksconfig={},
@@ -54,6 +55,12 @@ if os.name == "nt" and not any("qnetworklistmanager" in name.lower() for name, *
 # Without this file a new user starts with hundreds of products to review.
 if not any(name.replace("\\", "/") == "rules/decisions.json" for name, *_ in a.datas):
     raise SystemExit("nandtrack.spec: rules/decisions.json was not collected")
+
+# Without these the number boxes have no arrows, and nothing else would say so.
+if not any(name.replace("\\", "/") == "art/up-dark.svg" for name, *_ in a.datas):
+    raise SystemExit("nandtrack.spec: nandtrack/art was not collected")
+if os.name == "nt" and not any("qsvg." in name.lower() for name, *_ in a.binaries):
+    raise SystemExit("nandtrack.spec: Qt's SVG picture plugin was not collected")
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

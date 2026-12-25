@@ -26,8 +26,9 @@ from .charts import SERIES_COLOURS, PriceChart, Series
 from .focus import Cells
 from .names import Label
 from .theme import change_colour
-from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, NameDelegate, NameLabel, StockMark, at_shop,
-                      fit_columns, format_change, num_font, open_shop_page, paint_star, paint_stock_mark)
+from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, NameDelegate, NameLabel, SortHeader,
+                      StockMark, at_shop, fit_columns, format_change, num_font, open_shop_page,
+                      paint_star, paint_stock_mark)
 
 DIM_INK = "#8996A8"
 OUT_OF_STOCK_ROLE = int(Qt.UserRole) + 2      # the price cell: out of stock at the last check
@@ -40,7 +41,7 @@ _ANSWERED = frozenset((_TEXT, _INK, _FONT, _ALIGN, _TIP, _ID, _SPOKEN, OUT_OF_ST
                        WATCHED_ROLE))
 _CENTRED, _RIGHT = Qt.AlignCenter, Qt.AlignRight | Qt.AlignVCenter
 PRICE_COLUMN = 4
-STAR_WIDTH = 30                          # the whole cell takes the click, not just the star
+STAR_WIDTH = 32                          # the whole cell takes the click, not just the star
 
 COLUMNS = ["", "Product", "Shop", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
 # What each column shows of a ProductStat.
@@ -264,7 +265,7 @@ class CategoryView(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
-        self.table.setSortingEnabled(True)
+        SortHeader(self.table).switch_on()
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)

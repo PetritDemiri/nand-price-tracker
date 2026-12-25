@@ -426,7 +426,7 @@ class CategoryStat:
     index: List[IndexPoint] = field(default_factory=list)      # across the shops
     by_shop: Dict[str, List[IndexPoint]] = field(default_factory=dict)   # each shop's own
     week: Optional[float] = None     # real index over 7 days
-    since_start: Optional[float] = None   # real index since it started
+    since_start: Optional[float] = None   # ... since it started; None until a shop has two crawls
     context: List[Tuple[datetime, float]] = field(default_factory=list)   # never a figure
     context_source: str = ""         # what the outside prices drawn are of; "": modelled
     shares: Dict[str, float] = field(default_factory=dict)    # memory: DDR5 and DDR4 listings
@@ -467,7 +467,9 @@ def category_stats(db: Database, products: Optional[Sequence[ProductStat]] = Non
             index=index,
             by_shop=by_shop,
             week=index_change(index, 7),
-            since_start=pct(index[-1].value, index[0].value) if len(index) > 1 else None,
+            # Two shops' first crawls make two points, but nothing was compared yet.
+            since_start=(pct(index[-1].value, index[0].value)
+                         if any(len(own) > 1 for own in by_shop.values()) else None),
             context=monthly or modelled_context(key, started),
             context_source=source if monthly else "",
             shares=shares,

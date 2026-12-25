@@ -20,11 +20,13 @@ from typing import Callable, FrozenSet, List, NamedTuple, Optional, Sequence, Se
 
 GAP = "\u2026"
 
-# What is kept or left out whole: "32 GB", "2 x 16GB", "PCIe 5.0", "RTX 5070 Ti", "e zezë".
+# What is kept or left out whole: "32 GB", "2 x 16GB", "PCIe 5.0", "RTX 5070 Ti", "RTX PRO 4000",
+# "WX 3200", "e zezë".
 _PIECE = re.compile(r"""(?:
       \d+\s?[x\u00d7]\s?\d+\s?(?:GB|TB)\b
     | \d[\d.,]*\s?(?:GB/s|GB|TB|MHz|MT/s|MB/s|Gbps|mm)(?!\w)
     | (?:(?:RTX|GTX|GT|RX|Arc)\s?)?\d{3,4}\s?(?:Ti\s?SUPER|Ti|SUPER|XTX|XT|GRE)\b
+    | (?:RTX|Arc)\sPro\s\w+ | WX\s\d{4}\b | GeForce\s\d{3}\b
     | (?:RTX|GTX|GT|RX|Arc)\s\w+
     | (?:PCIe|PCI-E|PCI\sExpress|HDMI|DisplayPort|DP|Gen)\s?\d[\w.]*
     | M\.2\s\d{4}\b
@@ -32,7 +34,11 @@ _PIECE = re.compile(r"""(?:
     )[)\],;:]* | \S+""", re.X | re.I)
 _LONG_WORD = 12                             # a part number is cut at its dashes
 _MEASURE = re.compile(r"\d(?:gb|tb|mhz|mb/s|gb/s)$")
-_CHIP = re.compile(r"(?:rtx|gtx|gt|rx|arc)[a-z]?\d{3,4}|\d{3,4}(?:ti|super|xtx|xt|gre)$")
+_CHIP = re.compile(r"(?:rtx|gtx|gt|rx|arc)[a-z]?\d{3,4}|\d{3,4}(?:ti|super|xtx|xt|gre)$"
+                   # Workstation cards: RTX PRO 4000, Arc Pro B50, Radeon PRO W7500 and AI PRO
+                   # R9700, Quadro T400, A2, L40S. Without theirs two of them read as one.
+                   r"|(?:rtx|arc)pro[a-z]?\d{2,4}|(?:wx?\d|r9)\d{3}s?$|[atp]\d{3,4}e?$"
+                   r"|(?:[al]\d{1,2}s?|b\d{2})$|geforce\d{3}$")
 _CAPACITY = re.compile(r"\d(?:gb|tb)$")
 _SPEED = re.compile(r"\d(?:mhz|mb/s|gb/s)$")
 _CORE = 4                                   # the maker, the model, the capacity, the speed

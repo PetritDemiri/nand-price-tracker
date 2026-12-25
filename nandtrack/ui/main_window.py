@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout,
                                QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout,
@@ -23,6 +23,7 @@ from .category import CategoryView
 from .dashboard import Dashboard
 from .delete_data import DeleteDataDialog, link_refused
 from .focus import FocusRing, focus_by_tab
+from .icon import app_icon
 from .pages import NavButton, Pages
 from .review import ReviewView
 from .settings_view import SettingsView
@@ -34,44 +35,6 @@ from .widgets import ElidedLabel
 # a notification, if the window is out of sight all that time.
 BANNER_AFTER_MS = 10_000
 NOTIFY_AFTER_MS = 5 * 60_000
-
-
-def app_icon(theme: str = "dark", offline: bool = False) -> QIcon:
-    """A drawn icon, so the one-file build carries no external assets. Offline, the
-    trace is grey under a crossed-out amber disc."""
-    size = 64
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing)
-    body = QPainterPath()
-    body.addRoundedRect(4, 4, size - 8, size - 8, 14, 14)
-    painter.fillPath(body, QColor("#161C25"))
-    painter.setPen(QColor("#2A3441"))
-    painter.drawPath(body)
-    # a rising trace
-    trace = QPainterPath()
-    trace.moveTo(14, 46)
-    trace.lineTo(26, 41)
-    trace.lineTo(36, 34)
-    trace.lineTo(44, 20)
-    trace.lineTo(50, 15)
-    pen = painter.pen()
-    pen.setColor(QColor("#6B7889" if offline else "#F2994A"))
-    pen.setWidth(5)
-    pen.setCapStyle(Qt.RoundCap)
-    pen.setJoinStyle(Qt.RoundJoin)
-    painter.setPen(pen)
-    painter.drawPath(trace)
-    if offline:                              # big: the tray shows it at 16 pixels
-        painter.setPen(QPen(QColor("#161C25"), 4))
-        painter.setBrush(QColor("#FFB020"))
-        painter.drawEllipse(26, 26, 35, 35)
-        painter.setPen(QPen(QColor("#161C25"), 6, Qt.SolidLine, Qt.RoundCap))
-        painter.drawLine(37, 37, 50, 50)
-        painter.drawLine(50, 37, 37, 50)
-    painter.end()
-    return QIcon(pixmap)
 
 
 class Backdrop(QWidget):
@@ -477,7 +440,8 @@ class MainWindow(QMainWindow):
         means delisting has stopped. Settings says why, from the first on."""
         paused = [scrape.shop_name(s) for s in self.settings.tracked_shops()
                   if discovery.delisting_paused(self.db, s)[0] >= 2]
-        self._delisting_note = (f"Delisting paused at {' and '.join(paused)} - see Settings"
+        self._delisting_note = (f"Products no longer sold at {' and '.join(paused)} may still be "
+                                "listed - see Settings"
                                 if paused else "")
         self._update_status()
 

@@ -519,9 +519,10 @@ class ShippedFileTests(unittest.TestCase):
 
     def test_the_exe_carries_it(self) -> None:
         spec = (ROOT / "nandtrack.spec").read_text(encoding="utf-8")
-        pattern, folder = re.search(r'datas=\[\("([^"]+)", "([^"]+)"\)\]', spec).groups()
-        self.assertIn(scrape.bundled_rules_dir() / decisions.FILE, set(ROOT.glob(pattern)))
-        self.assertEqual(folder, "rules")
+        taken = dict(re.findall(r'\("([^"]+)", "([^"]+)"\)', re.search(r"datas=\[(.*)\]", spec).group(1)))
+        self.assertEqual(taken, {"nandtrack/rules/*.json": "rules", "nandtrack/art/*.svg": "art"})
+        self.assertIn(scrape.bundled_rules_dir() / decisions.FILE,
+                      set(ROOT.glob("nandtrack/rules/*.json")))
         self.assertIn('"rules/decisions.json"', spec)              # or the build stops
 
     def test_a_crawler_reads_it(self) -> None:

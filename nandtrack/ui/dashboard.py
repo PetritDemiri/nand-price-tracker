@@ -504,6 +504,7 @@ class Dashboard(QWidget):
             return
         money = self.settings.money
         self.basket.set(money(bill.total, 0),
+                        parts if bill.month is None else
                         f"{format_change(bill.month, 1)} in 30 days \u00b7 {parts}",
                         self._bill_colour())
         self.basket.setToolTip(
