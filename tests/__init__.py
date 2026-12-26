@@ -39,7 +39,8 @@ try:
     _SCREEN = os.path.relpath(os.path.join(os.path.dirname(__file__), "screen.json"))
 except ValueError:                                   # started from another drive
     _SCREEN = ""
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen" + (_SCREEN and f":configfile={_SCREEN}"))
+if os.environ.get("QT_QPA_PLATFORM", "offscreen") == "offscreen":     # build-windows.yml sets it
+    os.environ["QT_QPA_PLATFORM"] = "offscreen" + (_SCREEN and f":configfile={_SCREEN}")
 
 PREFIX = "nandtrack-test-"
 # Exactly what tempfile.mkdtemp(prefix=PREFIX) makes: the prefix, then 8 of its
