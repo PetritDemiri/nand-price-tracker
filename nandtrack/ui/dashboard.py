@@ -15,7 +15,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QFileDialog, QFrame, QGridLayout,
                                QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
-                               QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import analytics, marketdata, scrape
 from ..paths import exports_dir
@@ -25,7 +25,8 @@ from .charts import PriceChart, Series
 from .names import Label, shorten
 from .theme import change_colour, palette
 from .widgets import (DOT_ROLE, CategoryCard, DottedNames, NoteLabel, StatBlock, ToggleButton,
-                      at_shop, format_change, open_shop_page, num_font, set_sheet)
+                      at_shop, format_change, open_shop_page, num_font, scrolling_page,
+                      set_sheet)
 
 
 # The meta key that remembers "Not now".
@@ -84,16 +85,8 @@ class Dashboard(QWidget):
         self._indexed: list = []         # shops with an index of their own, by key
         self._bill_change = None         # the memory bill's, in 30 days, which colours it
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.NoFrame)
-        page = QWidget()
-        self.scroll.setWidget(page)
-        outer.addWidget(self.scroll)
-
-        root = QVBoxLayout(page)
+        self.scroll = scrolling_page(self, by_key=True)
+        root = QVBoxLayout(self.scroll.widget())
         root.setContentsMargins(MARGIN, 18, MARGIN, 12)
         root.setSpacing(GAP)
 

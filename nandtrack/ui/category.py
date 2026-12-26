@@ -12,7 +12,7 @@ from PySide6.QtCore import (QAbstractTableModel, QCollator, QEvent, QItemSelecti
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QDialog,
                                QMenu, QFrame,
-                               QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+                               QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSplitter, QStyle,
                                QStyleOptionViewItem,
                                QTableView, QVBoxLayout, QWidget, QFileDialog)
@@ -27,8 +27,9 @@ from .focus import Cells
 from .names import Label
 from .theme import change_colour, palette
 from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, DropDown, NameDelegate, NameLabel,
-                      SortHeader, StockMark, TickBox, at_shop, fit_columns, format_change, num_font,
-                      open_shop_page, paint_star, paint_stock_mark, without_shadow)
+                      SortHeader, StockMark, TickBox, ask_number, at_shop, fit_columns,
+                      format_change, num_font, open_shop_page, paint_star, paint_stock_mark,
+                      scrolling_page, without_shadow)
 
 OUT_OF_STOCK_ROLE = int(Qt.UserRole) + 2      # the price cell: out of stock at the last check
 WATCHED_ROLE = int(Qt.UserRole) + 3           # the star's cell: on your watchlist
@@ -51,6 +52,7 @@ COMPARES = {5: "From the first price seen to the latest one, as the shop listed 
 # What each column shows of a ProductStat.
 _FIELDS = ("watched", "name", "shop", "capacity_gb", "current", "since_first", "week", "peak")
 NAME_MIN_WIDTH = 180
+PANELS_MIN_HEIGHT = 320                  # table and chart; in a lower window the page scrolls
 NAME_GOOD_WIDTH = 260                    # nineteen names in twenty keep model, size and speed
 
 # The third filter: whatever splits a category best, read from the product.
@@ -117,7 +119,8 @@ class CategoryView(QWidget):
         self._loading = True   # suppress filter callbacks until the table exists
         self._filling = False  # ... and selection ones while the rows are replaced
 
-        root = QVBoxLayout(self)
+        self.scroll = scrolling_page(self)
+        root = QVBoxLayout(self.scroll.widget())
         root.setContentsMargins(20, 18, 20, 12)
         root.setSpacing(12)
         root.addLayout(self._build_header())
@@ -129,8 +132,9 @@ class CategoryView(QWidget):
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([640, 600])
+        splitter.setMinimumHeight(PANELS_MIN_HEIGHT)
         root.addWidget(splitter, 1)
-        for resized in (self._filter_bar, self.table.viewport()):
+        for resized in (self._filter_bar, self.scroll.viewport(), self.table.viewport()):
             resized.installEventFilter(self)
         self._loading = False
 
@@ -267,7 +271,10 @@ class CategoryView(QWidget):
         """The buttons go under the ticks where the two would cut each other's words."""
         need = (self._ticks.sizeHint().width() + self._actions.sizeHint().width()
                 + self._second_row.spacing())
-        room = self._filter_bar.contentsRect().width() - 24          # its margins
+        # What the window has room for: the bar itself is never narrower than its words.
+        margins = self.scroll.widget().layout().contentsMargins()
+        room = min(self._filter_bar.width(), self.scroll.viewport().width() - margins.left()
+                   - margins.right()) - 24 - 2           # the bar's own margins and border
         way = QBoxLayout.TopToBottom if need > room else QBoxLayout.LeftToRight
         if way != self._second_row.direction():
             self._second_row.setDirection(way)
@@ -533,7 +540,7 @@ class CategoryView(QWidget):
         if watched is self.table.viewport() and event.type() == QEvent.Resize:
             self._fit_name_column()
             self.nothing.setGeometry(self.table.viewport().geometry())
-        elif watched is self._filter_bar and event.type() == QEvent.Resize:
+        elif event.type() == QEvent.Resize:
             self._fit_filters()
         return super().eventFilter(watched, event)
 
@@ -743,7 +750,7 @@ class CategoryView(QWidget):
                 f"{stat.name} has no price from a shop yet, and an alert measures "
                 "from one. Set it once a price arrives.")
             return
-        value, ok = QInputDialog.getDouble(
+        value, ok = ask_number(
             self, "Alert me when this moves",
             f"{stat.name}\nNotify when the price moves this far from "
             f"{self.settings.money(stat.current)}:",

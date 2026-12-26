@@ -160,7 +160,7 @@ class AlertThresholdTests(ViewTest):
         view.refresh()
         view.select_product(pid)
         self.settings.notify_threshold_pct = 12.0     # changed while the view is open
-        with mock.patch("nandtrack.ui.category.QInputDialog.getDouble",
+        with mock.patch("nandtrack.ui.category.ask_number",
                         side_effect=lambda *a: (a[3], True)) as dialog:     # accept as offered
             view.alert_btn.click()
         self.assertEqual(dialog.call_count, 1)
@@ -2150,6 +2150,7 @@ class DisabledLookTests(WindowTest):
         from nandtrack.catalog import CATEGORY_ORDER
         from nandtrack.ui.add_product import AddProductDialog
         from nandtrack.ui.delete_data import DeleteDataDialog
+        from nandtrack.ui.pages import NavButton
         from nandtrack.ui.theme import palette
         for theme in ("dark", "light"):
             self.settings.theme = theme
@@ -2166,7 +2167,7 @@ class DisabledLookTests(WindowTest):
                 for w in (*controls, *getattr(root, "settings_view", root).findChildren(QLabel)):
                     name = w.objectName()
                     inside = isinstance(w.parentWidget(), (QAbstractSpinBox, QComboBox))
-                    if inside or name.startswith("qt_") or w.parentWidget().objectName() == "NavRail":
+                    if inside or name.startswith("qt_") or isinstance(w, NavButton):
                         continue                     # part of another; the pages never go off
                     if isinstance(w, QLabel) and (name or not w.text()):
                         continue                     # notes are faint to begin with
@@ -2186,7 +2187,7 @@ class DisabledLookTests(WindowTest):
             self.assertGreaterEqual({k[1] for k in seen if k[0] == "QPushButton"},
                                     {"", "Primary", "Ghost", "Danger", "BannerButton"})
             self.assertGreaterEqual({k[0] for k in seen},
-                                    {"TickBox", "QLineEdit", "QSpinBox", "DropDown", "QLabel"})
+                                    {"TickBox", "QLineEdit", "NumberBox", "DropDown", "QLabel"})
             for dialog in dialogs:
                 dialog.deleteLater()
 

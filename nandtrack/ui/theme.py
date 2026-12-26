@@ -236,6 +236,10 @@ QHeaderView::section {{
     font-weight: 600;
     font-size: 12px;
 }}
+/* Clear of the table's own round border (8 px). Square, they covered its corners,
+   which left a gap in it on a card of the same colour. */
+QHeaderView::section:horizontal:first {{ border-top-left-radius: 10px; }}
+QHeaderView::section:horizontal:last {{ border-top-right-radius: 10px; }}
 /* What the sides give up here is the room of the names' dots (DottedNames). */
 QTableView#Movers::item {{ padding: 5px; }}
 QTableView#Movers QHeaderView::section {{ padding: 10px 7px; }}

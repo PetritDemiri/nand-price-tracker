@@ -524,6 +524,7 @@ nandtrack/
     delete_data.py      the Delete all data dialog, and what follows once the app has closed
     main_window.py      shell, navigation, status strip, tray
     pages.py            when a page is made, laid out and shown; the others in advance
+    place.py            where the window goes: whole on its screen, at any size and scaling
     banner.py           the strips shown without a connection, and to say something once
 ```
 
@@ -546,6 +547,8 @@ colour from Windows, or a new kind without rules. Qt's sliding pop-ups are off, 
 drop-downs are the `DropDown` in `widgets.py`: up to 20 entries, then a scroll bar, and as
 wide as its longest entry needs. Tick boxes are its `TickBox` and `TickGroup`, which draw
 their tick from the svg's lines: as a stylesheet's `image`, Qt blurs it at 125 and 150%.
+Number boxes are its `NumberBox`: like a closed drop-down, it lets the mouse wheel through to
+the page.
 
 The database grows by one row per product per crawl, about a million a year for
 both shops. Opening a view doesn't slow down with it: two small tables hold what

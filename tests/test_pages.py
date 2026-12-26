@@ -422,7 +422,7 @@ class NothingOldTests(PagesTest):
             view._on_cell_clicked(view.model.index(30, 0))
             self.assertTrue(main.pages.preparing.isActive(), "the others are made ready")
         view._select_rows([4])
-        with mock.patch("nandtrack.ui.category.QInputDialog.getDouble", return_value=(3.0, True)):
+        with mock.patch("nandtrack.ui.category.ask_number", return_value=(3.0, True)):
             view._create_alert()
         main.show_view("watchlist")
         self.assertEqual(main._views["watchlist"].model.rowCount(), 2)

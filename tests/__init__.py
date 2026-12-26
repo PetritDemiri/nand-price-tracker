@@ -33,6 +33,14 @@ _FONTS = os.path.join(os.environ.get("SystemRoot", ""), "Fonts")
 if os.path.isdir(_FONTS):
     os.environ.setdefault("QT_QPA_FONTDIR", _FONTS)
 
+# And its screen is 800x800, on which no window opens at its own size. screen.json is a
+# usual one without its taskbar. A relative path, as Qt stops at the colon in C:.
+try:
+    _SCREEN = os.path.relpath(os.path.join(os.path.dirname(__file__), "screen.json"))
+except ValueError:                                   # started from another drive
+    _SCREEN = ""
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen" + (_SCREEN and f":configfile={_SCREEN}"))
+
 PREFIX = "nandtrack-test-"
 # Exactly what tempfile.mkdtemp(prefix=PREFIX) makes: the prefix, then 8 of its
 # characters. %TEMP% is shared with every other program.

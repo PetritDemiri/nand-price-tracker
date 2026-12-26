@@ -19,10 +19,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout,
 
 from .. import review, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
-from .widgets import DropDown, SortHeader, fit_columns, num_font
+from .widgets import DropDown, SortHeader, fit_columns, num_font, scrolling_page
 
 WAITING, SET_ASIDE = "waiting", "set_aside"
 COLUMNS = ["Product", "Shop", "Why it is here", "Price"]
+TABLE_MIN_HEIGHT = 240                   # in a lower window the page scrolls instead
 
 # Reasons name categories by key ("looks like ram or ram_sodimm ..."); show labels.
 _KEYS = re.compile(r"\b(" + "|".join(sorted(CATEGORIES, key=len, reverse=True)) + r")\b")
@@ -55,7 +56,8 @@ class ReviewView(QWidget):
         self.settings = settings
         self._rows: List = []
 
-        root = QVBoxLayout(self)
+        self.scroll = scrolling_page(self)
+        root = QVBoxLayout(self.scroll.widget())
         root.setContentsMargins(20, 18, 20, 12)
         root.setSpacing(12)
 
@@ -136,6 +138,7 @@ class ReviewView(QWidget):
         header.setSectionResizeMode(2, QHeaderView.Interactive)
         header.setSectionResizeMode(3, QHeaderView.Fixed)
         self.table.setColumnWidth(2, 420)
+        self.table.setMinimumHeight(TABLE_MIN_HEIGHT)
         root.addWidget(self.table, 1)
 
         hint = QLabel("Select several rows to settle them together; double-click a row to "

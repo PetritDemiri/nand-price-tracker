@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (QFormLayout, QFrame,
                                QGroupBox, QHBoxLayout, QLabel, QMessageBox,
-                               QLineEdit, QPushButton, QScrollArea, QSpinBox,
+                               QLineEdit, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QHeaderView)
 
@@ -21,7 +21,7 @@ from ..config import CURRENCIES, FIRST_SHOP, INDEX_URL, is_web_address
 from ..paths import data_dir, sources_path
 from ..sources import HttpSource
 from .theme import palette
-from .widgets import DropDown, TickBox
+from .widgets import DropDown, NumberBox, TickBox
 
 SOURCES_TEMPLATE = {
     "retailer": "my-retailer",
@@ -83,7 +83,7 @@ class SettingsView(QWidget):
         form = QFormLayout(box)
         form.setSpacing(9)
 
-        self.interval = QSpinBox()
+        self.interval = NumberBox()
         self.interval.setRange(1, 180)
         self.interval.setSuffix(" minutes")
         self.interval.setValue(self.settings.poll_minutes)
@@ -171,7 +171,7 @@ class SettingsView(QWidget):
         self.notify.toggled.connect(self._save)
         form.addRow("", self.notify)
 
-        self.threshold = QSpinBox()
+        self.threshold = NumberBox()
         self.threshold.setRange(1, 50)
         self.threshold.setSuffix(" %")
         self.threshold.setValue(int(self.settings.notify_threshold_pct))
@@ -349,7 +349,7 @@ class SettingsView(QWidget):
         form.addRow("File address", self.index_url)
         self.index_labels = [form.labelForField(self.index_url)]
 
-        self.index_hours = QSpinBox()
+        self.index_hours = NumberBox()
         self.index_hours.setRange(1, 168)
         self.index_hours.setSuffix(" hours")
         self.index_hours.setValue(self.settings.index_refresh_hours)

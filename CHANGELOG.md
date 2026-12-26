@@ -13,9 +13,22 @@ category, and the app looks the same on Windows 10 and 11. In short:
 - **A new user has hardly anything to review**: 615 decisions made by hand come with the app.
 - **Text, tick boxes, lists and charts are easier to read**, in both themes.
 - **Closing the window really ends the app** when it isn't set to stay in the notification area.
+- **The window always fits your screen**, and the mouse wheel no longer changes settings.
 
 In detail:
 
+- **The window opens whole on every screen.** It was always 1360x860, so with Windows'
+  scaling at 150% on a 1920x1080 screen its lower edge lay behind the taskbar, with the
+  status line and Check now. It still opens at that size where there is room, and otherwise
+  as large as the screen allows, centred. When it comes back from the notification area
+  it checks again, as the screen or its scaling may have changed, and keeps the size you gave
+  it where that fits. On a very small screen the pages and the sidebar scroll, and the
+  status line stays in sight.
+- **The mouse wheel never changes a drop-down or a number box.** Turned over one in Settings,
+  it changed and saved it, theme and currency included, and the page stopped there. Now the
+  page scrolls on. An open list still scrolls, and the arrow keys, typing and the small
+  arrows work as before.
+- **No gaps in the top corners** of the table under "Moved most this week".
 - **"7 days" in the category tables counts only what was in stock too**, both now and a week
   ago, like "Moved most this week". Otherwise it shows a dash, and hovering over it says why.
   "Since first seen" still compares prices as the shop listed them, and says so.

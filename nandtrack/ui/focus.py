@@ -37,7 +37,8 @@ def focus_by_tab(root: QWidget) -> None:
                 _stop_if_selected(button, button.isChecked())
             group.buttonToggled.connect(_stop_if_selected)
     for area in root.findChildren(QScrollArea):     # still scrolls by key after a click in it
-        area.setFocusPolicy(Qt.ClickFocus)
+        if area.focusPolicy() != Qt.NoFocus:
+            area.setFocusPolicy(Qt.ClickFocus)
     for table in root.findChildren(QTableView):
         table.setTabKeyNavigation(False)            # or Tab goes round its cells for ever
         table.setItemDelegate(Cells(table))

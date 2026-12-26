@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
@@ -25,11 +26,14 @@ from .delete_data import DeleteDataDialog, link_refused
 from .focus import FocusRing, focus_by_tab
 from .icon import app_icon
 from .pages import NavButton, Pages
+from .place import SMALLEST, WANTED, fit, smallest
 from .review import ReviewView
 from .settings_view import SettingsView
 from .theme import palette, stylesheet
-from .widgets import ElidedLabel, paint_dot, without_shadow
+from .widgets import ElidedLabel, paint_dot, scrolling_page, without_shadow
 
+
+log = logging.getLogger(__name__)
 
 # A drop shorter than this shows no banner; a longer one than the other is told in
 # a notification, if the window is out of sight all that time.
@@ -76,8 +80,11 @@ class MainWindow(QMainWindow):
         self._delisting_note = ""        # shops where nothing is delisted any more
 
         self.setWindowIcon(app_icon())
-        self.resize(1360, 860)
-        self.setMinimumSize(1040, 640)
+        self._wanted = WANTED            # its size, where the screen has the room
+        self._given = WANTED             # what it got, the last time it was fitted
+        self._fitted: Optional[tuple] = None     # to which screen: _room(), then
+        self.resize(WANTED)
+        self.setMinimumSize(SMALLEST)
 
         self._focus_ring = FocusRing(self)
         self._build_ui()
@@ -167,7 +174,10 @@ class MainWindow(QMainWindow):
         rail = QFrame()
         rail.setObjectName("NavRail")
         rail.setFixedWidth(224)
-        layout = QVBoxLayout(rail)
+        # On a screen lower than all the buttons, they scroll.
+        area = scrolling_page(rail)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        layout = QVBoxLayout(area.widget())
         layout.setContentsMargins(0, 18, 0, 12)
         layout.setSpacing(0)
 
@@ -412,17 +422,22 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        if not event.spontaneous():              # opened, or back from the tray
+            self._fit_to_screen()
         self.pages.back_in_sight()
         self._watch_from_afar()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         super().hideEvent(event)
+        if not event.spontaneous():
+            self._keep_size()
         self._watch_from_afar()
 
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
         if event.type() == QEvent.WindowStateChange:         # to the taskbar, or back
             self._watch_from_afar()
+            QTimer.singleShot(0, self, self._back_to_its_own_size)   # once it has it
 
     def _on_catalog_changed(self) -> None:
         self.refresh_all()
@@ -584,6 +599,57 @@ class MainWindow(QMainWindow):
                          getattr(self, "_status_detail", ""))
         self.themed.emit(theme)
 
+    # -- its place on the screen ------------------------------------------
+    def _room(self) -> tuple:
+        """The screen without the taskbar, how high the title bar is, and the scaling."""
+        return (self.screen().availableGeometry(), self.windowHandle().frameMargins().top(),
+                self.devicePixelRatioF())
+
+    def _at_its_own_size(self) -> bool:
+        return not self.windowState() & (Qt.WindowMinimized | Qt.WindowMaximized
+                                         | Qt.WindowFullScreen)
+
+    def _fit_to_screen(self) -> None:
+        """Whole on the screen: as it opens, and as it comes back from the tray, when the
+        screen or its scaling may be another. Maximised, Windows sees to its size."""
+        if self._fitted is None:
+            self.windowHandle().screenChanged.connect(self._follow_screen)
+            self._follow_screen()
+        free, title, _ = now = self._room()
+        # Its place counts only with its size: one the screen cut down is centred again.
+        at = (self.geometry().topLeft() if self._fitted and self.size() == self._wanted
+              else None)
+        self.setMinimumSize(smallest(free, title))
+        if not self._at_its_own_size():
+            return
+        where = fit(free, title, self._wanted, at)
+        if where != self.geometry():
+            self.setGeometry(where)
+        self._fitted, self._given = now, where.size()
+
+    def _back_to_its_own_size(self) -> None:
+        """From the taskbar, or from maximised: only a screen that is another by now is a
+        reason to move it."""
+        if self.isVisible() and self._at_its_own_size() and self._fitted != self._room():
+            self._fit_to_screen()
+
+    def _keep_size(self) -> None:
+        """Remember the size you gave it. Not one that Windows gave it for new scaling."""
+        if (self._fitted is not None and self._at_its_own_size() and self.size() != self._given
+                and self._fitted == self._room()):
+            self._wanted = self._given = self.size()
+
+    def _follow_screen(self, *_which) -> None:
+        """Also called for a screen it is no longer on: that changes nothing."""
+        self.screen().availableGeometryChanged.connect(self._lower_minimum)
+        self._lower_minimum()
+
+    def _lower_minimum(self, *_which) -> None:
+        """The screen got smaller with the window on it. It keeps its place, but must be
+        able to get as small as the screen now is, or it can't even be maximised on it."""
+        free, title, _ = self._room()
+        self.setMinimumSize(self.minimumSize().boundedTo(smallest(free, title)))
+
     # -- window lifecycle -------------------------------------------------
     def restore(self) -> None:
         """Bring the window up from the tray or the taskbar, maximised if it was."""
@@ -643,6 +709,10 @@ class MainWindow(QMainWindow):
             self._clock.stop()
             self.pages.stop()                        # or it would open the database again
             self.db.close(for_good=self.delete_data)
+        except Exception:                         # noqa: BLE001
+            # Said here: Qt passes it on only once the window is closed, and by then, with
+            # the app ending, it sometimes got lost.
+            log.exception("something went wrong on the way out")
         finally:                                     # whatever went wrong, never half closed
             self.tray.hide()                         # or Windows shows it until you point at it
             event.accept()

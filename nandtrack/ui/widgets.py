@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import Callable, Iterable, List, Optional, Sequence, Union
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple, Union
 
-from PySide6.QtCore import Property, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import Property, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
                            QPen, QPixmap, QPolygonF)
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-                               QLayout, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QStyleOptionComboBox,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFrame, QGroupBox,
+                               QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLayout, QPushButton, QScrollArea,
+                               QSizePolicy, QSpinBox, QStyle, QStyleOptionButton, QStyleOptionComboBox,
                                QStyleOptionGroupBox, QStyleOptionViewItem, QTableView,
                                QVBoxLayout, QWidget)
 
@@ -188,13 +189,71 @@ def fit_columns(table: QTableView, columns: Sequence[int],
         header.resizeSection(col, width)
 
 
-class DropDown(QComboBox):
-    """Every drop-down in the app. Its list shows up to 20 entries, fewer where the screen
-    is too low, and has a scroll bar when there are more. As wide as its longest entry and
-    the arrow need, also when a crawl brings a longer one."""
+def scrolling_page(view: QWidget, by_key: bool = False) -> QScrollArea:
+    """Fill a view with a page that scrolls where the window is too small for it. What
+    the view shows goes into the area's widget(). `by_key`: a click in it gives it the
+    arrow keys. Not on a page with a table, which keeps them when you click a button."""
+    outer = QVBoxLayout(view)
+    outer.setContentsMargins(0, 0, 0, 0)
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.NoFrame)
+    if not by_key:
+        area.setFocusPolicy(Qt.NoFocus)
+    area.setWidget(QWidget())
+    outer.addWidget(area)
+    return area
+
+
+class NumberBox(QSpinBox):
+    """Every number box in the app. The wheel goes past it and scrolls the page: it used to
+    change, and save, whatever setting the pointer came across, and the page stopped there."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self.setFocusPolicy(Qt.StrongFocus)         # Tab or a click; Qt's takes the wheel too
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
+
+
+class _WheelGoesPast(QObject):
+    """The same, for a box that Qt makes itself."""
+
+    def eventFilter(self, box, event) -> bool:  # noqa: N802
+        if event.type() != QEvent.Wheel:
+            return False
+        event.ignore()
+        return True
+
+
+def ask_number(parent: QWidget, title: str, text: str, value: float, least: float, most: float,
+               decimals: int) -> Tuple[float, bool]:
+    """QInputDialog.getDouble, with a number box the wheel leaves alone."""
+    dialog = QInputDialog(parent)
+    dialog.setInputMode(QInputDialog.DoubleInput)
+    dialog.setWindowTitle(title)
+    dialog.setLabelText(text)
+    dialog.setDoubleDecimals(decimals)
+    dialog.setDoubleRange(least, most)
+    dialog.setDoubleValue(value)
+    box = dialog.findChild(QDoubleSpinBox)
+    box.setFocusPolicy(Qt.StrongFocus)
+    box.installEventFilter(_WheelGoesPast(dialog))
+    accepted = dialog.exec() == QDialog.Accepted
+    dialog.deleteLater()
+    return dialog.doubleValue(), accepted
+
+
+class DropDown(QComboBox):
+    """Every drop-down in the app. Its list shows up to 20 entries, fewer where the screen
+    is too low, and has a scroll bar when there are more. As wide as its longest entry and
+    the arrow need, also when a crawl brings a longer one. The wheel scrolls its list while
+    that is open, and otherwise the page, as on a NumberBox."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setMaxVisibleItems(20)
         # Qt settles this as it makes the list, by the style of that moment. The first
         # entry makes it, before the page has its stylesheet, and Fusion's lists have none.
@@ -203,6 +262,9 @@ class DropDown(QComboBox):
         for changed in (self.model().rowsInserted, self.model().rowsRemoved,
                         self.model().modelReset):
             changed.connect(self._on_entries)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
 
     def _on_entries(self, *_which) -> None:
         self.updateGeometry()

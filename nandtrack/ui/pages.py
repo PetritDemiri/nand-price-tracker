@@ -134,6 +134,9 @@ class Pages(QObject):
         self.unstyled.remove(key)
         page = self._pages[key]
         page.setStyleSheet(self._sheet)
+        for part in page.findChildren(QWidget):
+            part.ensurePolished()               # Qt leaves out what is inside a scroll area,
+                                                # and it was measured in another font
         if hasattr(page, "apply_theme"):
             page.apply_theme(self._settings.theme)
         self._laid.pop(key, None)

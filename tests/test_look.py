@@ -358,6 +358,33 @@ class ControlTests(LookTest):
                 combo.initStyleOption(option)
                 self.assertTrue(option.currentText.endswith("\u2026"))     # and not under the arrow
 
+    def test_the_line_round_a_table_has_no_gap_in_its_corners(self) -> None:
+        """The titles lie in the top corners. Square, they covered the round line there: on a
+        card of their own colour, as under Moved most this week, it broke off."""
+        for theme, name in every(THEMES, ("Movers", "")):
+            pictures = []
+            for headed in (True, False):
+                page = QWidget()
+                table = _table(page) if headed else QTableWidget(page)
+                table.setObjectName(name)
+                if headed:
+                    table.horizontalHeader().setStretchLastSection(True)
+                table.setGeometry(10, 10, 400, 480)       # no scroll bar
+                self.shown(page, theme, (420, 500))
+                page.setStyleSheet(page.styleSheet() + "QWidget#Test { background: %s; }"
+                                   % palette(theme)["panel"])
+                self.app.processEvents()
+                picture = QImage(page.size(), QImage.Format_RGB32)
+                page.render(picture)
+                pictures.append(picture)
+            bare = pictures[1]
+            for left in (10, 410 - 9):
+                corner = QRect(left, 10, 9, 9)
+                self.assertGreater(len(colours(bare.copy(corner))), 5)       # a round line
+                off = max(abs(a - b) for y in range(9) for x in range(9) for a, b in zip(
+                    *(picture.copy(corner).pixelColor(x, y).getRgb() for picture in pictures)))
+                self.assertLessEqual(off, 2, (theme, name, left))            # of 255
+
     def test_a_selected_row_is_one_band_in_the_apps_colour(self) -> None:
         for theme in THEMES:
             table = self.shown(_table(), theme, (400, 300))

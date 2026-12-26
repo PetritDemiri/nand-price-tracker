@@ -13,7 +13,7 @@ from typing import Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox,
-                               QFormLayout, QLabel, QLineEdit, QSpinBox,
+                               QFormLayout, QLabel, QLineEdit,
                                QVBoxLayout, QWidget)
 
 from .. import scrape
@@ -21,7 +21,7 @@ from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..db import Database
 from ..sources import write_rule
 from .focus import focus_by_tab
-from .widgets import DropDown, TickBox, TickGroup
+from .widgets import DropDown, NumberBox, TickBox, TickGroup
 
 
 def slugify(*parts: str) -> str:
@@ -68,7 +68,7 @@ class AddProductDialog(QDialog):
         self.brand.textChanged.connect(self._on_name_changed)
         form.addRow("Brand", self.brand)
 
-        self.capacity = QSpinBox()
+        self.capacity = NumberBox()
         self.capacity.setRange(0, 131072)
         self.capacity.setSuffix(" GB")
         self.capacity.setSpecialValueText("not applicable")
