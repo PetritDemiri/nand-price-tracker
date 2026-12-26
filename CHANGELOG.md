@@ -1,7 +1,25 @@
 # Changelog
 
-## Unreleased
+## v2.7.0
 
+The price index is right about what you can really buy, products land in the right
+category, and the app looks the same on Windows 10 and 11. In short:
+
+- **The index and the weekly changes count only products in stock**, so an old price on a
+  sold-out page no longer looks like a rise. The first start works the past out again;
+  your recorded prices stay as they are.
+- **Memory is in the right place**: laptop and server modules no longer pass for desktop
+  memory.
+- **A new user has hardly anything to review**: 615 decisions made by hand come with the app.
+- **Text, tick boxes, lists and charts are easier to read**, in both themes.
+
+In detail:
+
+- **"7 days" in the category tables counts only what was in stock too**, both now and a week
+  ago, like "Moved most this week". Otherwise it shows a dash, and hovering over it says why.
+  "Since first seen" still compares prices as the shop listed them, and says so.
+- **The app says what a crawl of Gjirafa50 costs today**: 60 to 90 pages a day and about 300
+  a week, as the shop lists more than it did.
 - **Memory is placed by its part number too.** "Crucial CT32G48C40S5, 32GB DDR5" says
   neither laptop nor desktop, and was filed as desktop memory; S5 is Crucial's code for
   a SO-DIMM. Laptop, server and ECC part numbers are now known for 15 brands, each tied
@@ -18,7 +36,7 @@
   from Set aside, was placed again by the next crawl. Now only you decide it.
 - **Decisions come with the app.** Hundreds of products can't be placed by their names,
   and every new user had to review them all. Each has now been looked at by hand, and
-  the decisions ship with NANDTrack: 580 of them, by the shop's own product number. Your
+  the decisions ship with NANDTrack: 615 of them, by the shop's own product number. Your
   own decision always comes first, then a shipped one, then the rules, and a shipped one
   counts only while the product still has the name it was decided under. In an existing
   installation they settle what waits under To review and correct what only the rules had
