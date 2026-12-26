@@ -101,7 +101,7 @@ interpolated or modelled into a table, a card or an alert.
 The shops are **Gjirafa50** and **Foleja** (Kosovo), each with its own switch.
 For a shop that is on, the app reads its category listings for memory, graphics
 cards and drives, and keeps every product in them with the price on the listing:
-about 2,900 products in the app's five categories at Gjirafa50 and 900 at
+about 3,100 products in the app's five categories at Gjirafa50 and 950 at
 Foleja. That is the catalogue: nothing ships with the app, and you don't have to
 add anything.
 
@@ -129,12 +129,12 @@ survives only as faded, dashed context behind the real index on the dashboard
 
 | Crawl | When | What it reads | Cost |
 |---|---|---|---|
-| Gjirafa50, daily | every ~20 hours | each listing filtered to what is in stock | about 60 page loads, 3 minutes |
-| Gjirafa50, weekly | every 7 days, and the very first one | the in-stock pages, then every page | about 260 page loads, 15 minutes |
+| Gjirafa50, daily | every ~20 hours | each listing filtered to what is in stock | 60 to 90 page loads, 3 to 5 minutes |
+| Gjirafa50, weekly | every 7 days, and the very first one | the in-stock pages, then every page | about 300 page loads, 16 minutes |
 | Foleja, daily | every ~20 hours | every page; it has no in-stock filter, but each listing says | about 50 page loads, 3 minutes |
 
 Shops are crawled one after another, and pages are 2–3 seconds apart — roughly
-600 page loads a week at Gjirafa50 and 350 at Foleja. A crawl runs in
+850 page loads a week at Gjirafa50 and 350 at Foleja. A crawl runs in
 the background inside the normal polling rounds; if a round runs out of time,
 the app is closed or the network drops, the next round carries on from the page
 it stopped at. A crawl that can't finish within six hours of starting is
@@ -360,7 +360,10 @@ in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 at any shop, with its
 
 **Category views** (Desktop RAM, Laptop RAM, Graphics cards, SATA SSDs, NVMe
 SSDs) — a sortable table with the latest price, the change since the product was
-first seen, its 7-day change and its peak. Filter by name, shop, brand, capacity
+first seen, its 7-day change and its peak. *Since first seen* compares prices as the shop
+listed them, in stock or not. *7 days* follows the rule of the price index and of "Moved
+most this week": it needs a price in stock both now and a week ago, and otherwise shows a
+dash that says why when you hover over it. Filter by name, shop, brand, capacity
 and by what the names say: DDR generation for RAM, GPU chip for graphics cards,
 form factor for drives. *No longer listed* shows delisted products too, greyed
 in italic. *In stock only* hides what was out of stock at the last check: one

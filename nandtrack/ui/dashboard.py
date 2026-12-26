@@ -210,7 +210,7 @@ class Dashboard(QWidget):
             "with your first crawl: until then there is no price in the app, only the dashed "
             "curve below, which is context. The first crawl reads every "
             f"listing page: {self._first_crawls()}. After that, a daily crawl of "
-            "the in-stock pages takes about 60 page loads and 3 minutes, and a weekly one "
+            "the in-stock pages takes 60 to 90 page loads and 3 to 5 minutes, and a weekly one "
             "rereads everything to learn what is out of stock or gone. Nothing is fetched "
             "until you start; you can stop it in Settings. The dashed lines below are "
             "context, not prices here.")

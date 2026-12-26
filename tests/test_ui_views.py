@@ -128,7 +128,7 @@ class FirstRunTests(ViewTest):
         view = self.dashboard()
         self.assertFalse(view.first_run.isHidden())
         self.assertFalse(view.start_button.isHidden())
-        self.assertIn("260 page loads", view.first_run_text.text())
+        self.assertIn("300 page loads", view.first_run_text.text())
         started = []
         view.start_tracking.connect(lambda: started.append(True))
         view.start_button.click()
@@ -1014,7 +1014,7 @@ class TwoShopViewTests(ViewTest):
     def test_the_first_run_panel_gives_each_shops_cost(self) -> None:
         dash = Dashboard(self.db, self.settings)
         dash.refresh()
-        self.assertIn("Gjirafa50 about 260 page loads over 15 minutes and "
+        self.assertIn("Gjirafa50 about 300 page loads over 16 minutes and "
                       "Foleja about 50 page loads", dash.first_run_text.text())
 
     def test_the_window_names_the_shops_switched_on(self) -> None:
@@ -3509,6 +3509,47 @@ class ProductTableTests(ViewTest):
                     self.view.model.show(rows)
                     self.view.table.sortByColumn(col, order)
                     self.assertEqual([s.id for s in self.view.model.rows], right)
+
+    def test_a_dash_under_7_days_says_why(self) -> None:
+        """The same rule as "Moved most this week": in stock both now and a week ago."""
+        now = datetime.now(timezone.utc)
+        week = "in stock a week ago"
+        cases = {"both": (True, True, ""), "new": (None, True, "from a week ago"),
+                 "then": (False, True, f"wasn\u2019t {week},"),
+                 "now": (True, False, "it isn\u2019t in stock now,"),
+                 "neither": (False, False, f"wasn\u2019t {week} and isn\u2019t in stock now,"),
+                 "unknown then": ("?", True, f"wasn\u2019t known to be {week},"),
+                 "unknown now": (True, "?", "it isn\u2019t known to be in stock now,")}
+        for name, (then, at_last, _) in cases.items():
+            pid = self.product(name, "nvme_ssd", None)
+            stock = {"?": None}
+            if then is not None:
+                self.db.insert_prices([(pid, (now - timedelta(days=8)).isoformat(), 100.0,
+                                        "gjirafa50", stock.get(then, then))])
+            self.db.insert_prices([(pid, now.isoformat(), 250.0, "gjirafa50",
+                                    stock.get(at_last, at_last))])
+        self.product("no price", "nvme_ssd", None)
+        cases["no price"] = (None, None, "No shop price yet")
+        view = CategoryView(self.db, self.settings, "nvme_ssd")
+        view.refresh()
+        model, seen = view.model, set()
+        for r, stat in enumerate(model.rows):
+            said = [model.index(r, 6).data(role) for role in (Qt.DisplayRole, Qt.ToolTipRole)]
+            with self.subTest(stat.name):
+                seen.add(stat.name)
+                if stat.name == "both":
+                    self.assertEqual(said, ["+150.0%", None])
+                    continue
+                self.assertEqual(said[0], "\u2014")
+                self.assertIn(cases[stat.name][2], said[1])
+                first = model.index(r, 5)            # compares listed prices, and says so
+                self.assertEqual(first.data(), "\u2014" if stat.name in ("new", "no price")
+                                 else "+150.0%")
+                self.assertIn("in stock or not", first.data(Qt.ToolTipRole))
+        self.assertEqual(seen, set(cases))
+        for col, words in ((5, "in stock or not"), (6, "both now and a week ago")):
+            self.assertIn(words, model.headerData(col, Qt.Horizontal, Qt.ToolTipRole))
+        self.assertIsNone(model.headerData(4, Qt.Horizontal, Qt.ToolTipRole))
 
     def test_drives_show_their_real_size_and_filter_by_it(self) -> None:
         for gb in (2000, 1024, 960, 1920, 1000, 1020, 1600, 2050, 2048, 512, None):

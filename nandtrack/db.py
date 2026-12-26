@@ -1040,7 +1040,7 @@ class Database:
 
     def price_between_map(self, oldest: str, newest: str) -> dict:
         """product_id -> (the cheapest price at the latest observation in [oldest, newest],
-        whether that was in stock; one whose stock is not known was not).
+        whether that was in stock; None: not known).
 
         Used to find "the price a week ago": a product with nothing reported in
         that window has no entry, rather than borrowing a reading from another
@@ -1057,7 +1057,7 @@ class Database:
                 WHERE ts>=? AND ts<=? GROUP BY product_id, ts)
             GROUP BY pid
         """
-        return {pid: (price, bool(stock))
+        return {pid: (price, None if stock is None else bool(stock))
                 for pid, price, stock, _ in self.conn.execute(sql, (oldest, newest))}
 
     def last_ts(self) -> Optional[datetime]:

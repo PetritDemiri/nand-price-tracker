@@ -102,16 +102,21 @@ class MoversTests(TempDb):
             with self.subTest(then=then, now=now):
                 self.assertEqual([m[0].id for m in analytics.movers(self.db) if m[0].id == pid],
                                  [pid] if then and now else [])
-                self.assertAlmostEqual(self.stat(pid).week, 150.0)   # its page did say so
+                stat = self.stat(pid)                # the category tables' "7 days" as well
+                self.assertEqual(stat.week, 150.0 if then and now else None)
+                self.assertEqual((stat.week_ago, stat.week_ago_stock), (100.0, then))
+                self.assertEqual(stat.since_first, 150.0)            # as its page said
 
     def test_a_product_that_sold_out_unseen_is_not_one(self) -> None:
         pid = self.product("a")
         self.db.insert_prices([(pid, ago(8), 100.0, "gjirafa50", True),
                                (pid, ago(1), 250.0, "gjirafa50", True)])
         self.assertEqual(len(analytics.movers(self.db)), 1)
+        self.assertEqual(self.stat(pid).week, 150.0)
         crawl = self.db.start_crawl("gjirafa50", "daily", ago(0), "{}")
         self.db.end_crawl(crawl, "done", True, ago(0), "{}", [pid])
         self.assertEqual(analytics.movers(self.db), [])
+        self.assertIsNone(self.stat(pid).week)
 
     def test_the_reading_a_week_ago_is_the_one_judged(self) -> None:
         pid = self.product("a")                              # in stock before it, not at it
@@ -119,6 +124,7 @@ class MoversTests(TempDb):
                                (pid, ago(8), 100.0, "gjirafa50", False),
                                (pid, ago(1), 250.0, "gjirafa50", True)])
         self.assertEqual(analytics.movers(self.db), [])
+        self.assertIsNone(self.stat(pid).week)
 
     def test_only_real_moves_largest_first(self) -> None:
         small, big, still, unpriced = (self.product(s) for s in "abcd")

@@ -43,6 +43,11 @@ PRICE_COLUMN = 4
 STAR_WIDTH = 32                          # the whole cell takes the click, not just the star
 
 COLUMNS = ["", "Product", "Shop", "Capacity", "Now", "Since first seen", "7 days", "Peak"]
+# What the two changes compare: the tooltips of their headings.
+COMPARES = {5: "From the first price seen to the latest one, as the shop listed them, in stock "
+               "or not",
+            6: "Only for a product that was in stock both now and a week ago, as in \u201cMoved "
+               "most this week\u201d"}
 # What each column shows of a ProductStat.
 _FIELDS = ("watched", "name", "shop", "capacity_gb", "current", "since_first", "week", "peak")
 NAME_MIN_WIDTH = 180
@@ -70,6 +75,22 @@ def capacity_label(gb: int) -> str:
     """"512 GB", "1.92 TB": decimal, as drives are sold. 1,020 and 1,024 GB are one
     size in two shops' spelling, and both read 1.02 TB."""
     return f"{gb} GB" if gb < 1000 else f"{round(gb / 1000, 2):g} TB"
+
+
+def no_week(s: ProductStat) -> str:
+    """Why a product has no 7-day change, in words."""
+    if s.current is None:
+        return "No shop price yet"
+    if s.week_ago is None:
+        return "No price from a week ago to compare with"
+    why = []
+    if not s.week_ago_stock:
+        why.append(f"wasn\u2019t {'known to be ' * (s.week_ago_stock is None)}in stock a week ago")
+    if s.out_of_stock:
+        why.append("isn\u2019t in stock now")
+    elif s.week_ago_stock:
+        why.append("isn\u2019t known to be in stock now")
+    return f"No 7-day change: it {' and '.join(why)}, and only prices in stock are compared"
 
 
 @lru_cache(maxsize=32)
@@ -884,6 +905,10 @@ class ProductModel(QAbstractTableModel):
             return "Added by you"
         if col == 4 and s.out_of_stock:
             return "Out of stock at the last check - left out of \u201ccheapest available\u201d"
+        if col == 5:
+            return COMPARES[5]
+        if col == 6 and s.week is None:
+            return no_week(s)
         return None
 
     def _ink(self, s: ProductStat, col: int) -> Optional[str]:
@@ -916,6 +941,8 @@ class ProductModel(QAbstractTableModel):
     def headerData(self, section, orientation, role=Qt.DisplayRole):  # noqa: N802
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
             return COLUMNS[section]
+        if orientation == Qt.Horizontal and role == Qt.ToolTipRole:
+            return COMPARES.get(section)
         return super().headerData(section, orientation, role)
 
     def data(self, index, role=Qt.DisplayRole):

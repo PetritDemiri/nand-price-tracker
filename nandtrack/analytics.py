@@ -83,11 +83,12 @@ class ProductStat:
     first: Optional[float]           # the first price reported for it
     first_seen: Optional[datetime]
     since_first: Optional[float]     # % from the first price to the latest
-    week: Optional[float]            # % over 7 days, real price to real price
-    week_in_stock: Optional[float]   # ... if both were prices of a product in stock
+    week: Optional[float]            # % over 7 days; None unless it was in stock both times
     peak: Optional[float]            # highest and lowest price ever reported
     trough: Optional[float]
     in_stock: Optional[bool] = None  # latest real stock reading; None = never reported
+    week_ago: Optional[float] = None         # the price about a week ago, if there is one ...
+    week_ago_stock: Optional[bool] = None    # ... and whether it was in stock; None: not known
     status: str = "listed"
     shop: str = ""                   # the shop's key; "" for one you added by hand
     custom: bool = False             # you added it yourself
@@ -131,8 +132,10 @@ def product_stats(db: Database, category: Optional[str] = None,
     stats: List[ProductStat] = []
     for (pid, sku, name, kind, brand, capacity_gb, form_factor, interface, watched, status,
          shop, custom, last_ts, current, first_ts, first, in_stock, stock_ts, low, high) in rows:
-        then, was_in_stock = week_then.get(pid, (None, False))
-        week = pct(current, then)
+        then, was_in_stock = week_then.get(pid, (None, None))
+        # As in the index, only from one price in stock to another. stock_ts: a price whose
+        # stock isn't known, or that sold out since, is not in stock.
+        both = was_in_stock and in_stock and stock_ts == last_ts
         stats.append(ProductStat(
             id=pid,
             sku=sku,
@@ -148,9 +151,9 @@ def product_stats(db: Database, category: Optional[str] = None,
             first=first,
             first_seen=moment(first_ts),
             since_first=pct(current, first) if first_ts != last_ts else None,
-            week=week,
-            # stock_ts: a price whose stock isn't known, or that sold out since, is not in stock.
-            week_in_stock=week if was_in_stock and in_stock and stock_ts == last_ts else None,
+            week=pct(current, then) if both else None,
+            week_ago=then,
+            week_ago_stock=was_in_stock,
             peak=high,
             trough=low,
             in_stock=None if in_stock is None else bool(in_stock),
@@ -492,9 +495,9 @@ def movers(db: Database, limit: int = 8, products: Optional[Sequence[ProductStat
            ) -> List[Tuple[ProductStat, float]]:
     """Biggest real moves over 7 days: (stat, change %), largest first. As in the index,
     only from one price in stock to another."""
-    moved = [(stat, stat.week_in_stock)
+    moved = [(stat, stat.week)
              for stat in (product_stats(db) if products is None else products)
-             if stat.week_in_stock is not None and abs(stat.week_in_stock) >= 0.05]
+             if stat.week is not None and abs(stat.week) >= 0.05]
     moved.sort(key=lambda item: abs(item[1]), reverse=True)
     return moved[:limit]
 
