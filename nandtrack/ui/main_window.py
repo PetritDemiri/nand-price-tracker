@@ -594,10 +594,7 @@ class MainWindow(QMainWindow):
 
     def _really_quit(self) -> None:
         self._quitting = True
-        self.close()
-        app = QApplication.instance()
-        if app:
-            app.quit()
+        self.close()                                 # closeEvent ends the app
 
     def sheet(self) -> str:
         return self._sheet
@@ -621,6 +618,9 @@ class MainWindow(QMainWindow):
             timer.stop()
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        """Hide in the tray, or close for real and end the app with it. Qt is told not to
+        end when the last window closes (app.main), as a hidden one is no reason to. So a
+        real close has to: without it the app ran on unseen, collecting nothing."""
         if (not self._quitting and self.settings.minimise_to_tray
                 and QSystemTrayIcon.isSystemTrayAvailable() and self.tray.isVisible()):
             event.ignore()
@@ -632,14 +632,18 @@ class MainWindow(QMainWindow):
                     app_icon(), 4000)
             return
         try:
-            self.fetcher.shutdown()
-        except Exception:                     # noqa: BLE001
-            pass
-        if self.delete_data:
-            self._go_quiet()
-        else:
-            self.settings.save()
-        self._clock.stop()
-        self.pages.stop()                            # or it would open the database again
-        self.db.close(for_good=self.delete_data)
-        event.accept()
+            try:
+                self.fetcher.shutdown()
+            except Exception:                 # noqa: BLE001
+                pass
+            if self.delete_data:
+                self._go_quiet()
+            else:
+                self.settings.save()
+            self._clock.stop()
+            self.pages.stop()                        # or it would open the database again
+            self.db.close(for_good=self.delete_data)
+        finally:                                     # whatever went wrong, never half closed
+            self.tray.hide()                         # or Windows shows it until you point at it
+            event.accept()
+            QApplication.instance().quit()

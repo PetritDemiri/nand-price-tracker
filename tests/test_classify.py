@@ -275,6 +275,21 @@ class PlacementTests(unittest.TestCase):
 
 
 class AttributeTests(unittest.TestCase):
+    def test_a_size_right_after_a_comma(self) -> None:
+        """Shops leave the space out. The comma parts two facts, unless it is decimal."""
+        self.check("Kartelë grafike Zotac GAMING GeForce RTX 5060 Ti Twin Edge OC NVIDIA,16 GB "
+                   "GDDR7", "gpu", capacity_gb=16, model="RTX 5060 Ti", interface="GDDR7")
+        self.check("Kartelë grafike MSI GeForce RTX 5070,12GB GDDR7", "gpu", capacity_gb=12)
+        self.check("Memorie RAM Kingston DDR4,16GB,3200MHz", "ram", capacity_gb=16)
+        self.check("Memorie RAM Kingston DDR4 3200,16GB", "ram", capacity_gb=16)
+        self.check("Memorie RAM Kingston DDR5 CL36,32GB", "ram", capacity_gb=32)
+        self.check("Disk SSD Samsung 990 PRO PCIe 4.0,1TB", "nvme_ssd", capacity_gb=1000)
+        self.check('Disk SSD Samsung 870 EVO 2.5",1TB', "sata_ssd", capacity_gb=1000)
+        for name, size in (("SSD Micron 1,92 TB NVMe", 1920), ("SSD Micron (1,92TB) NVMe", 1920),
+                           ("SSD Micron 2.05 TB NVMe", 2050), ("SSD Micron,1,92TB NVMe", 1920)):
+            self.check(name, "nvme_ssd", capacity_gb=size)
+        self.check("Disk SSD Micron 1,024GB NVMe", "nvme_ssd", capacity_gb=None)   # not 24
+
     def check(self, name: str, category: str, **expected) -> None:
         got = C.attributes(name, category)
         for key, value in expected.items():

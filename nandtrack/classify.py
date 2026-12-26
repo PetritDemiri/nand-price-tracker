@@ -378,7 +378,10 @@ def _by_words(text: str, rules: Classifier) -> Classification:
 
 # -- attributes ------------------------------------------------------------
 _KIT = re.compile(r"\b(\d{1,2})\s?x\s?(\d{1,3})\s?gb?\b", re.I)
-_GB = re.compile(r"(?<![\w.,])(\d{1,5}(?:[.,]\d{1,2})?)\s?(tb|gb|g)(?![\w])", re.I)
+# "NVIDIA,16 GB" and "DDR4,16GB" say 16: the comma parts two facts. In "1,92 TB" it is a
+# decimal comma, but only after one or two digits that stand alone, unlike 5070 or 4.0.
+_GB = re.compile(r"(?:(?<![\w.,])|(?<=[^\d],)|(?<=[^\W\d]\d,)|(?<=[^\W\d]\d\d,)|(?<=\.\d,)|(?<=\d{3},))"
+                 r"(\d{1,2}[.,]\d{1,2}|\d{1,5}(?:\.\d{1,2})?)\s?(tb|gb|g)(?![\w])", re.I)
 _DDR = re.compile(r"\bddr\s?([2-5])\b", re.I)
 # The generation a speed implies when no DDR is named - 1600 DDR3, 2666/3200/3600
 # DDR4, 5600 and up DDR5 - as the rules use it. Generation only, never the form.

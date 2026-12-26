@@ -12,6 +12,7 @@ category, and the app looks the same on Windows 10 and 11. In short:
   memory.
 - **A new user has hardly anything to review**: 615 decisions made by hand come with the app.
 - **Text, tick boxes, lists and charts are easier to read**, in both themes.
+- **Closing the window really ends the app** when it isn't set to stay in the notification area.
 
 In detail:
 
@@ -20,6 +21,14 @@ In detail:
   "Since first seen" still compares prices as the shop listed them, and says so.
 - **The app says what a crawl of Gjirafa50 costs today**: 60 to 90 pages a day and about 300
   a week, as the shop lists more than it did.
+- **The X no longer leaves the app running unseen.** With "Close to the notification area
+  instead of quitting" off, or with no notification area to go to, the X closed the window
+  but the app ran on: it collected nothing, and starting it again only brought up the closed
+  window. Now it ends, as with Quit in the tray menu, and its tray icon goes at once. A crawl
+  under way is paused and carried on at the next start. With the setting on, the X still
+  only hides the window.
+- **A capacity right after a comma is read**, as in "NVIDIA,16 GB". The next crawl fills it in
+  where it was missing.
 - **Memory is placed by its part number too.** "Crucial CT32G48C40S5, 32GB DDR5" says
   neither laptop nor desktop, and was filed as desktop memory; S5 is Crucial's code for
   a SO-DIMM. Laptop, server and ECC part numbers are now known for 15 brands, each tied

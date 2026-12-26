@@ -715,6 +715,10 @@ class Crawler:
             fields["name"] = name
         if tile.url != row["url"]:
             fields["url"] = tile.url
+        if row["capacity_gb"] is None and not row["custom"]:
+            capacity = classify.specs(name, row["category"]).capacity_gb
+            if capacity:                             # an older version could not read it
+                fields["capacity_gb"] = capacity
         current = row["category"]
         # A shipped decision that no longer fits: the shop gave its number to something
         # else, or a newer version dropped it. The rules take over.

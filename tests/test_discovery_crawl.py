@@ -577,6 +577,27 @@ class DelistingTests(CrawlTest):
         self.assertEqual(self.product("203")["status"], DELISTED)
 
 
+class CapacityTests(CrawlTest):
+    def test_a_capacity_an_older_version_could_not_read_is_filled_in(self) -> None:
+        self.crawl(WEEKLY)
+        pid = {s: self.product(s)["id"] for s in ("100", "102", "200", "290", "300")}
+        review.recategorise(self.db, [pid["102"]], "ram_sodimm")            # yours: final
+        with self.db.conn as c:
+            c.execute("UPDATE products SET capacity_gb=NULL WHERE shop_id IN ('100','102','300')")
+            c.execute("UPDATE products SET capacity_gb=8 WHERE shop_id='200'")
+            c.execute("UPDATE products SET custom=1 WHERE shop_id='300'")     # typed in by you
+        before = {s: dict(self.product(s)) for s in pid}
+        self.when += timedelta(days=1)
+        self.crawl(WEEKLY)
+        after = {s: dict(self.product(s)) for s in pid}
+        self.assertEqual({s: r["capacity_gb"] for s, r in after.items()},
+                         {"100": 16, "102": 16, "200": 8, "290": None, "300": None},
+                         "only one that was missing; none for what waits for review")
+        for s in pid:
+            for column in ("category", "reviewed", "decided_by", "form_factor", "interface", "brand"):
+                self.assertEqual(after[s][column], before[s][column], (s, column))
+
+
 class SoldOutTests(CrawlTest):
     """What was in stock and a complete crawl no longer finds is out of stock - the
     stock alone: no price, no absence, nothing in the index."""
