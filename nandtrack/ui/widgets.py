@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
 import math
 from functools import lru_cache
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple, Union
 
-from PySide6.QtCore import Property, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPalette,
+from PySide6.QtCore import (Property, QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize,
+                            Qt, QTimer, QUrl, QVariantAnimation, Signal)
+from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QGuiApplication, QPainter, QPainterPath, QPalette,
                            QPen, QPixmap, QPolygonF)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFrame, QGroupBox,
@@ -251,11 +253,107 @@ def ask_number(parent: QWidget, title: str, text: str, value: float, least: floa
     return dialog.doubleValue(), accepted
 
 
+def animations_on() -> bool:
+    """Whether Windows shows animations, asked anew each time: the switch is "Show animations
+    in Windows" in its settings, or one of the effects for drop-downs in its older ones."""
+    if QGuiApplication.platformName() != "windows":
+        return False
+    ask, on = ctypes.windll.user32.SystemParametersInfoW, ctypes.c_int(0)
+    return all(ask(what, 0, ctypes.byref(on), 0) and on.value
+               for what in (0x103E, 0x1042, 0x1004))    # all effects, animations, drop-downs
+
+
+class _Opening(QObject):
+    """A drop-down's list fades in and slides into its place, away from its box. The list is
+    the real one all the while, so what is clicked, typed or scrolled reaches it from the
+    start. (Qt's own slide shows a picture first, see use_own_style.)"""
+
+    LASTS, FADES, WAY = 150, 75, 10                 # ms, ms, pixels
+    # 255 of 255 for Windows. At 1 Qt makes it a window that can't be see-through, which
+    # Windows wants painted again: in the middle of the slide, for nothing.
+    WHOLE = 0.999
+
+    def __init__(self, box: QComboBox) -> None:
+        super().__init__(box)
+        self._box, self._list = box, box.view().window()
+        self._place = self._from = QPoint()
+        self._still: Optional[QPoint] = None        # the mouse, until it moves
+        self._painted = True
+        self._clock = QVariantAnimation(self)
+        self._clock.setStartValue(0.0)
+        self._clock.setEndValue(1.0)
+        self._clock.setDuration(self.LASTS)
+        self._clock.valueChanged.connect(self._draw)
+        self._start = QTimer(self)
+        self._start.setSingleShot(True)
+        self._start.timeout.connect(self._begin)
+        self._list.installEventFilter(self)
+        box.view().viewport().installEventFilter(self)
+
+    def before(self) -> None:
+        """Out of sight before Windows has it at all."""
+        self._list.setWindowOpacity(0.0)
+
+    def after(self) -> None:
+        """Qt has put it in its place."""
+        self._place = self._list.pos()
+        above = self._list.geometry().center().y() < self._box.mapToGlobal(
+            self._box.rect().center()).y()
+        self._from = self._place + QPoint(0, self.WAY if above else -self.WAY)
+        self._still, self._painted = QCursor.pos(), False
+        self._list.move(self._from)
+        self._start.start(100)                      # painted or not: never leave it unseen
+
+    def at_once(self) -> None:
+        self._still = None
+        self._list.setWindowOpacity(1.0)
+
+    def running(self) -> bool:
+        return self._start.isActive() or self._clock.state() != QVariantAnimation.Stopped
+
+    def _begin(self) -> None:
+        if self._list.isVisible():
+            self._clock.start()
+
+    def _draw(self, gone: float) -> None:
+        slid = QEasingCurve(QEasingCurve.OutCubic).valueForProgress(gone)
+        self._list.move(self._from + QPoint(0, round((self._place - self._from).y() * slid)))
+        self._list.setWindowOpacity(min(gone * self.LASTS / self.FADES, 1.0) * self.WHOLE)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        kind = event.type()
+        if kind == QEvent.Hide and watched is self._list:
+            self._start.stop()                      # closed, in whatever way
+            self._clock.stop()
+            self._still = None
+        elif kind == QEvent.Paint and not self._painted:
+            self._painted = True
+            self._start.start(0)                    # once it is on its way to the screen
+        elif kind in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
+            return self._not_meant(kind, event)
+        return False
+
+    def _not_meant(self, kind, event) -> bool:
+        """The list moves under the mouse, and lies over the edge of its box at first. A mouse
+        at rest picks nothing there, and on the box it does what it does on the box."""
+        at = event.globalPosition().toPoint()
+        if kind == QEvent.MouseMove and self._still is not None and (
+                at - self._still).manhattanLength() <= 2:        # rounded, at 150 %
+            return True
+        self._still = None
+        if not (self.running() and self._box.rect().contains(self._box.mapFromGlobal(at))):
+            return False
+        if kind == QEvent.MouseButtonPress:
+            self._box.hidePopup()
+        return True
+
+
 class DropDown(QComboBox):
     """Every drop-down in the app. Its list shows up to 20 entries, fewer where the screen
     is too low, and has a scroll bar when there are more. As wide as its longest entry and
     the arrow need, also when a crawl brings a longer one. The wheel scrolls its list while
-    that is open, and otherwise the page, as on a NumberBox."""
+    that is open, and otherwise the page, as on a NumberBox. The list opens as _Opening says,
+    at once where Windows' animations are off, and always closes at once."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -265,12 +363,23 @@ class DropDown(QComboBox):
         # entry makes it, before the page has its stylesheet, and Fusion's lists have none.
         self.view().setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         without_shadow(self.view().window())
+        self._opening = _Opening(self)
         for changed in (self.model().rowsInserted, self.model().rowsRemoved,
                         self.model().modelReset):
             changed.connect(self._on_entries)
 
     def wheelEvent(self, event) -> None:  # noqa: N802
         event.ignore()
+
+    def showPopup(self) -> None:  # noqa: N802
+        opens, moving = not self.view().window().isVisible(), animations_on()
+        if opens and moving:
+            self._opening.before()
+        elif opens:
+            self._opening.at_once()
+        super().showPopup()
+        if opens and moving:
+            self._opening.after()
 
     def _on_entries(self, *_which) -> None:
         self.updateGeometry()

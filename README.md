@@ -550,7 +550,8 @@ style on 10 and 11; NANDTrack always runs on Qt's own (Fusion) and gives every k
 control its look in `theme.py`. `tests/test_look.py` fails for a control that takes a
 colour from Windows, or a new kind without rules. Qt's sliding pop-ups are off, and
 drop-downs are the `DropDown` in `widgets.py`: up to 20 entries, then a scroll bar, and as
-wide as its longest entry needs. Tick boxes are its `TickBox` and `TickGroup`, which draw
+wide as its longest entry needs. Its list fades in and slides 10 pixels into place, unless
+Windows' animations are off, and `tests/test_dropdown.py` says how. Tick boxes are its `TickBox` and `TickGroup`, which draw
 their tick from the svg's lines: as a stylesheet's `image`, Qt blurs it at 125 and 150%.
 Number boxes are its `NumberBox`: like a closed drop-down, it lets the mouse wheel through to
 the page.

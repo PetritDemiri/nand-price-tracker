@@ -426,8 +426,8 @@ class ControlTests(LookTest):
 
 
 class PopupTests(LookTest):
-    """Lists, menus and tooltips are there at once and whole. What is on the screen frame by
-    frame can't be seen here: these check what made them slide, vanish and jump."""
+    """Qt's own effects stay off: they made lists vanish and jump. How a drop-down opens
+    instead is in test_dropdown; here, as with Windows' animations off, it is there at once."""
 
     EFFECTS = (Qt.UI_General, Qt.UI_AnimateMenu, Qt.UI_FadeMenu, Qt.UI_AnimateCombo,
                Qt.UI_AnimateTooltip) if QApplication is not None else ()

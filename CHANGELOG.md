@@ -19,6 +19,10 @@
   its pattern. The charts on the category pages are as before.
 - **That chart draws faster** in nearly every view, in about half the time with "Real prices"
   and both shops switched on.
+- **Drop-down lists open smoothly**: they fade in and slide a little way out of their box,
+  upwards where they open upwards, in 0.15 seconds. Clicks, keys and the mouse wheel work from
+  the first moment, and closing is instant as before. With "Show animations in Windows" off,
+  they open at once.
 
 ## v2.7.0
 

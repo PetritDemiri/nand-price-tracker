@@ -98,9 +98,10 @@ NUM_FONT = ", ".join(f'"{family}"' for family in NUM_FAMILIES) + ", monospace"
 
 
 def use_own_style(app: QApplication) -> None:
-    """The same look on every Windows, and pop-ups that are simply there. Qt slides them
+    """The same look on every Windows, and pop-ups without Qt's own effects. It slides them
     open in a picture of their own for 0.15 s and puts the real one in its place after:
-    for a frame or two there was neither, and a list came back lower than it had been."""
+    for a frame or two there was neither, and a list came back lower than it had been.
+    A DropDown moves its real list instead; menus and tooltips are simply there."""
     app.setStyle(STYLE)
     app.setEffectEnabled(Qt.UI_General, False)       # lists, menus and tooltips alike
 
