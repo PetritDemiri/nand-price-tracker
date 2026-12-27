@@ -17,7 +17,7 @@ import sys
 import threading
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication
 
 from . import APP_NAME, ORG_NAME, VERSION
 from .config import Settings
@@ -25,6 +25,7 @@ from .db import Database
 from .paths import data_dir
 from .single import SingleInstance
 from .ui.delete_data import delete_everything
+from .ui.dialogs import MessageBox
 from .ui.icon import app_icon
 from .ui.main_window import MainWindow
 from .ui.theme import use_own_style
@@ -94,7 +95,7 @@ def main() -> int:
         log.warning("another copy has this data folder but does not answer")
     if verdict != "run":
         if verdict == "stuck":
-            QMessageBox.warning(None, APP_NAME, (
+            MessageBox.warning(None, APP_NAME, (
                 f"{APP_NAME} is already running on this data folder but is not answering.\n\n"
                 "Quit it from its notification-area icon, or end it in Task Manager, and "
                 f"start it again.\n\n{single.path}"))
@@ -103,7 +104,7 @@ def main() -> int:
         return _run(app, single, at_logon)
     except Exception as exc:                  # noqa: BLE001
         log.critical("NANDTrack could not start", exc_info=True)
-        QMessageBox.critical(None, APP_NAME, (
+        MessageBox.critical(None, APP_NAME, (
             f"{APP_NAME} could not start, so it is not collecting prices.\n\n{exc}\n\n"
             "The details are in nandtrack.log, in the data folder:\n" f"{folder}"))
         return 1
@@ -134,7 +135,7 @@ def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
         db = Database()                       # also migrates older databases in place
     except Exception as exc:                  # noqa: BLE001
         log.critical("the price database could not be opened", exc_info=True)
-        QMessageBox.critical(None, APP_NAME,
+        MessageBox.critical(None, APP_NAME,
                              f"The price database could not be opened.\n\n{exc}")
         return 1
 

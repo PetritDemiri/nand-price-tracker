@@ -23,6 +23,7 @@ from ..catalog import CATEGORIES
 from ..paths import exports_dir
 from .add_product import AddProductDialog
 from .charts import SERIES_COLOURS, PriceChart, Series
+from .dialogs import MessageBox
 from .focus import Cells
 from .names import Label
 from .theme import change_colour, palette
@@ -727,7 +728,7 @@ class CategoryView(QWidget):
         stat = next((s for s in self._stats if s.id == ids[0]), None)
         if not stat:
             return
-        answer = QMessageBox.question(
+        answer = MessageBox.question(
             self, "Remove this product?",
             f"{stat.name} and its whole price history will be deleted.\n\n"
             "Products that shipped with the app cannot be removed, only ones you added.")
@@ -745,7 +746,7 @@ class CategoryView(QWidget):
         if not stat:
             return
         if not stat.current:
-            QMessageBox.information(
+            MessageBox.information(
                 self, "No shop prices yet",
                 f"{stat.name} has no price from a shop yet, and an alert measures "
                 "from one. Set it once a price arrives.")
@@ -781,7 +782,7 @@ class CategoryView(QWidget):
                                  f"price_{self.settings.currency}", "stock"])
                 writer.writerows(self.db.export_rows(ids))
         except OSError as exc:
-            QMessageBox.warning(self, "Export failed", f"That file could not be written.\n\n{exc}")
+            MessageBox.warning(self, "Export failed", f"That file could not be written.\n\n{exc}")
             return
         self.alert_created.emit(f"Saved {len(ids)} product(s) to {path}")
 
@@ -794,7 +795,7 @@ class CategoryView(QWidget):
         if self.chart.save_png(path):
             self.alert_created.emit(f"Chart saved to {path}")
         else:
-            QMessageBox.warning(self, "Save failed", "The chart image could not be written.")
+            MessageBox.warning(self, "Save failed", "The chart image could not be written.")
 
     # -- theming ----------------------------------------------------------
     def apply_theme(self, theme: str) -> None:

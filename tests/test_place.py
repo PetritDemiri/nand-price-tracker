@@ -14,6 +14,7 @@ from tests.test_ui_views import WindowTest
 
 try:
     from PySide6.QtCore import QPoint, QRect, QSize, Qt
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QPushButton, QScrollArea,
                                    QWidget)
     from nandtrack.ui.place import SMALLEST, WANTED, fit, room, smallest
@@ -201,6 +202,62 @@ class WindowFitTests(WindowTest):
                 self.on(screen(1920, 1080, 1.0))
                 main.restore()
                 self.assertEqual(main.geometry(), fit(*self.told[:2], WANTED))
+
+    def test_scaling_windows_tells_it_of_only_as_it_shows(self) -> None:
+        """Its title bar grew after it was fitted, and the status line went behind the taskbar."""
+        for title, shrunk in ((20, 0), (TITLE, 13)):   # an old title bar; a size of Windows' own
+            main = self.window()
+            main.hide()
+            free, _, scale = screen(1920, 1080, 1.75)
+            self.on((free, title, scale))
+            main.restore()
+            self.told = self.told[0], TITLE, scale
+            self.assertEqual(sum(outside(main.geometry(), self.told[0])) > 0, title != TITLE)
+            main.setMinimumSize(100, 100)
+            main.resize(main.width() - shrunk, main.height())
+            self.patch.stop()
+            told = self.told
+            self.patch = mock.patch.object(type(main), "_room", lambda _window: told)
+            self.patch.start()
+            self.whole(main)
+            self.assertEqual(main.geometry(), fit(*self.told[:2], WANTED))
+            main.hide()
+            self.on(screen(1920, 1080, 1.0))         # and that is not taken for your choice
+            main.restore()
+            self.assertEqual(main.geometry(), fit(*self.told[:2], WANTED))
+            main.close()
+
+    def test_a_size_you_give_it_as_it_opens_stays(self) -> None:
+        main = self.window()
+        for _ in range(2):                           # opened, then back from the tray
+            main.resize(1200, 700)
+            QTest.qWait(400)
+            self.assertEqual(main.size(), QSize(1200, 700))
+            main.hide()
+            main.restore()
+
+    def test_the_status_line_has_all_the_room_there_is(self) -> None:
+        """Only as wide as its text, it cut it off once other scaling made the text wider."""
+        main = self.window()
+        self.settle()
+        text, check = main.status_text, main.flash_text
+        self.assertGreater(text.width(), text.sizeHint().width() + 300)
+        main.flash("Saved")
+        self.settle()
+        self.assertEqual(check.width(), check.sizeHint().width())
+        self.assertLessEqual(text.geometry().right(), check.geometry().left())
+
+    def test_the_dashboard_never_scrolls_sideways_for_a_few_pixels(self) -> None:
+        """At 150 % the two panels side by side needed 9 pixels more than there were."""
+        main = self.window()
+        main.setMinimumSize(100, 100)
+        area, seen = main.dashboard.scroll, set()
+        for width in range(1090, 1364, 7):
+            main.resize(width, 650)
+            self.settle()
+            self.assertEqual(area.horizontalScrollBar().maximum(), 0, width)
+            seen.add(main.dashboard.middle.direction())
+        self.assertEqual(len(seen), 2)               # both ways were tried
 
     def test_your_own_size_and_place_come_back(self) -> None:
         main = self.window()

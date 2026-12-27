@@ -18,11 +18,11 @@ from typing import Callable, List, Optional, Tuple
 
 from PySide6.QtCore import QEventLoop, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, logsetup, paths, scrape, wipe
+from .dialogs import FittingDialog, MessageBox
 from .focus import focus_by_tab
 
 log = logging.getLogger("nandtrack.delete")
@@ -90,19 +90,16 @@ def breakable(text: str) -> str:
     return text.replace("\\", "\\\u200b").replace("-", "\u2011")
 
 
-class DeleteDataDialog(QDialog):
+class DeleteDataDialog(FittingDialog):
     """Accepted only by its delete button, which needs the word typed out."""
 
     def __init__(self, db, folder: Path, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, 600, (22, 18, 22, 18), 10)
         self.db, self.folder = db, Path(folder)
         found = wipe.losses(db, self.folder)
         self.setWindowTitle("Delete all data")
-        self.setFixedWidth(600)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(10)
+        layout = self.page
 
         title = QLabel(f"Delete everything {APP_NAME} has collected?")
         title.setObjectName("Heading")
@@ -137,6 +134,7 @@ class DeleteDataDialog(QDialog):
             f"{breakable(str(self.folder))}", "CardFoot")
         layout.addWidget(self.stays)
 
+        layout = self.foot                        # always in sight, with all there is to press
         line = QFrame()
         line.setObjectName("Rule")
         line.setFixedHeight(1)
@@ -180,7 +178,7 @@ class DeleteDataDialog(QDialog):
 
         focus_by_tab(self)
         self.word.setFocus()
-        self._fit()
+        self.fit()
 
     @staticmethod
     def _text(text: str, name: str = "") -> QLabel:
@@ -190,13 +188,6 @@ class DeleteDataDialog(QDialog):
         if name:
             label.setObjectName(name)
         return label
-
-    def _fit(self) -> None:
-        """As high as its wrapped lines need, at its one width."""
-        self.ensurePolished()
-        layout = self.layout()
-        layout.activate()
-        self.setFixedHeight(layout.totalHeightForWidth(self.width()))
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() in (Qt.Key_Return, Qt.Key_Enter):
@@ -229,7 +220,7 @@ class DeleteDataDialog(QDialog):
         self.backup_note.setObjectName("Warning" if wrong else "CardFoot")
         self.backup_note.style().unpolish(self.backup_note)
         self.backup_note.style().polish(self.backup_note)
-        self._fit()
+        self.fit()
 
 
 # -- once the window has closed ----------------------------------------------------
@@ -253,7 +244,7 @@ def _wait_for(thread, sheet: str) -> bool:
 
 
 def _say(sheet: str, icon, title: str, text: str) -> None:
-    box = QMessageBox(icon, APP_NAME, title)
+    box = MessageBox(icon, APP_NAME, title)
     box.setInformativeText(text)
     box.setTextFormat(Qt.PlainText)
     box.setTextInteractionFlags(Qt.TextSelectableByMouse)      # to copy a path

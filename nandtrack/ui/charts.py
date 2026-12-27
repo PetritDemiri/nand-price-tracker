@@ -38,7 +38,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, QSizeF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPixmap
-from PySide6.QtWidgets import QLabel, QMenu, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGraphicsView, QLabel, QMenu, QToolTip, QVBoxLayout, QWidget
 
 from ..market import BASELINE_DATE
 from .names import Label, shorten
@@ -311,6 +311,9 @@ class PriceChart(QWidget):
         self.plot.getPlotItem().hideButtons()
         self._menu: Optional[QMenu] = None
         self.plot.setFocusPolicy(Qt.NoFocus)         # it has no use for keys
+        # pyqtgraph keeps a picture of the one-coloured background. At 125 and 175 % it can be
+        # a pixel wider than what Qt paints of it: a white line down the chart's right edge.
+        self.plot.setCacheMode(QGraphicsView.CacheNone)
         self.plot.showGrid(x=True, y=True, alpha=0.18)
         self.plot.setMouseEnabled(x=True, y=True)
         self.plot.getPlotItem().setClipToView(True)

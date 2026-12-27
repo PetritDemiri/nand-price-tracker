@@ -179,7 +179,7 @@ class ControlTests(LookTest):
         drawn_by_windows = {"QFileDialog", "QSystemTrayIcon"}
         plain = {"QWidget", "QFrame", "QMainWindow", "QStackedWidget", "QAbstractScrollArea",
                  "QSizePolicy", "QTableWidgetItem", "QLayout", "QLayoutItem", "QApplication",
-                 "QButtonGroup", "QStyle", "QStyledItemDelegate",
+                 "QButtonGroup", "QStyle", "QStyledItemDelegate", "QGraphicsView",
                  "QAbstractItemView", "QAbstractButton", "QAbstractSpinBox"}
         used = set()
         for path in [*(ROOT / "nandtrack" / "ui").glob("*.py"), ROOT / "nandtrack" / "app.py"]:
@@ -493,6 +493,44 @@ class PopupTests(LookTest):
                              cwd=str(ROOT), env={**os.environ, "QT_QPA_PLATFORM": "windows"},
                              timeout=30)
         self.assertEqual(out.stdout.strip(), "[False, False, True]", out.stderr[-1500:])
+
+    def test_no_light_line_at_the_charts_edge_at_any_scaling(self) -> None:
+        code = """if True:
+            import os
+            import tests
+            from PySide6.QtCore import QPoint
+            from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+            from nandtrack.ui.charts import PriceChart
+            from nandtrack.ui.theme import palette, stylesheet, use_own_style
+            app = QApplication([])
+            use_own_style(app)
+            for off in range(4):
+                for width in range(500, 504):
+                    page = QWidget()
+                    page.setObjectName("Panel")
+                    page.setStyleSheet(stylesheet("dark"))
+                    box = QVBoxLayout(page)
+                    box.setContentsMargins(11 + off, 11, 11, 11)
+                    chart = PriceChart("dark")
+                    box.addWidget(chart)
+                    page.resize(width, 200)
+                    page.show()
+                    app.processEvents()
+                    image, plot = page.grab().toImage(), chart.plot
+                    scale, corner = image.devicePixelRatio(), plot.mapTo(page, QPoint())
+                    right = (corner.x() + plot.width()) * scale
+                    for x in range(int(right) - 3, int(right) + 3):
+                        light = image.pixelColor(x, int((corner.y() + 4) * scale)).lightness()
+                        if light > 100:
+                            print("light at", off, width, x, light)
+            print("looked")
+            """
+        for scale in ("1.25", "1.5", "1.75"):
+            with self.subTest(scale=scale):
+                out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                                     cwd=str(ROOT), env={**os.environ, "QT_SCALE_FACTOR": scale},
+                                     timeout=60)
+                self.assertEqual(out.stdout.split("\n")[:-1], ["looked"], out.stderr[-1500:])
 
     def test_a_long_list_has_a_scroll_bar_you_can_see(self) -> None:
         use_own_style(self.app)

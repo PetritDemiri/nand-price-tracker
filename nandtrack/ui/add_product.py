@@ -12,14 +12,13 @@ import unicodedata
 from typing import Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox,
-                               QFormLayout, QLabel, QLineEdit,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QWidget
 
 from .. import scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..db import Database
 from ..sources import write_rule
+from .dialogs import FittingDialog
 from .focus import focus_by_tab
 from .widgets import DropDown, NumberBox, TickBox, TickGroup
 
@@ -31,21 +30,18 @@ def slugify(*parts: str) -> str:
     return text[:60] or "product"
 
 
-class AddProductDialog(QDialog):
+class AddProductDialog(FittingDialog):
     """Returns a product id through `created_id` once accepted."""
 
     def __init__(self, db: Database, settings, category: Optional[str] = None,
                  parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, 480, (11, 11, 11, 11), 12, resizable=True)
         self.db = db
         self.settings = settings
         self.created_id: Optional[int] = None
 
         self.setWindowTitle("Add a product")
-        self.setMinimumWidth(480)
-
-        layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        layout = self.page
 
         form = QFormLayout()
         form.setSpacing(9)
@@ -124,8 +120,9 @@ class AddProductDialog(QDialog):
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         self._ok = buttons.button(QDialogButtonBox.Ok)
-        layout.addWidget(buttons)
+        self.foot.addWidget(buttons)
         focus_by_tab(self)
+        self.name.setFocus()
 
         self._update_preview()
 

@@ -20,6 +20,7 @@ from .. import discovery, marketdata, scrape
 from ..config import CURRENCIES, FIRST_SHOP, INDEX_URL, is_web_address
 from ..paths import data_dir, sources_path
 from ..sources import HttpSource
+from .dialogs import MessageBox
 from .theme import palette
 from .widgets import DropDown, NumberBox, TickBox
 
@@ -536,7 +537,7 @@ class SettingsView(QWidget):
     def _create_sources(self) -> None:
         path = sources_path()
         if path.exists():
-            answer = QMessageBox.question(
+            answer = MessageBox.question(
                 self, "Replace sources.json?",
                 "A sources.json already exists. Replace it with the starter template?")
             if answer != QMessageBox.Yes:
@@ -544,7 +545,7 @@ class SettingsView(QWidget):
         try:
             path.write_text(json.dumps(SOURCES_TEMPLATE, indent=2), encoding="utf-8")
         except OSError as exc:
-            QMessageBox.warning(self, "Could not write the file", str(exc))
+            MessageBox.warning(self, "Could not write the file", str(exc))
             return
         self._refresh_source_status()
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))

@@ -24,11 +24,17 @@ In detail:
   it checks again, as the screen or its scaling may have changed, and keeps the size you gave
   it where that fits. On a very small screen the pages and the sidebar scroll, and the
   status line stays in sight.
+- **Every other window fits too.** At 175% scaling on a 1920x1080 screen, Add product was
+  higher than the screen and its buttons lay behind the taskbar. Now what doesn't fit scrolls
+  and the buttons stay in sight, there, in Delete all data and in every message. A long
+  product name no longer makes the alert question wider than the screen.
 - **The mouse wheel never changes a drop-down or a number box.** Turned over one in Settings,
   it changed and saved it, theme and currency included, and the page stopped there. Now the
   page scrolls on. An open list still scrolls, and the arrow keys, typing and the small
   arrows work as before.
-- **No gaps in the top corners** of the table under "Moved most this week".
+- **No gaps in the top corners** of the table under "Moved most this week", no white line at
+  the right edge of a chart at 125% and 175% scaling, and no sideways scroll bar on the
+  dashboard for the sake of a few pixels at 150%.
 - **"7 days" in the category tables counts only what was in stock too**, both now and a week
   ago, like "Moved most this week". Otherwise it shows a dash, and hovering over it says why.
   "Since first seen" still compares prices as the shop listed them, and says so.

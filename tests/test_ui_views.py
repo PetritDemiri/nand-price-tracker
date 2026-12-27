@@ -4345,7 +4345,7 @@ class StartFailureTests(ViewTest):
         one = mock.Mock(**{"start.return_value": "run"})
         with mock.patch.object(start, "SingleInstance", return_value=one), \
              mock.patch.object(start, "_run", side_effect=RuntimeError("boom")), \
-             mock.patch.object(start.QMessageBox, "critical") as box, \
+             mock.patch.object(start.MessageBox, "critical") as box, \
              mock.patch.object(sys, "argv", ["run.py", "--minimised"]), \
              self.assertLogs("nandtrack.app", "INFO") as said:
             self.assertEqual(start.main(), 1)

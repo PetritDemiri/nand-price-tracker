@@ -358,7 +358,7 @@ class DialogTests(WipeTest):
         from nandtrack.ui.theme import stylesheet
         dialog = DeleteDataDialog(self.db, self.folder)
         dialog.setStyleSheet(stylesheet(theme))
-        dialog._fit()
+        dialog.fit()
         dialog.show()
         self.addCleanup(dialog.deleteLater)
         self.app.processEvents()

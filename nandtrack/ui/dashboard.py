@@ -14,7 +14,7 @@ from typing import Dict, List
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QFileDialog, QFrame, QGridLayout,
-                               QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
+                               QHBoxLayout, QHeaderView, QLabel, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import analytics, marketdata, scrape
@@ -22,6 +22,7 @@ from ..paths import exports_dir
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..market import LAST_REPORTED, MODEL_OF
 from .charts import PriceChart, Series
+from .dialogs import MessageBox
 from .names import Label, shorten
 from .theme import change_colour, palette
 from .widgets import (DOT_ROLE, CategoryCard, DottedNames, NoteLabel, StatBlock, ToggleButton,
@@ -98,7 +99,8 @@ class Dashboard(QWidget):
         self.middle.setSpacing(GAP)
         self.index_panel = self._build_index_panel()
         self.middle.addWidget(self.index_panel, 3)
-        self.middle.addWidget(self._build_movers_panel(), 2)
+        self.movers_panel = self._build_movers_panel()
+        self.middle.addWidget(self.movers_panel, 2)
         root.addLayout(self.middle, 1)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -110,7 +112,8 @@ class Dashboard(QWidget):
         while the page is settled: at its first size its text has no font yet, and
         seems to need less room than it does."""
         room = self.width() - 2 * MARGIN - SCROLL_BAR
-        narrow = (self.index_panel.minimumSizeHint().width() + GAP + MOVERS_MIN_WIDTH) > room
+        movers = max(MOVERS_MIN_WIDTH, self.movers_panel.minimumSizeHint().width())
+        narrow = self.index_panel.minimumSizeHint().width() + GAP + movers > room
         self.middle.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
         for card in self._cards.values():
             card.set_compact(narrow)
@@ -450,7 +453,7 @@ class Dashboard(QWidget):
                 writer.writerow(["category", "index", "timestamp_utc", "value_100_at_first_crawl"])
                 writer.writerows(rows)
         except OSError as exc:
-            QMessageBox.warning(self, "Export failed", f"That file could not be written.\n\n{exc}")
+            MessageBox.warning(self, "Export failed", f"That file could not be written.\n\n{exc}")
             return
         self.saved.emit(f"Saved the price index ({len(rows)} values) to {path}")
 
@@ -463,7 +466,7 @@ class Dashboard(QWidget):
         if self.chart.save_png(path):
             self.saved.emit(f"Chart saved to {path}")
         else:
-            QMessageBox.warning(self, "Save failed", "The chart image could not be written.")
+            MessageBox.warning(self, "Save failed", "The chart image could not be written.")
 
     @staticmethod
     def _shop_line(stat, shop: str) -> str:

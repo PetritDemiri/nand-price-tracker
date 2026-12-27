@@ -9,7 +9,7 @@ from typing import Dict, List, Optional
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout,
-                               QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
+                               QLabel, QMainWindow, QMenu, QPushButton,
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout,
                                QWidget)
 
@@ -23,6 +23,7 @@ from .banner import NoticeBar, OfflineBanner, moment
 from .category import CategoryView
 from .dashboard import Dashboard
 from .delete_data import DeleteDataDialog, link_refused
+from .dialogs import MessageBox
 from .focus import FocusRing, focus_by_tab
 from .icon import app_icon
 from .pages import NavButton, Pages
@@ -255,8 +256,9 @@ class MainWindow(QMainWindow):
         self.status_text = ElidedLabel()
         self.status_text.setObjectName("StatusText")
         layout.addWidget(self.status_dot)
-        layout.addWidget(self.status_text)
-        layout.addStretch(1)
+        # All the room there is: Qt does not measure it again when the scaling changes, and
+        # one only as wide as it was before cut its own text off.
+        layout.addWidget(self.status_text, 1)
 
         self.flash_text = ElidedLabel()
         self.flash_text.setObjectName("StatusText")
@@ -423,7 +425,10 @@ class MainWindow(QMainWindow):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         if not event.spontaneous():              # opened, or back from the tray
+            was = self._fitted[2] if self._fitted else None
             self._fit_to_screen()
+            for after in (0, 250):
+                QTimer.singleShot(after, self, lambda: self._settle(was))
         self.pages.back_in_sight()
         self._watch_from_afar()
 
@@ -633,6 +638,15 @@ class MainWindow(QMainWindow):
         if self.isVisible() and self._at_its_own_size() and self._fitted != self._room():
             self._fit_to_screen()
 
+    def _settle(self, was: Optional[float]) -> None:
+        """Once it shows. Windows tells a hidden window of new scaling only then: its title
+        bar grew after it was fitted, and pushed the status line behind the taskbar. `was`:
+        the scaling before. With the same, a new size by now is one you gave it."""
+        now = self._room()
+        resized = was not in (None, now[2]) and self.size() != self._given
+        if self.isVisible() and self._at_its_own_size() and (resized or self._fitted != now):
+            self._fit_to_screen()
+
     def _keep_size(self) -> None:
         """Remember the size you gave it. Not one that Windows gave it for new scaling."""
         if (self._fitted is not None and self._at_its_own_size() and self.size() != self._given
@@ -669,7 +683,7 @@ class MainWindow(QMainWindow):
         folder = data_dir()
         why = link_refused(folder)
         if why:
-            QMessageBox.warning(self.settings_view, "Nothing was deleted", why)
+            MessageBox.warning(self.settings_view, "Nothing was deleted", why)
             return
         if DeleteDataDialog(self.db, folder, self.settings_view).exec() == QDialog.Accepted:
             self.delete_data = True

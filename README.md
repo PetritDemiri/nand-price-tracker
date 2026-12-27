@@ -525,6 +525,7 @@ nandtrack/
     main_window.py      shell, navigation, status strip, tray
     pages.py            when a page is made, laid out and shown; the others in advance
     place.py            where the window goes: whole on its screen, at any size and scaling
+    dialogs.py          the windows over it: never higher than the screen, the buttons in sight
     banner.py           the strips shown without a connection, and to say something once
 ```
 

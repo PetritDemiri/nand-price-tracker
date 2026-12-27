@@ -227,6 +227,9 @@ class _WheelGoesPast(QObject):
         return True
 
 
+ASK_WIDTH = 600
+
+
 def ask_number(parent: QWidget, title: str, text: str, value: float, least: float, most: float,
                decimals: int) -> Tuple[float, bool]:
     """QInputDialog.getDouble, with a number box the wheel leaves alone."""
@@ -234,6 +237,9 @@ def ask_number(parent: QWidget, title: str, text: str, value: float, least: floa
     dialog.setInputMode(QInputDialog.DoubleInput)
     dialog.setWindowTitle(title)
     dialog.setLabelText(text)
+    if dialog.sizeHint().width() > ASK_WIDTH:       # a long name: it could pass the screen
+        dialog.findChild(QLabel).setWordWrap(True)
+        dialog.setFixedWidth(ASK_WIDTH)
     dialog.setDoubleDecimals(decimals)
     dialog.setDoubleRange(least, most)
     dialog.setDoubleValue(value)
