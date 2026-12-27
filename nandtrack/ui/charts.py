@@ -38,7 +38,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, QSizeF, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPixmap, QRegion
+from PySide6.QtGui import (QColor, QFontMetricsF, QPainter, QPen, QPixmap, QPolygonF,
+                           QRegion, QTransform)
 from PySide6.QtWidgets import (QGraphicsView, QLabel, QMenu, QSizePolicy, QVBoxLayout,
                                QWidget)
 
@@ -66,6 +67,7 @@ READOUT_REACH_SECONDS = 3 * 86400
 MONTH_REACH_SECONDS = 16 * 86400
 # Draw a marker on every real price while there are few enough to see.
 MARKER_LIMIT = 250
+SHOP_DOTS = 45                    # ... on a shop's line: closer together they hide its pattern
 # Most lines in the readout: five categories, each with two shops' own lines.
 READOUT_LINES = 15
 # A name in the readout, in letters, beside its shop: never more, or the box would
@@ -347,6 +349,102 @@ class _Plot(pg.PlotWidget):
         super().mouseDoubleClickEvent(event)
 
 
+def _fewer(xs: List[float], ys: List[float], share: float = 0.001
+           ) -> Tuple[List[float], List[float]]:
+    """The same line of fewer points: none of those left out is further from it than this
+    share of its height. The modelled curve has one for each day and hardly ever turns."""
+    if len(xs) < 3:
+        return xs, ys
+    near = share * (max(ys) - min(ys))
+    keep, low, high = [0], -math.inf, math.inf        # the slopes that pass all since the last
+    for i in range(1, len(xs)):
+        across, up = xs[i] - xs[keep[-1]], ys[i] - ys[keep[-1]]
+        if across and not low <= up / across <= high:
+            keep.append(i - 1)
+            across, up, low, high = xs[i] - xs[i - 1], ys[i] - ys[i - 1], -math.inf, math.inf
+        if across:
+            low, high = max(low, (up - near) / across), min(high, (up + near) / across)
+        else:                                         # straight up
+            keep.append(i)
+    keep = list(dict.fromkeys(keep + [len(xs) - 1]))
+    return [xs[i] for i in keep], [ys[i] for i in keep]
+
+
+class _Line(pg.PlotCurveItem):
+    """The same line, drawn in the plot's pixels and not in its dates and prices. There Qt
+    has a quick way with straight pieces, dashed ones too: a quarter of the time for the
+    dashboard's. The pieces meet under the markers. Far zoomed in, or with more points than
+    `MOST`, it is drawn as ever."""
+
+    MOST = MARKER_LIMIT
+    FAR = 20_000                                  # pixels: every dash on the way is drawn
+    _ys = _ends = None                            # the points, and both ends of every piece
+
+    def paint(self, painter, option, widget) -> None:
+        xs, ys = self.getData()
+        pen, ends = self.opts["pen"], None
+        if xs is not None and len(xs) > 1 and pen.widthF() > 1:
+            if self._ys is not ys:
+                points = [QPointF(x, y) for x, y in zip(*_fewer(xs.tolist(), ys.tolist()))]
+                self._ys, self._ends = ys, QPolygonF(
+                    [end for piece in zip(points, points[1:]) for end in piece]
+                    if len(points) <= self.MOST else [])
+            if self._ends:
+                ends = painter.worldTransform().map(self._ends)
+        if ends is not None:
+            box = ends.boundingRect()
+            if not max(-box.left(), -box.top(), box.right(), box.bottom()) < self.FAR:
+                ends = None
+        if ends is None:
+            super().paint(painter, option, widget)
+            return
+        pen = QPen(pen)
+        pen.setCosmetic(False)                    # its width counts in these pixels now
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setWorldTransform(QTransform())
+        painter.setPen(pen)
+        if pen.style() != Qt.CustomDashLine:
+            painter.drawLines(ends)
+        else:                    # a shop's pattern runs on: days close together would hide it
+            gone, width = 0.0, pen.widthF()
+            ends = list(ends)
+            for start, end in zip(ends[::2], ends[1::2]):
+                pen.setDashOffset(gone / width)
+                painter.setPen(pen)
+                painter.drawLine(start, end)
+                gone += math.hypot(end.x() - start.x(), end.y() - start.y())
+        painter.restore()
+
+
+class _Marks(pg.ScatterPlotItem):
+    """The same markers, faster: their frame is worked out when it changes, as pyqtgraph does
+    for its lines, and not twice for every picture; and no point is looked for outside the
+    view, which cuts it off anyway."""
+
+    _box = None
+
+    def prepareGeometryChange(self) -> None:  # noqa: N802
+        self._box = None
+        super().prepareGeometryChange()
+
+    def boundingRect(self) -> QRectF:  # noqa: N802
+        if self._box is None:
+            self._box = super().boundingRect()
+        return self._box
+
+    def _maskAt(self, where):  # noqa: N802
+        return self.data["visible"] if isinstance(where, QRectF) else super()._maskAt(where)
+
+
+class _Lines(pg.PlotDataItem):
+    """A PlotDataItem made of these two: they take the place of its own line and markers as it
+    makes them, before it does anything with those."""
+
+    curve = property(lambda self: self._line, lambda self, _: setattr(self, "_line", _Line()))
+    scatter = property(lambda self: self._marks, lambda self, _: setattr(self, "_marks", _Marks()))
+
+
 class PriceChart(QWidget):
     """Overlay chart with price / percent-change modes and a crosshair readout."""
 
@@ -599,6 +697,15 @@ class PriceChart(QWidget):
         self._key.show_lines([(self._series[name].label, self._series[name].colour)
                               for name in self.legend_names()])
 
+        ds, auto, method = self.plot.getPlotItem().downsampleMode()
+
+        def draw(xs: List[float], ys: List[float], **how) -> pg.PlotDataItem:
+            # What the plot would set as it takes the line, each time working it all out again.
+            item = _Lines(xs, ys, **{**how, "downsample": ds, "autoDownsample": auto,
+                                     "downsampleMethod": method})
+            self.plot.addItem(item)
+            return item
+
         panel = palette(self._theme)["panel"]
         for label, s in self._series.items():
             ref = s.reference()
@@ -607,15 +714,15 @@ class PriceChart(QWidget):
                 # Context only: unnamed so it stays out of the legend, faded and
                 # dashed so it never reads as data, and underneath everything.
                 faded = QColor(s.colour)
-                faded.setAlpha(70)
+                faded.setAlpha(125)
                 ring = QColor(s.colour)
-                ring.setAlpha(170)
-                backdrop = self.plot.plot(
+                ring.setAlpha(215)
+                backdrop = draw(
                     s.bx, self._scaled(s.by, ref),
-                    pen=pg.mkPen(faded, width=1.0, style=Qt.DashLine),
+                    pen=pg.mkPen(faded, width=2.0, style=Qt.DashLine),
                     symbol=("d" if s.stand_in else "o") if s.monthly else None,
-                    symbolSize=14 if s.stand_in else 6,
-                    symbolPen=pg.mkPen(ring, width=1.2), symbolBrush=pg.mkBrush(panel),
+                    symbolSize=17 if s.stand_in else 9,
+                    symbolPen=pg.mkPen(ring, width=2.0), symbolBrush=pg.mkBrush(panel),
                     autoDownsample=not s.monthly,
                 )
                 backdrop.setZValue(-6 if s.stand_in else -5)     # never over the real match
@@ -623,14 +730,14 @@ class PriceChart(QWidget):
                 self._curves[f"__model__{label}"] = backdrop
 
             values = self._scaled(s.ys, ref)
-            few = len(s.xs) <= MARKER_LIMIT
+            few = len(s.xs) <= (SHOP_DOTS if s.thin else MARKER_LIMIT)
             if s.thin:
                 fine = QColor(s.colour)
-                fine.setAlpha(190)
-                pen = pg.mkPen(fine, width=1.2)
+                fine.setAlpha(225)
+                pen = pg.mkPen(fine, width=2.0)
                 pen.setDashPattern([float(d) for d in s.thin])
-                curve = self.plot.plot(
-                    s.xs, values, pen=pen, symbol="o" if few else None, symbolSize=3,
+                curve = draw(
+                    s.xs, values, pen=pen, symbol="o" if few else None, symbolSize=5,
                     symbolPen=pg.mkPen(fine), symbolBrush=pg.mkBrush(fine),
                     autoDownsample=not few)
                 curve.setZValue(-1)
@@ -639,12 +746,12 @@ class PriceChart(QWidget):
                 self._curves[label] = curve
                 continue
 
-            curve = self.plot.plot(
+            curve = (draw if s.bx else self.plot.plot)(
                 s.xs, values,
                 # Heavier where a modelled backdrop sits behind: the real line
                 # must read as the subject, not as one more curve.
-                pen=pg.mkPen(s.colour, width=2.6 if s.bx else 1.8),
-                symbol="o" if few else None, symbolSize=7 if s.bx else 5,
+                pen=pg.mkPen(s.colour, width=3.2 if s.bx else 1.8),
+                symbol="o" if few else None, symbolSize=8 if s.bx else 5,
                 symbolPen=pg.mkPen(s.colour), symbolBrush=pg.mkBrush(s.colour),
                 autoDownsample=not few,
             )

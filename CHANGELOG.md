@@ -12,6 +12,13 @@
   most this week". The price index and "Moved most this week" count as before.
 - **New prices no longer move your selection** in "Moved most this week" to whatever product
   took that row.
+- **The dashboard's chart is easier to see**: thicker index lines, thicker lines for each
+  shop, and stronger dashed shortage lines with larger circles and diamonds. The samples on
+  the Gjirafa50 and Foleja buttons are thicker too, and show each pattern whole. Save chart
+  shows the same. From 46 days on, a shop's own line is drawn without dots, which would hide
+  its pattern. The charts on the category pages are as before.
+- **That chart draws faster** in nearly every view, in about half the time with "Real prices"
+  and both shops switched on.
 
 ## v2.7.0
 

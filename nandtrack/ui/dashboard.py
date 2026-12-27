@@ -267,7 +267,7 @@ class Dashboard(QWidget):
         self._shop_buttons: Dict[str, QPushButton] = {}
         for shop in scrape.shops():
             btn = ToggleButton(shop.name)
-            btn.setIconSize(QSize(26, 10))
+            btn.setIconSize(QSize(34, 10))
             btn.setToolTip(f"{shop.name}'s own index in each category: a thin line in the "
                            "category's colour, 100 on its own first crawl")
             btn.toggled.connect(lambda on, k=shop.key: self._show_shop(k, on))
@@ -503,13 +503,13 @@ class Dashboard(QWidget):
             btn.setIcon(self._line_icon(SHOP_DASHES[i % len(SHOP_DASHES)]))
 
     def _line_icon(self, dashes) -> QIcon:
-        pixmap = QPixmap(26, 10)
+        pixmap = QPixmap(34, 10)
         pixmap.fill(Qt.transparent)
         painter = QPainter(pixmap)
-        pen = QPen(QColor(palette(self.settings.theme)["ink"]), 1.6)
+        pen = QPen(QColor(palette(self.settings.theme)["ink"]), 2.2)
         pen.setDashPattern([float(d) for d in dashes])
         painter.setPen(pen)
-        painter.drawLine(1, 5, 25, 5)
+        painter.drawLine(1, 5, 30, 5)      # one whole pattern of each
         painter.end()
         return QIcon(pixmap)
 

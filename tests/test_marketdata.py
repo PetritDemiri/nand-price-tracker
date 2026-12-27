@@ -417,7 +417,9 @@ class MonthlyChartTests(QtTest):
                          {"Desktop RAM": "o", "Laptop RAM": "o", "Graphics cards": None,
                           "SATA SSDs": "d", "NVMe SSDs": "o"})
         # On the same points as the line it repeats: it must show around its rings.
-        self.assertGreater(marks["SATA SSDs"][1], 2 * marks["NVMe SSDs"][1])
+        # The diamond is 0.4 of its size wide to each side, the ring half its size and half its
+        # outline.
+        self.assertGreater(0.4 * marks["SATA SSDs"][1], 0.5 * marks["NVMe SSDs"][1] + 1)
         self.assertLess(marks["SATA SSDs"][2], marks["NVMe SSDs"][2])
 
         dash.resize(1200, 900)
