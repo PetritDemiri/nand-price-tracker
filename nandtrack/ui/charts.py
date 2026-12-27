@@ -20,10 +20,11 @@ shop's own index - drawn fine, in a pattern that is never the backdrop's dashes,
 and left out of the legend. One that isn't shown keeps its room on the axes, so
 showing it (show_series) moves nothing.
 
-The legend floats in the plot, or sits above it (legend_above), where it can
-cover no line and a low chart can't cut it off. A name too long for the plot is
-cut, in the floating legend and in the readout, so that no two look the same (see
-names.py); the pointer on a cut one in the legend shows it whole.
+The legend sits above the plot (_Key), where it can cover no line and no line can
+run through a name. It takes four rows at most and counts the names that are left;
+the saved picture has them all. A name too long for the chart is cut, there and in
+the readout, so that no two look the same (see names.py); the pointer on a cut one
+in the legend shows it whole.
 """
 
 from __future__ import annotations
@@ -36,14 +37,15 @@ from functools import lru_cache
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import pyqtgraph as pg
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, QSizeF, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPixmap
-from PySide6.QtWidgets import QGraphicsView, QLabel, QMenu, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, QSizeF, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QPixmap, QRegion
+from PySide6.QtWidgets import (QGraphicsView, QLabel, QMenu, QSizePolicy, QVBoxLayout,
+                               QWidget)
 
 from ..market import BASELINE_DATE
 from .names import Label, shorten
-from .theme import palette
-from .widgets import FlowLayout, num_font, without_shadow
+from .theme import NUM_FONT, palette
+from .widgets import num_font, set_sheet, without_shadow
 
 pg.setConfigOption("antialias", True)
 
@@ -69,14 +71,9 @@ READOUT_LINES = 15
 # A name in the readout, in letters, beside its shop: never more, or the box would
 # cover the lines it reads; and never less, however long its price.
 READOUT_NAME_MOST, READOUT_NAME_LEAST = 34, 8
-# The legend's corner in the plot; the same is kept clear at its other side.
-LEGEND_OFFSET = (12, 10)
-LEGEND_SIZE = 9                            # points
-# With this much plot below the legend every date can be read there, so the pointer on
-# a cut name keeps the legend. With less, the readout wins until the pointer rests.
-LEGEND_BELOW = 30
-# Pixels kept between the readout and the legend.
-READOUT_GAP = 6
+# The legend above the plot: the height of a row, the most rows there are, and the gap
+# between two names in one row.
+KEY_ROW, KEY_ROWS, KEY_GAP = 20, 4, 14
 # Empty space pyqtgraph's axis title has around its text.
 TITLE_MARGIN = 4
 # The narrowest date range the chart shows.
@@ -134,32 +131,117 @@ def _in_letters(labels: Tuple[Label, ...], rooms: Tuple[int, ...]) -> List[str]:
     return shorten(labels, lambda i, text: len(text) <= rooms[i])
 
 
-def place_readout(cursor: QPointF, size: QSizeF, area: QRectF,
-                  legend: Optional[QRectF]) -> Tuple[QPointF, bool]:
-    """Top-left corner for the readout, in pixels, and whether it is clear of the
-    legend. It sits on the side of the cursor with more room; where that would
-    cover the legend it takes another side, then the space below or beside the
-    legend. When nothing is clear it keeps the first choice and says so."""
-    def inside(x: float, y: float) -> QPointF:
-        return QPointF(max(area.left(), min(x, area.right() - size.width())),
-                       max(area.top(), min(y, area.bottom() - size.height())))
+def place_readout(cursor: QPointF, size: QSizeF, area: QRectF) -> QPointF:
+    """Top-left corner for the readout, in pixels: on the side of the cursor with more
+    room, and inside the area."""
+    x = cursor.x() - (size.width() if cursor.x() >= area.center().x() else 0.0)
+    y = cursor.y() - (size.height() if cursor.y() >= area.center().y() else 0.0)
+    return QPointF(max(area.left(), min(x, area.right() - size.width())),
+                   max(area.top(), min(y, area.bottom() - size.height())))
 
-    xs = [cursor.x(), cursor.x() - size.width()]
-    ys = [cursor.y(), cursor.y() - size.height()]
-    if cursor.x() >= area.center().x():
-        xs.reverse()
-    if cursor.y() >= area.center().y():
-        ys.reverse()
-    spots = [inside(x, y) for x in xs for y in ys]
-    if legend is None:
-        return spots[0], True
-    spots += [inside(xs[0], legend.bottom() + READOUT_GAP),
-              inside(legend.right() + READOUT_GAP, ys[0])]
-    taken = legend.adjusted(1 - READOUT_GAP, 1 - READOUT_GAP, READOUT_GAP - 1, READOUT_GAP - 1)
-    for spot in spots:
-        if not QRectF(spot, size).intersects(taken):
-            return spot, True
-    return spots[0], False
+
+class _Key(QWidget):
+    """The names of the lines, above the plot: beside one another while they fit, on
+    `rows` rows at most. Where there are more, the last row ends in how many, and the
+    pointer on that lists them. The row is there without any name too, so the plot
+    stays where it is when another product is picked."""
+
+    def __init__(self, parent: QWidget, rows: int = KEY_ROWS) -> None:
+        super().__init__(parent)
+        policy = QSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self._rows = rows
+        self._lines: List[Tuple[Label, str]] = []       # name, colour
+        self._plans: Dict[tuple, tuple] = {}
+        self.names: List[QLabel] = []                   # those there is room for
+        self.more = QLabel(self)
+        self.more.setObjectName("CardNote")
+        self.more.hide()
+
+    def lines(self) -> List[Tuple[Label, str]]:
+        return self._lines
+
+    def show_lines(self, lines: List[Tuple[Label, str]]) -> None:
+        if lines != self._lines:
+            self._lines = lines
+            self._plans.clear()
+            self._arrange()
+            self.updateGeometry()
+
+    # -- room ---------------------------------------------------------------
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, self._row())
+
+    minimumSizeHint = sizeHint                          # noqa: N815: never holds the chart wide
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        return self._row() * (1 + max((row for _, row, _ in self._plan(width)[1]), default=0))
+
+    def _row(self) -> int:
+        return max(KEY_ROW, math.ceil(self._metrics().height()))
+
+    def _metrics(self) -> QFontMetricsF:
+        self.more.ensurePolished()
+        return QFontMetricsF(self.more.font())
+
+    def _plan(self, width: int) -> Tuple[List[str], List[Tuple[int, int, int]], int]:
+        """The names cut to this width; (x, row, width) of each that is shown, and of
+        the count after them if there is one; and how many names are only counted."""
+        across = self._metrics().horizontalAdvance
+        key = (width, self.more.font().key())
+        if key not in self._plans:
+            if len(self._plans) > 50:                   # a window drawn wider and narrower
+                self._plans.clear()
+            dot = across("\u25cf ")
+            texts = shorten([label for label, _ in self._lines],
+                            lambda _, text: math.ceil(dot + across(text)) + 2 <= width)
+            wide = [math.ceil(dot + across(text)) + 2 for text in texts]
+            for left in range(len(texts) + 1):
+                spots, x, row = [], 0, 0
+                more = [math.ceil(across(f"+{left} more")) + 2] if left else []
+                for w in wide[:len(wide) - left] + more:
+                    if x and x + w > width:
+                        x, row = 0, row + 1
+                    spots.append((x, row, w))
+                    x += w + KEY_GAP
+                if row < self._rows:
+                    break
+            self._plans[key] = texts, spots, left
+        return self._plans[key]
+
+    def _arrange(self) -> None:
+        texts, spots, left = self._plan(self.width())
+        high, shown = self._row(), len(texts) - left
+        while len(self.names) < shown:
+            entry = QLabel(self)
+            entry.setObjectName("CardFoot")
+            self.names.append(entry)
+        for entry, (label, colour), text, (x, row, wide) in zip(
+                self.names, self._lines, texts, spots[:shown]):
+            entry.setText(f'<span style="color:{colour}">\u25cf</span> {html.escape(text)}')
+            entry.setToolTip("" if text == str(label) else str(label))
+            entry.setGeometry(x, row * high, wide, high)
+            entry.show()
+        for entry in self.names[shown:]:
+            entry.hide()
+        self.more.setVisible(left > 0)
+        if left:
+            x, row, wide = spots[-1]
+            self.more.setGeometry(x, row * high, wide, high)
+            self.more.setText(f"+{left} more")
+            self.more.setToolTip("<table cellspacing=0 cellpadding=1>" + "".join(
+                f'<tr><td style="color:{colour}">\u25cf&nbsp;</td><td>{html.escape(str(label))}</td>'
+                "</tr>" for label, colour in self._lines[shown:]) + "</table>")
+
+    def event(self, event) -> bool:
+        # Its width, or the letters' size: that is known once the style sheet has reached them.
+        if event.type() in (QEvent.Resize, QEvent.LayoutRequest, QEvent.Show):
+            self._arrange()
+        return super().event(event)
 
 
 class _ClearLabels:
@@ -252,12 +334,6 @@ class _Plot(pg.PlotWidget):
     double-click into a single click."""
 
     fit_requested = Signal()
-    rested = Signal(QPointF)                    # the pointer, where in the scene
-
-    def viewportEvent(self, event) -> bool:  # noqa: N802
-        if event.type() == QEvent.ToolTip:
-            self.rested.emit(self.mapToScene(event.pos()))
-        return super().viewportEvent(event)
 
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(super().sizeHint().width(), self.minimumHeight())
@@ -277,7 +353,7 @@ class PriceChart(QWidget):
     hovered = Signal(str)
 
     def __init__(self, theme: str = "dark", parent: Optional[QWidget] = None,
-                 legend_above: bool = False, smallest: float = SMALLEST_RANGE) -> None:
+                 smallest: float = SMALLEST_RANGE) -> None:
         super().__init__(parent)
         self._theme = theme
         self._smallest = smallest     # see SMALLEST_RANGE
@@ -292,11 +368,9 @@ class PriceChart(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-        self._key = FlowLayout(spacing=14) if legend_above else None
-        if self._key is not None:
-            layout.addLayout(self._key)
-            self._fill_key()                         # its row is there from the start
+        layout.setSpacing(2)
+        self._key = _Key(self)
+        layout.addWidget(self._key)
 
         self.plot = _Plot(axisItems={"bottom": _DateAxis(orientation="bottom"),
                                      "left": _ValueAxis(orientation="left")},
@@ -320,10 +394,6 @@ class PriceChart(QWidget):
         self.plot.getPlotItem().setDownsampling(auto=True, mode="peak")
         layout.addWidget(self.plot, 1)
 
-        self.legend = (None if legend_above else
-                       self.plot.addLegend(offset=LEGEND_OFFSET, labelTextSize=f"{LEGEND_SIZE}pt"))
-        self.plot.getPlotItem().vb.sigResized.connect(self._fit_legend)
-
         self.vline = pg.InfiniteLine(angle=90, movable=False)
         self.vline.setZValue(20)
         self.vline.hide()
@@ -333,6 +403,13 @@ class PriceChart(QWidget):
         self.readout.setZValue(30)
         self.readout.hide()
         self.plot.addItem(self.readout, ignoreBounds=True)
+
+        # The same box, for a plot too low for it: it may lie over the names, which it
+        # has too, and over the dates.
+        self.tall_readout = QLabel(self)
+        self.tall_readout.setTextFormat(Qt.PlainText)
+        self.tall_readout.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.tall_readout.hide()
 
         self.surge_line = pg.InfiniteLine(
             pos=epoch(datetime(2025, 10, 15, tzinfo=timezone.utc)),
@@ -345,7 +422,6 @@ class PriceChart(QWidget):
         self.plot.scene().sigMouseMoved.connect(self._on_move)
         self.plot.scene().sigMouseClicked.connect(self._on_click)
         self.plot.fit_requested.connect(self.reset_view)
-        self.plot.rested.connect(self._on_rest)
         self.apply_theme(theme)
 
     # -- configuration ----------------------------------------------------
@@ -363,12 +439,13 @@ class PriceChart(QWidget):
         self.vline.setPen(pg.mkPen(c["focus"], width=1, style=Qt.DashLine))
         self.surge_line.setPen(pg.mkPen(c["surge"], width=1, style=Qt.DotLine))
         self.surge_line.label.setColor(QColor(c["surge"]))
-        if self.legend is not None:
-            self.legend.setLabelTextColor(c["ink_dim"])
         self.readout.setColor(QColor(c["ink"]))
         self.readout.fill = pg.mkBrush(QColor(c["panel_hi"]))
         self.readout.border = pg.mkPen(QColor(c["line"]))
         self.readout.setFont(num_font(9))
+        set_sheet(self.tall_readout, f"color: {c['ink']}; background: {c['panel_hi']};"
+                                     f"border: 1px solid {c['line']}; padding: 3px;"
+                                     f"font-family: {NUM_FONT}; font-size: 9pt;")
         self._relabel_axis()
         if self._series:
             self._rebuild()                     # hollow markers are filled with the panel colour
@@ -519,12 +596,8 @@ class PriceChart(QWidget):
         for curve in self._curves.values():
             self.plot.removeItem(curve)
         self._curves.clear()
-        try:
-            if self.legend is not None:
-                self.legend.clear()
-        except Exception:                       # pyqtgraph version differences
-            pass
-        self._fill_key()
+        self._key.show_lines([(self._series[name].label, self._series[name].colour)
+                              for name in self.legend_names()])
 
         panel = palette(self._theme)["panel"]
         for label, s in self._series.items():
@@ -566,9 +639,8 @@ class PriceChart(QWidget):
                 self._curves[label] = curve
                 continue
 
-            # Always plotted, even with no points, so the legend names the series.
             curve = self.plot.plot(
-                s.xs, values, name=label,
+                s.xs, values,
                 # Heavier where a modelled backdrop sits behind: the real line
                 # must read as the subject, not as one more curve.
                 pen=pg.mkPen(s.colour, width=2.6 if s.bx else 1.8),
@@ -605,7 +677,6 @@ class PriceChart(QWidget):
                                    pen=pg.mkPen(palette(self._theme)["line"], width=1))
             self.plot.addItem(zero, ignoreBounds=True)
             self._curves["__zero__"] = zero
-        self._fit_legend()
         self._apply_log(self._log and self._mode == "price")
         self._relabel_axis()
         if self._series:
@@ -615,65 +686,6 @@ class PriceChart(QWidget):
     def legend_names(self) -> List[str]:
         """What the legend lists: every line but the thin ones."""
         return [label for label, s in self._series.items() if not s.thin]
-
-    def _fill_key(self) -> None:
-        """Bring the legend above the plot up to date, in place. A label that goes
-        and comes back is missing for a frame, and the plot grows into its row and
-        back. One label always stays, empty if need be, and keeps the row's height."""
-        if self._key is None:
-            return
-        texts = [f'<span style="color:{self._series[name].colour}">\u25cf</span> '
-                 f"{html.escape(name)}" for name in self.legend_names()] or [""]
-        while self._key.count() > len(texts):
-            spare = self._key.takeAt(self._key.count() - 1).widget()
-            spare.hide()
-            spare.deleteLater()
-        for i, text in enumerate(texts):
-            if i == self._key.count():
-                entry = QLabel(text or "\u00a0")
-                entry.setObjectName("CardFoot")
-                self._key.addWidget(entry)
-                entry.show()                    # now, not when the layout gets to it
-            elif self._key.itemAt(i).widget().text() != (text or "\u00a0"):
-                self._key.itemAt(i).widget().setText(text or "\u00a0")
-
-    def _fit_legend(self, *_resized) -> None:
-        """Cut the names in the plot's legend to the plot's width, and no further."""
-        if self.legend is None or not self.legend.items:
-            return
-        columns = self.legend.layout
-        room = (self.plot.getPlotItem().vb.sceneBoundingRect().width() - 2 * LEGEND_OFFSET[0]
-                - self.legend.items[0][0].width() - columns.horizontalSpacing()
-                - sum(columns.getContentsMargins()[::2]))
-        entry = self.legend.items[0][1].item
-        font = entry.font()
-        font.setPointSize(LEGEND_SIZE)
-        across = QFontMetricsF(font).horizontalAdvance
-        room -= 2 * entry.document().documentMargin() + 1
-
-        names = [self._series[name].label for name in self.legend_names()]
-        texts = shorten(names, lambda _, text: across(text) <= room)
-        for (_, entry), label, text in zip(self.legend.items, names, texts):
-            entry.setText(html.escape(text))
-            entry.setToolTip("" if text == str(label) else str(label))
-        self.legend.resize(0, 0)                # updateSize goes by the entries as they
-        columns.activate()                      # lie, stretched to the old width
-        self.legend.updateSize()
-
-    def _on_cut_name(self, pos: QPointF) -> bool:
-        return self.legend is not None and any(
-            entry.toolTip() and entry.sceneBoundingRect().contains(pos)
-            for _, entry in self.legend.items)
-
-    def _on_rest(self, pos: QPointF) -> None:
-        """The pointer has stopped, and Qt looks for a tooltip under it. A name the
-        readout had taken the place of comes back, to be shown whole."""
-        if self._on_cut_name(pos) and not self.legend.isVisible():
-            self._hide_crosshair()
-
-    def _show_legend(self, shown: bool) -> None:
-        if self.legend is not None:
-            self.legend.setVisible(shown)
 
     def _widen_short_span(self) -> None:
         """A single price (or a few within a day) would zoom the date axis into
@@ -753,8 +765,11 @@ class PriceChart(QWidget):
     # -- crosshair --------------------------------------------------------
     def _hide_crosshair(self) -> None:
         self.vline.hide()
+        self._hide_readout()
+
+    def _hide_readout(self) -> None:
         self.readout.hide()
-        self._show_legend(True)
+        self.tall_readout.hide()
 
     def leaveEvent(self, event) -> None:
         self._hide_crosshair()
@@ -764,9 +779,6 @@ class PriceChart(QWidget):
         if not self._series or not self.plot.sceneBoundingRect().contains(pos):
             self._hide_crosshair()
             return
-        named = self._on_cut_name(pos)
-        if not named and QToolTip.isVisible():  # Qt leaves it up until the next one
-            QToolTip.hideText()
         view = self.plot.getPlotItem().vb
         point = view.mapSceneToView(pos)
         x = point.x()
@@ -819,8 +831,7 @@ class PriceChart(QWidget):
             fmt = "%d %b %Y, %H:%M" if near else "%d %b %Y"
             stamp = datetime.fromtimestamp(at, tz=timezone.utc).strftime(fmt)
         if not names:
-            self.readout.hide()
-            self._show_legend(True)
+            self._hide_readout()
             return
         rooms = []
         for (lead, _, tail), shown in zip(names, values):
@@ -835,33 +846,41 @@ class PriceChart(QWidget):
             text += f"\n+{len(lines) - READOUT_LINES} more"
         self.readout.setText(text)
 
-        # In pixels: the box keeps its size whatever the zoom. Where there is no
-        # room for both, the legend steps aside - the readout names every line.
-        legend = (self.legend.sceneBoundingRect()
-                  if self.legend is not None and self.legend.items else None)
-        corner, clear = place_readout(pos, self.readout.textItem.boundingRect().size(),
-                                      view.sceneBoundingRect(), legend)
-        if named and not clear and (view.sceneBoundingRect().bottom() - legend.bottom()
-                                    >= LEGEND_BELOW):
-            self._hide_crosshair()              # it stays, to show the name whole
-            return
-        self._show_legend(clear)
-        self.readout.setPos(view.mapSceneToView(corner))
-        self.readout.show()
+        # In pixels: the box keeps its size whatever the zoom.
+        size, area = self.readout.textItem.boundingRect().size(), view.sceneBoundingRect()
+        tall = size.height() > area.height()
+        if tall:
+            self.tall_readout.setText(text)
+            self.tall_readout.resize(self.tall_readout.sizeHint())
+            at = QPointF(self.plot.mapTo(self, self.plot.mapFromScene(pos)))
+            self.tall_readout.move(place_readout(
+                at, QSizeF(self.tall_readout.size()), QRectF(self.rect())).toPoint())
+            self.tall_readout.raise_()
+        else:
+            self.readout.setPos(view.mapSceneToView(place_readout(pos, size, area)))
+        self.readout.setVisible(not tall)
+        self.tall_readout.setVisible(tall)
         self.hovered.emit(stamp)
 
     # -- export -----------------------------------------------------------
     def save_png(self, path: str) -> bool:
-        """The chart as drawn. With its legend above the plot, that is the whole
-        widget, on the panel's colour; otherwise the plot, which holds its legend."""
+        """The chart as drawn, on the panel's colour, under all of its names: a picture
+        has no pointer to ask for the ones only counted here."""
         try:
-            if self._key is None:
-                return bool(self.plot.grab().save(path, "PNG"))
+            key = _Key(self, rows=len(self._series) + 1)
+            key.show_lines(self._key.lines())
+            high = key.heightForWidth(self._key.width())
+            key.setGeometry(0, 0, self._key.width(), high)
+            key._arrange()
+            top = high + self.layout().spacing()
             ratio = self.devicePixelRatioF()
-            image = QPixmap(self.size() * ratio)
+            image = QPixmap(QSize(self.width(), top + self.plot.height()) * ratio)
             image.setDevicePixelRatio(ratio)
             image.fill(QColor(palette(self._theme)["panel"]))
-            self.render(image, renderFlags=QWidget.RenderFlag.DrawChildren)
+            for part, y in ((key, 0), (self.plot, top)):
+                QWidget.render(part, image, QPoint(0, y), QRegion(),
+                               QWidget.RenderFlag.DrawChildren)
+            key.deleteLater()
             return bool(image.save(path, "PNG"))
         except Exception:                       # noqa: BLE001
             return False

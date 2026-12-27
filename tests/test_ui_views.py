@@ -1034,7 +1034,7 @@ class TwoShopViewTests(ViewTest):
 
 
 class ReadoutTests(ViewTest):
-    """The crosshair's readout and the legend are never drawn over each other."""
+    """The crosshair's readout is whole wherever the pointer is, and leaves the names be."""
 
     def chart(self, width: int, height: int, lines: int) -> "PriceChart":
         from nandtrack.ui.charts import PriceChart, Series
@@ -1050,7 +1050,7 @@ class ReadoutTests(ViewTest):
         return chart
 
     def sweep(self, chart) -> list:
-        """(legend shown, legend rect, readout rect, plot rect) over the whole plot."""
+        """The readout's place in the chart, over the whole plot."""
         from PySide6.QtCore import QPointF, QRectF
         view = chart.plot.getPlotItem().vb
         area, seen = view.sceneBoundingRect(), []
@@ -1058,29 +1058,35 @@ class ReadoutTests(ViewTest):
             for j in range(1, 12):
                 chart._on_move(QPointF(area.left() + area.width() * i / 20,
                                        area.top() + area.height() * j / 12))
-                # Not the item's own scene rect: that is only right once painted.
-                box = QRectF(view.mapViewToScene(chart.readout.pos()),
-                             chart.readout.textItem.boundingRect().size()) \
-                    if chart.readout.isVisible() else QRectF()
-                seen.append((chart.legend.isVisible(), chart.legend.sceneBoundingRect(), box, area))
+                self.assertNotEqual(chart.readout.isVisible(), chart.tall_readout.isVisible())
+                if chart.tall_readout.isVisible():
+                    box = QRectF(chart.tall_readout.geometry())
+                else:                    # not the item's own scene rect: right only once painted
+                    box = QRectF(view.mapViewToScene(chart.readout.pos()),
+                                 chart.readout.textItem.boundingRect().size())
+                    self.assertTrue(area.adjusted(-2, -2, 2, 2).contains(box))
+                    box.translate(chart.plot.x(), chart.plot.y())
+                seen.append(box)
         return seen
 
-    def test_with_room_both_stay_readable(self) -> None:
-        seen = self.sweep(self.chart(1100, 600, 3))
-        self.assertTrue(all(shown for shown, *_ in seen))
-        for _, legend, box, area in seen:
-            self.assertFalse(box.intersects(legend))
-            self.assertTrue(area.adjusted(-2, -2, 2, 2).contains(box))
+    def test_with_room_it_is_beside_the_names(self) -> None:
+        for lines in (1, 3, 10):
+            chart = self.chart(1100, 600, lines)
+            for box in self.sweep(chart):
+                self.assertFalse(box.intersects(chart._key.geometry()))
 
-    def test_without_room_the_legend_steps_aside_and_comes_back(self) -> None:
-        from PySide6.QtCore import QEvent
-        chart = self.chart(460, 200, 5)
-        seen = self.sweep(chart)
-        self.assertTrue(any(not shown for shown, *_ in seen))
-        self.assertFalse(any(shown and box.intersects(legend) for shown, legend, box, _ in seen))
+    def test_in_a_low_chart_it_is_whole_over_the_names(self) -> None:
+        from PySide6.QtCore import QEvent, QRectF
+        chart = self.chart(460, 215, 10)
+        for box in self.sweep(chart):
+            self.assertTrue(QRectF(chart.rect()).contains(box), box)
+        self.assertTrue(chart.tall_readout.isVisible())
+        said = chart.tall_readout.text()
+        self.assertEqual(len(said.splitlines()), 11)
+        self.assertEqual(said, chart.readout.textItem.toPlainText())
+        self.assertGreaterEqual(chart.tall_readout.width(), chart.tall_readout.sizeHint().width())
         chart.leaveEvent(QEvent(QEvent.Type.Leave))
-        self.assertTrue(chart.legend.isVisible())
-        self.assertFalse(chart.readout.isVisible())
+        self.assertFalse(chart.tall_readout.isVisible() or chart.readout.isVisible())
 
 
 class WindowTest(ViewTest):
@@ -1524,26 +1530,15 @@ class LongNameTests(WindowTest):
         return self.legend()
 
     def legend(self) -> list:
-        """[(shown, tooltip, scene rect)] of its names."""
+        """[(shown, tooltip, its place in the chart)] of its names."""
         import html
         import re
-        return [(html.unescape(re.sub("<[^>]+>", "", entry.text)), entry.toolTip(),
-                 entry.item.sceneBoundingRect()) for _, entry in self.view.chart.legend.items]
+        return [(html.unescape(re.sub("<[^>]+>", "", entry.text())).removeprefix("\u25cf "),
+                 entry.toolTip(), entry.geometry().translated(self.view.chart._key.pos()))
+                for entry in self.view.chart._key.names if entry.isVisible()]
 
     def plot(self):
         return self.view.chart.plot.getPlotItem().vb.sceneBoundingRect()
-
-    def rest(self, where) -> str:
-        """The tooltip after the pointer has stopped there."""
-        from PySide6.QtCore import QEvent
-        from PySide6.QtGui import QHelpEvent
-        from PySide6.QtWidgets import QToolTip
-        plot = self.view.chart.plot
-        self.addCleanup(QToolTip.hideText)
-        at = plot.mapFromScene(where)
-        self.app.sendEvent(plot.viewport(), QHelpEvent(
-            QEvent.ToolTip, at, plot.viewport().mapToGlobal(at)))
-        return QToolTip.text()
 
     def test_the_header_cuts_the_name_and_never_the_price(self) -> None:
         label = self.view.summary
@@ -1560,7 +1555,7 @@ class LongNameTests(WindowTest):
                 self.assertEqual(label.toolTip(), "" if line == whole else self.LONGEST)
                 self.assertEqual(line == whole, width == 1900)
 
-    def test_the_legend_stays_in_the_plot_and_tells_the_names_apart(self) -> None:
+    def test_the_names_stay_in_the_chart_and_are_told_apart(self) -> None:
         self.pick(*self.ids[:2])
         for width, height in ((1040, 640), (1360, 860), (1040, 640)):
             with self.subTest(width=width):
@@ -1568,12 +1563,10 @@ class LongNameTests(WindowTest):
                 entries = self.legend()
                 self.assertIn("bardhë", " ".join(e[0] for e in entries))
                 self.assertIn("zezë", " ".join(e[0] for e in entries))
-                self.assertEqual({e[1] for e in entries},
-                                 {self.XFX + "e bardhë", self.XFX + "e zezë"})
-                legend = self.view.chart.legend.sceneBoundingRect()
-                self.assertLessEqual(legend.right(), self.plot().right())
-                self.assertAlmostEqual(legend.left(), self.plot().left() + 12, delta=1)
-                self.assertLessEqual(max(e[2].right() for e in entries), self.plot().right())
+                self.assertEqual({e[1] for e in entries} - {""},
+                                 {self.XFX + "e bardhë", self.XFX + "e zezë"}
+                                 if width == 1040 else set())
+                self.assertLessEqual(max(e[2].right() for e in entries), self.view.chart.width())
 
     def test_the_legend_names_each_shop_in_full(self) -> None:
         texts = [e[0] for e in self.pick(*self.ids[2:])]
@@ -1586,47 +1579,127 @@ class LongNameTests(WindowTest):
         shown, tip, _ = self.legend()[0]
         self.assertEqual((shown, tip), (self.XFX + "e bardhë", ""))
 
+    def tip_at(self, label) -> str:
+        """What the pointer brings up, asked the way Windows does."""
+        from PySide6.QtCore import QEvent, QPoint
+        from PySide6.QtGui import QHelpEvent
+        from PySide6.QtWidgets import QToolTip
+        self.addCleanup(QToolTip.hideText)
+        chart, at = self.view.chart, label.rect().center()
+        self.assertIs(chart.childAt(label.mapTo(chart, at)), label, "something lies over it")
+        self.app.sendEvent(label, QHelpEvent(QEvent.ToolTip, QPoint(at), label.mapToGlobal(at)))
+        return QToolTip.text()
+
     def test_the_pointer_on_a_cut_name_shows_it_whole(self) -> None:
-        chart = self.view.chart
-        for shown, tip, where in self.pick(*self.ids):
-            chart._on_move(where.center())
-            self.assertTrue(chart.legend.isVisible(), "it goes away under the pointer")
-            self.assertEqual(self.rest(where.center()), tip)
+        entries = self.pick(*self.ids)
+        self.assertEqual(len(entries), 4)
+        for label, (shown, tip, _) in zip(self.view.chart._key.names, entries):
+            self.assertIn("\u2026", shown)
+            self.assertEqual(self.tip_at(label), tip)
             self.assertIn(self.LONGEST if "ASUS" in shown else self.XFX, tip)
 
-    def test_without_room_for_both_a_cut_name_keeps_the_legend(self) -> None:
-        """As long as every date can be read below it."""
-        from PySide6.QtCore import QPointF
-        entries = self.pick(*self.with_more(5))
-        chart, plot = self.view.chart, self.plot()
-        below = chart.legend.sceneBoundingRect().bottom()
-        self.assertGreater(plot.bottom() - below, 30)
-        for _, tip, where in entries:
-            chart._on_move(where.center())
-            self.assertTrue(chart.legend.isVisible())
-            self.assertFalse(chart.readout.isVisible(), "over the legend")
-            self.assertEqual(self.rest(where.center()), tip)
-        for i in range(1, 20):
-            chart._on_move(QPointF(plot.left() + plot.width() * i / 20, plot.bottom() - 10))
-            self.assertTrue(chart.readout.isVisible())
+    def test_four_rows_at_most_and_the_last_says_how_many_more(self) -> None:
+        import html
+        key = self.view.chart._key
+        for size in ((1040, 640), (1360, 860), (1900, 860)):
+            self.at(*size)
+            for count in (1, 3, 4, 5, 10):
+                with self.subTest(size=size, count=count):
+                    ids = self.with_more(8)[:count]
+                    shown = self.pick(*ids)
+                    rows = {e[2].top() for e in shown}
+                    left = count - len(shown)
+                    self.assertEqual(key.more.isVisible(), left > 0)
+                    if left:
+                        rows.add(key.more.y() + key.y())
+                        self.assertEqual(key.more.text(), f"+{left} more")
+                        self.assertEqual(key.more.y() + key.y(), max(rows), "in the last row")
+                        tip = self.tip_at(key.more)
+                        whole = [str(s.label) for s in self.view.chart._series.values()]
+                        self.assertEqual([html.escape(name) in tip for name in whole],
+                                         [False] * len(shown) + [True] * left)
+                        for name in list(self.view.chart._series.values())[len(shown):]:
+                            self.assertIn(name.colour, tip)
+                    self.assertLessEqual(len(rows), 4)
+                    self.assertEqual(sorted(rows), [20 * n for n in range(len(rows))])
+                    self.assertEqual(key.height(), 20 * len(rows))
+                    self.assertEqual(len({e[0] for e in shown}), len(shown))
+                    boxes = [e[2] for e in shown] + [key.more.geometry()] * (left > 0)
+                    for i, box in enumerate(boxes):
+                        self.assertTrue(key.rect().contains(box))
+                        self.assertFalse(any(box.intersects(b) for b in boxes[i + 1:]))
+
+    def test_names_that_differ_only_in_the_middle_are_told_apart(self) -> None:
+        from nandtrack.ui.names import Label, shorten
+        names = ["Kartelë grafike Gigabyte GeForce RTX 5070 Ti WINDFORCE OC SFF 16GB GDDR7, PCI "
+                 f"Express 5.0 x16, 1x HDMI 2.1b, versioni {tell}, 3x DisplayPort 2.1b, me tre "
+                 "ventilatorë, e zezë" for tell in "AB"]
+        for room in range(55, 85, 5):
+            alone = [shorten([Label("", name)], lambda _, text: len(text) <= room)[0]
+                     for name in names]
+            self.assertEqual(alone[0], alone[1], "or this shows nothing")
+        ids = [self.product(name, "gpu", 800.0 + n) for n, name in enumerate(names)]
+        self.view.refresh()
+        shown = [e[0] for e in self.pick(*ids)]
+        self.assertTrue(all("\u2026" in name for name in shown), shown)
+        self.assertNotEqual(shown[0], shown[1])
+
+    def test_short_names_share_a_row(self) -> None:
+        short = [self.product(f"MSI RTX 50{n}0 8GB", "gpu", 300.0 + n) for n in range(5, 8)]
+        self.view.refresh()
+        self.at(1360, 860)
+        self.assertEqual({e[2].top() for e in self.pick(*short)}, {0})
+        self.assertEqual(len(self.legend()), 3)
+
+    def test_a_name_is_drawn_whole_in_its_place(self) -> None:
+        """Measured as the label itself would, or its last letter could be cut."""
+        for size in ((1040, 640), (1360, 860)):
+            self.at(*size)
+            self.pick(*self.with_more(8))
+            key = self.view.chart._key
+            for label in [n for n in key.names if n.isVisible()] + [key.more]:
+                self.assertLessEqual(label.sizeHint().width(), label.width(), label.text())
+                self.assertLessEqual(label.sizeHint().height(), label.height())
+
+    def test_ten_names_leave_the_lines_room_on_the_smallest_screen(self) -> None:
+        """1920x1080 at 175 %: what is left of the window there."""
+        self.main.setMinimumSize(100, 100)
+        self.at(1095, 536)
+        self.pick(*self.with_more(8))
+        self.assertGreater(self.plot().height(), 90)            # its buttons stay in sight too
+        self.assertLessEqual(self.view.minimumSizeHint().width(), self.view.width())
+
+    def test_the_names_never_hold_the_chart_wide(self) -> None:
+        self.at(1900, 860)
+        wide = self.view.chart.minimumSizeHint().width()
+        self.pick(*self.with_more(8))
+        self.assertEqual(self.view.chart.minimumSizeHint().width(), wide)
+
+    def test_the_saved_picture_has_every_name(self) -> None:
+        from PySide6.QtGui import QImage
+        from nandtrack import paths
+        chart, path = self.view.chart, paths.data_dir() / "names.png"
+        self.addCleanup(path.unlink, missing_ok=True)
+        for count in (1, 3, 10):
+            with self.subTest(count=count):
+                shown = self.pick(*self.with_more(8)[:count])
+                self.assertTrue(chart.save_png(str(path)))
+                image, ratio = QImage(str(path)), chart.devicePixelRatioF()
+                top = image.height() / ratio - chart.plot.height()
+                self.assertGreaterEqual(top, 20 * count)       # each on its own row here
+                self.assertLess(len(shown), 11 if count < 10 else count)
+                ground = image.pixelColor(0, 0)
+                for s, row in zip(chart._series.values(), range(count)):
+                    band = [image.pixelColor(x, round((row * 20 + dy) * ratio))
+                            for x in range(1, round(12 * ratio)) for dy in range(4, 17)]
+                    self.assertIn(s.colour.lower(), {c.name() for c in band}, f"row {row}")
+                self.assertNotEqual(ground.name(), "#000000")
+                self.assertEqual(self.legend(), shown, "the one on the screen is left alone")
 
     def with_more(self, count: int) -> list:
         more = [self.product(f"{self.XFX}model {n}", "gpu", 900.0 + n) for n in range(count)]
         self.view.refresh()
         return self.ids[:2] + more
-
-    def test_a_legend_that_fills_the_plot_gives_way_until_the_pointer_rests(self) -> None:
-        entries = self.pick(*self.with_more(8))
-        self.assertEqual(len({e[0] for e in entries}), 10)
-        chart = self.view.chart
-        self.assertLess(self.plot().bottom() - chart.legend.sceneBoundingRect().bottom(), 30)
-        for _, tip, where in entries[:9]:
-            chart._on_move(where.center())
-            self.assertTrue(chart.readout.isVisible(), "no date could be read")
-            self.assertFalse(chart.legend.isVisible())
-            self.assertEqual(self.rest(where.center()), tip)
-            self.assertTrue(chart.legend.isVisible())
-            self.assertFalse(chart.readout.isVisible())
 
     def test_the_hover_box_tells_the_names_apart_and_keeps_shop_and_price(self) -> None:
         import re
@@ -2358,6 +2431,7 @@ class TextInTheWindowTests(WindowTest):
 
     def used(self, theme: str) -> dict:
         """what -> (its colour, the backgrounds it lies on)"""
+        from PySide6.QtGui import QPalette
         import re
         from PySide6.QtGui import QColor
         from nandtrack.ui.theme import palette
@@ -2393,9 +2467,8 @@ class TextInTheWindowTests(WindowTest):
             out[f"{name}: shortage"] = (chart.surge_line.label.color.name(), [c["panel"]])
             out[f"{name}: readout"] = (chart.readout.textItem.defaultTextColor().name(),
                                        [c["panel_hi"]])
-        for _, entry in view.chart.legend.items:
-            shown = re.search(r"color: ?#(?:ff)?(\w{6})\b", entry.item.toHtml()).group(1)
-            out["prices: legend"] = ("#" + shown, [c["panel"]])
+        for what, label in (("legend", view.chart._key.names[0]), ("more names", view.chart._key.more)):
+            out[f"prices: {what}"] = (label.palette().color(QPalette.WindowText).name(), [c["panel"]])
         alerts = self.main.settings_view.alerts_table
         out["alerts: Remove"] = (alerts.item(0, 3).foreground().color().name(), page)
         for state in ("ok", "checking", "error"):
@@ -2459,7 +2532,6 @@ class TextInTheWindowTests(WindowTest):
             view.brand.blockSignals(False)
             self.assertEqual(view.chart.plot.getAxis("left").textPen().color().name(),
                              c["ink_dim"].lower())
-            self.assertEqual(view.chart.legend.opts["labelTextColor"].name(), c["ink_dim"].lower())
 
 
 class SmallWindowTests(WindowTest):
@@ -2519,9 +2591,31 @@ class SmallWindowTests(WindowTest):
         label = axis.label.mapRectToParent(axis.label.boundingRect())
         self.assertGreaterEqual(label.top(), 0)
         self.assertLessEqual(label.bottom(), axis.height() + 1)
-        self.assertIsNone(chart.legend)
-        self.assertEqual(chart._key.count(), 5)
+        self.assertEqual(sum(name.isVisible() for name in chart._key.names), 5)
         self.assertLessEqual(chart._key.geometry().bottom(), chart.plot.geometry().top())
+
+    def test_the_dashboard_does_not_scroll_for_a_few_pixels(self) -> None:
+        """A 1920x1080 screen at 125 % leaves 785 pixels inside the window. Windows' letters
+        make the page 6 higher there than it is here."""
+        self.two_shops()
+        stamp = iso(NOW + timedelta(days=9))             # a week's change on the cards
+        for shop in ("gjirafa50", "foleja"):
+            crawl = self.db.start_crawl(shop, "daily", stamp, "{}")
+            self.db.insert_prices([(int(p["id"]), stamp, 790.0, shop, True)
+                                   for p in self.db.products() if p["shop"] == shop])
+            self.db.end_crawl(crawl, "done", True, stamp, "{}")
+        window = self.window()
+        window.show_view("dashboard")
+        board = window.dashboard
+        board.basket.set("\u20ac1,408", "32 GB DDR5 kit + 2 TB NVMe + RTX 5070")
+        for card in board._cards.values():           # two lines, as with real figures
+            card.foot.setText("300 listed \u00b7 200 in stock \u00b7 cheapest \u20ac40 \u00b7 Gjirafa50")
+        window.resize(1360, 785 - 6)
+        for _ in range(8):
+            self.app.processEvents()
+        self.assertTrue(board.shop_row.isVisible() and board.legend_note.text())
+        self.assertEqual({c.height() for c in board._cards.values()}, {187})
+        self.assertEqual(board.scroll.verticalScrollBar().maximum(), 0)
 
     def test_the_longest_entries_of_the_filters_fit_beside_their_arrows(self) -> None:
         from PySide6.QtWidgets import QStyle, QStyleOptionComboBox
@@ -2654,7 +2748,7 @@ class StillChartTests(WindowTest):
         chart = board.chart
 
         def look() -> tuple:
-            labels = [chart._key.itemAt(i).widget() for i in range(chart._key.count())]
+            labels = chart._key.names
             return (self.geometry(chart), chart.plot.getPlotItem().vb.viewRange(),
                     [(id(w), w.text(), w.isVisible(), w.geometry().getRect()) for w in labels])
         for size in ((1360, 860), (1040, 640)):
@@ -2729,7 +2823,7 @@ class StillChartTests(WindowTest):
         chart = board.chart
 
         def look() -> tuple:
-            labels = [chart._key.itemAt(i).widget() for i in range(chart._key.count())]
+            labels = chart._key.names
             return self.geometry(chart), [(id(w), w.isVisible()) for w in labels]
         self.assertEqual(self.unseen(chart, board.refresh), [], "the same figures draw nothing")
         stamp = iso(NOW + timedelta(days=5))
@@ -2753,12 +2847,28 @@ class StillChartTests(WindowTest):
                for price in (9.0, 55.5, 100.0, 1290.0)]
         self.main.show_view("ram")
         view = self.main._views["ram"]
-        for picked in ([ids[1]], [ids[0]], [ids[2]], ids[:3], [ids[3]], [ids[0]]):
+        self.settle()
+        view._select_ids([ids[0]])
+        for picked in ([ids[1]], [ids[2]], [ids[3]], [ids[0]]):
             with self.subTest(picked=picked):
                 seen = self.frames(view.chart, lambda: (
-                    self.geometry(view.chart), bool(view.chart.legend.items),
-                    view.chart.legend.isVisible()), lambda: view._select_ids(picked))
+                    self.geometry(view.chart), view.chart._key.geometry().getRect()),
+                    lambda: view._select_ids(picked))
                 self.assertEqual([frame for frame in seen if frame != seen[0]], [])
+
+    def test_several_products_move_the_plot_once(self) -> None:
+        """Their names need rows: it goes to its new place at once, not by way of others."""
+        ids = [self.product(f"Memorie RAM Kingston FURY Beast RGB {n}, 32 GB DDR5, 6000 MHz CL30, "
+                            "KF560C30BBEAK2-32", "ram", 100.0 + n) for n in range(10)]
+        self.main.show_view("ram")
+        view = self.main._views["ram"]
+        view._select_ids([ids[0]])
+        for picked, rows in ((ids[:3], 3), (ids, 4), (ids[:1], 1)):
+            with self.subTest(picked=len(picked)):
+                seen = self.frames(view.chart, lambda: view.chart.plot.geometry().getRect(),
+                                   lambda: view._select_ids(picked))
+                self.assertEqual(list(dict.fromkeys(seen)), [seen[0], seen[-1]])
+                self.assertEqual(seen[-1][1], 20 * rows + 2)
 
 
 class AxisLabelTests(WindowTest):

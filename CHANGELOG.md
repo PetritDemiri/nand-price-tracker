@@ -32,9 +32,14 @@ In detail:
   it changed and saved it, theme and currency included, and the page stopped there. Now the
   page scrolls on. An open list still scrolls, and the arrow keys, typing and the small
   arrows work as before.
+- **The product names stand above the chart** in the categories too, as on the dashboard. They
+  lay over the plot, where a price line could run through a name. They take four rows at
+  most: with more products the last row says how many more there are, and pointing at it
+  lists them. Pointing at a shortened name still shows it whole. Save chart writes every
+  name into the picture.
 - **No gaps in the top corners** of the table under "Moved most this week", no white line at
   the right edge of a chart at 125% and 175% scaling, and no sideways scroll bar on the
-  dashboard for the sake of a few pixels at 150%.
+  dashboard for the sake of a few pixels at 150%, nor one up and down at 125%.
 - **"7 days" in the category tables counts only what was in stock too**, both now and a week
   ago, like "Moved most this week". Otherwise it shows a dash, and hovering over it says why.
   "Since first seen" still compares prices as the shop listed them, and says so.

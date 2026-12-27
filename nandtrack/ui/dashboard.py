@@ -88,7 +88,7 @@ class Dashboard(QWidget):
 
         self.scroll = scrolling_page(self, by_key=True)
         root = QVBoxLayout(self.scroll.widget())
-        root.setContentsMargins(MARGIN, 18, MARGIN, 12)
+        root.setContentsMargins(MARGIN, 14, MARGIN, 8)
         root.setSpacing(GAP)
 
         root.addLayout(self._build_header())
@@ -284,8 +284,7 @@ class Dashboard(QWidget):
         layout.addLayout(head)
         layout.addWidget(self.shop_row)
 
-        self.chart = PriceChart(self.settings.theme, legend_above=True,
-                                smallest=INDEX_SMALLEST_RANGE)
+        self.chart = PriceChart(self.settings.theme, smallest=INDEX_SMALLEST_RANGE)
         self.chart.plot.setMinimumHeight(CHART_MIN_HEIGHT)
         self.chart.set_mode("price")
         self.chart.set_value_label("index (100 = first crawl)")
