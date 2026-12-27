@@ -26,7 +26,7 @@ from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtCore import QEvent, QObject, Qt, Signal
-    from PySide6.QtWidgets import QAbstractButton, QApplication, QHeaderView
+    from PySide6.QtWidgets import QAbstractButton, QApplication, QHeaderView, QWidget
     from nandtrack import discovery, market, marketdata, review
     from nandtrack.config import Settings
     from nandtrack.db import DELISTED, Database, iso
@@ -2406,6 +2406,283 @@ class MoversListTests(WindowTest):
         for width, height in ((1040, 640), (1360, 860)):
             self.at(width, height, "dark")
             self.assertEqual(self.table.horizontalScrollBar().maximum(), 0)
+
+
+class BackInStockTests(WindowTest):
+    """ "Back in stock this week": the movers' table as a second list, and the line under it."""
+
+    MOVED, BACK = "Moved most this week", "Back in stock this week"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.settings.track("gjirafa50", True)
+        self.now = datetime.now(timezone.utc)
+        self.moved = [self.product(f"Kartelë grafike MSI GeForce RTX 5070 {i}", "gpu")
+                      for i in range(12)]
+        for days, factor in ((8, 1.0), (0.1, 1.1)):
+            self.read(days, {pid: 700.0 * (factor + (factor - 1) * i / 50)
+                             for i, pid in enumerate(self.moved)})
+        crawl = self.db.start_crawl("gjirafa50", "daily", iso(self.now), "{}")
+        self.db.end_crawl(crawl, "done", True, iso(self.now), "{}")      # no first-run panel
+        self.opened = []
+        patch = mock.patch("nandtrack.ui.widgets.QDesktopServices.openUrl",
+                           side_effect=lambda url: self.opened.append(url.toString()) or True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def read(self, days: float, prices: dict, stock: bool = True) -> None:
+        stamp = iso(self.now - timedelta(days=days))
+        self.db.insert_prices([(pid, stamp, price, "gjirafa50", stock)
+                               for pid, price in prices.items()])
+
+    def return_some(self, count: int, days: float = 1, price: float = 130.0,
+                    category: str = "ram", step: float = 1) -> list:
+        ids = [self.product(f"Memorie RAM Kingston Fury Beast, DDR5, 16GB {days} {i}", category)
+               for i in range(count)]
+        self.read(6.5, {pid: 100.0 for pid in ids}, stock=False)
+        self.read(days, {pid: price + i * step for i, pid in enumerate(ids)})
+        return ids
+
+    def open(self, theme: str = "dark", size=(1360, 860)) -> None:
+        self.main = self.window()
+        self.main.apply_theme(theme)
+        self.main.resize(*size)
+        self.main.show_view("dashboard")
+        self.board = self.main.dashboard
+        self.table, self.line = self.board.movers, self.board.back_line
+        self.settle()
+
+    def settle(self) -> None:
+        for _ in range(8):
+            self.app.processEvents()
+
+    def switch(self) -> None:
+        self.line.link.click()
+        self.settle()
+
+    def ids(self) -> list:
+        return [self.table.item(r, 0).data(Qt.UserRole) for r in range(self.table.rowCount())]
+
+    def says(self) -> str:
+        return self.line.text.text() + self.line.link.text() if self.line.isVisible() else ""
+
+    def head(self) -> tuple:
+        return self.board.movers_title.text(), self.table.horizontalHeaderItem(2).text()
+
+    def places(self) -> list:
+        """Of everything on the page, but not of what is inside the table or the line."""
+        return [w.geometry().getRect() for w in self.board.scroll.widget().findChildren(QWidget)
+                if w is not self.board.movers_title
+                and w not in (self.line.text, self.line.link)
+                and (w is self.table or not self.table.isAncestorOf(w))]
+
+    def test_the_link_turns_one_list_into_the_other_and_nothing_moves(self) -> None:
+        returned = self.return_some(40)
+        for theme, size in itertools.product(("dark", "light"), ((1360, 860), (1040, 640))):
+            with self.subTest(theme=theme, size=size):
+                self.open(theme, size)
+                self.assertEqual(self.head(), (self.MOVED, "7 days"))
+                self.assertEqual(self.says(), "40 back in stock, on average 49% dearer \u00b7 "
+                                              "Show them")
+                first, places = self.ids(), self.places()
+                self.switch()
+                self.assertEqual(self.head(), (self.BACK, "Change"))
+                self.assertEqual(self.says(), "Compared with their old price \u00b7 "
+                                              "Show moved most")
+                self.assertEqual(self.ids(), returned[::-1])         # all, dearest first
+                self.assertEqual(self.table.item(0, 2).text(), "+69.0%")
+                self.assertGreater(self.table.verticalScrollBar().maximum(), 0)
+                self.assertEqual(self.table.horizontalScrollBar().maximum(), 0)
+                self.assertEqual(self.places(), places)
+                self.table.verticalScrollBar().setValue(20)
+                self.switch()
+                self.assertEqual((self.head(), self.ids()), ((self.MOVED, "7 days"), first))
+                self.assertEqual(self.table.verticalScrollBar().value(), 0)
+                self.assertEqual(self.places(), places)
+
+    def test_ten_rows_fit_at_the_first_size_under_a_long_watchlist(self) -> None:
+        self.return_some(3)
+        for i in range(5):
+            self.db.set_watched(self.product("Kartelë grafike Gigabyte GeForce RTX 5060 Ti "
+                                             f"WINDFORCE OC, 16GB GDDR7, e zezë {i}", "gpu"), True)
+        self.open()
+        self.assertEqual(self.table.rowCount(), 10)
+        self.assertGreaterEqual(self.board.watch_note.height(),
+                                3 * self.board.watch_note.fontMetrics().height())
+        self.assertGreaterEqual(self.table.viewport().height(),
+                                sum(self.table.rowHeight(r) for r in range(10)))
+        self.assertEqual(self.table.verticalScrollBar().maximum(), 0)
+
+    def test_the_line_is_one_line_between_the_table_and_the_watchlist(self) -> None:
+        self.return_some(1100, price=99.6, step=0)
+        for size in ((1040, 640), (1290, 700), (1360, 860)):
+            self.open(size=size)
+            self.assertEqual(self.says(), "1,100 back in stock, on average about the same price \u00b7 "
+                                          "Show them")
+            for _ in range(2):
+                for part in (self.line.text, self.line.link):
+                    self.assertFalse(getattr(part, "wordWrap", bool)())
+                    self.assertGreaterEqual(part.width(),
+                                            part.fontMetrics().horizontalAdvance(part.text()))
+                self.assertLess(self.line.height(), 1.6 * self.line.text.fontMetrics().height())
+                self.assertGreater(self.line.y(), self.table.geometry().bottom())
+                self.assertLess(self.line.geometry().bottom(), self.board.watch_note.y())
+                self.switch()
+
+    def test_what_it_says(self) -> None:
+        for price, count, text in ((100.2, 1, "1 back in stock, about the same price"),
+                                   (70.0, 1, "2 back in stock, on average 16% cheaper"),
+                                   (143.0, 1, "3 back in stock, on average about the same price")):
+            self.return_some(count, price=price)
+            self.open()
+            self.assertEqual(self.says(), text + " \u00b7 Show them")
+
+    def test_pointing_at_it_shows_each_category(self) -> None:
+        self.return_some(2, price=130.0)
+        self.return_some(1, price=80.0, category="nvme_ssd")
+        self.open()
+        for _ in range(2):
+            self.assertEqual(self.line.toolTip().splitlines()[1:],
+                             ["Desktop RAM: 2, 30% dearer", "NVMe SSDs: 1, 20% cheaper"])
+            self.assertEqual((self.line.text.toolTip(), self.line.link.toolTip()), ("", ""))
+            self.switch()                                   # so theirs is the line's own
+
+    def test_pointing_at_a_product_shows_its_old_price(self) -> None:
+        self.return_some(1)
+        self.open()
+        self.assertNotIn("Old price", self.table.item(0, 0).toolTip())
+        self.switch()
+        seen, back = (f"{(self.now - timedelta(days=d)).astimezone():%d %b %Y}" for d in (6.5, 1))
+        lines = self.table.item(0, 0).toolTip().splitlines()
+        self.assertEqual(lines[0], self.table.item(0, 0).text())
+        self.assertEqual(lines[2], f"Old price \u20ac100.00, last seen {seen} "
+                                   f"\u00b7 back in stock {back}")
+        self.assertEqual(lines[3], "Double-click to open the chart")
+
+    def test_nothing_came_back_no_line(self) -> None:
+        self.open()
+        self.assertEqual((self.says(), self.line.isVisible()), ("", False))
+        returned = self.return_some(2)
+        self.main.pages.changed()
+        self.settle()
+        self.assertTrue(self.line.isVisible())
+        self.switch()
+        self.read(0, {pid: 130.0 for pid in returned}, stock=False)
+        self.main.pages.changed()                          # the last ones are gone again
+        self.settle()
+        self.assertFalse(self.line.isVisible())
+        self.assertEqual(self.head(), (self.MOVED, "7 days"))
+        self.assertEqual(self.table.rowCount(), 10)
+
+    def test_with_returns_but_no_week_to_compare_nothing_moves_either(self) -> None:
+        self.db.conn.execute("UPDATE products SET status='delisted'")
+        self.db.conn.commit()
+        self.return_some(3)
+        self.open()
+        self.assertEqual((self.table.rowCount(), self.board.movers_empty.isVisible()), (0, True))
+        places = self.places()
+        self.switch()
+        self.assertEqual((self.table.rowCount(), self.board.movers_empty.isVisible()), (3, False))
+        self.assertEqual(self.places(), places)
+
+    def test_new_data_leaves_the_list_and_your_place(self) -> None:
+        returned = self.return_some(40, days=2)
+        self.open()
+        self.switch()
+        self.table.setCurrentCell(24, 1)
+        self.table.verticalScrollBar().setValue(18)
+        pid, top = self.ids()[24], self.ids()[18]
+        for elsewhere in (False, True):                     # on screen, and behind another page
+            if elsewhere:
+                self.main.show_view("gpu")
+            newer = self.return_some(5, days=0, price=400.0 if elsewhere else 300.0)
+            self.read(0, {top: 999.0} if elsewhere else {returned[0]: 50.0})
+            self.main.pages.changed()
+            self.settle()
+            self.main.show_view("dashboard")
+            self.settle()
+            self.assertEqual(self.head()[0], self.BACK)
+            self.assertEqual(set(self.ids()[:5]), set(newer))
+            self.assertEqual(self.board._selected_mover(), pid)
+            self.assertEqual(self.table.currentColumn(), 1)
+            if not elsewhere:                               # there the top one itself moved
+                self.assertEqual(self.ids()[self.table.verticalScrollBar().value()], top)
+        self.assertTrue(self.board.mover_page_btn.isEnabled())
+
+    def test_the_top_one_in_view_gone_the_next_takes_its_place(self) -> None:
+        self.return_some(40)
+        self.open()
+        self.switch()
+        self.table.verticalScrollBar().setValue(18)
+        top, following = self.ids()[18:20]
+        self.read(0, {top: 130.0}, stock=False)
+        self.main.pages.changed()
+        self.settle()
+        self.assertEqual(self.ids()[self.table.verticalScrollBar().value()], following)
+        self.assertIsNone(self.board._selected_mover())
+
+    def test_new_data_keeps_the_mover_you_chose(self) -> None:
+        self.open()
+        self.table.selectRow(3)
+        pid = self.board._selected_mover()
+        self.read(0, {pid: 2000.0})                         # now the one that moved most
+        self.main.pages.changed()
+        self.settle()
+        self.assertEqual((self.ids()[0], self.board._selected_mover()), (pid, pid))
+
+    def test_the_app_starts_on_moved_most(self) -> None:
+        self.return_some(3)
+        self.open()
+        self.switch()
+        self.assertEqual(self.head()[0], self.BACK)
+        self.open()
+        self.assertEqual(self.head()[0], self.MOVED)
+
+    def test_double_click_and_open_shop_page(self) -> None:
+        self.return_some(3)
+        self.open()
+        self.switch()
+        self.assertFalse(self.board.mover_page_btn.isEnabled())
+        self.table.selectRow(1)
+        pid = self.ids()[1]
+        self.board.mover_page_btn.click()
+        self.assertEqual(self.opened, [self.db.product(pid)["url"]])
+        shown = []
+        self.board.open_product.connect(shown.append)
+        self.table.cellDoubleClicked.emit(1, 2)
+        self.assertEqual(shown, [pid])
+
+    def test_both_links_by_key(self) -> None:
+        from PySide6.QtTest import QTest
+        self.return_some(3)
+        self.open()
+        self.main.activateWindow()
+        self.settle()
+        for key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self.table.setFocus(Qt.MouseFocusReason)
+            QTest.keyClick(self.table, Qt.Key_Tab)
+            self.assertIs(QApplication.focusWidget(), self.line.link)
+            self.settle()
+            ring, = KeyboardFocusTests.rings()
+            self.assertGreaterEqual(ring.width(), self.line.link.width())
+            for expected in (self.BACK, self.MOVED):
+                QTest.keyClick(self.line.link, key)
+                self.settle()
+                self.assertEqual(self.head()[0], expected, key)
+                self.assertIs(QApplication.focusWidget(), self.line.link)
+                self.assertEqual(ring.width(), self.line.link.width() + 6)
+
+    def test_the_other_theme_colours_the_list(self) -> None:
+        from nandtrack.ui.theme import change_colour
+        self.return_some(3)
+        self.open("dark")
+        self.switch()
+        self.settings.theme = "light"
+        self.main.apply_theme("light")
+        self.settle()
+        for row in range(3):
+            self.assertEqual(self.table.item(row, 2).foreground().color().name().upper(),
+                             change_colour("light", 30.0).upper())
 
 
 class TextInTheWindowTests(WindowTest):

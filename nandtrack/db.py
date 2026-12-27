@@ -353,6 +353,10 @@ class Database:
             self.conn.execute("ALTER TABLE prices ADD COLUMN in_stock INTEGER")
         if "old_price" not in price_columns:
             self.conn.execute("ALTER TABLE prices ADD COLUMN old_price REAL")
+        # When a product was last listed as out of stock (came_back), without its whole
+        # history. Not in SCHEMA: an old database has the column only from here on.
+        self.conn.execute("CREATE INDEX IF NOT EXISTS ix_prices_out "
+                          "ON prices(product_id, ts) WHERE in_stock = 0")
         self._split_out_modelled()
         if self._rebuild_products():
             self._retire_builtins()
@@ -1037,6 +1041,40 @@ class Database:
         """product_id -> (timestamp, lowest price) for every product, one query."""
         return {pid: (parse_iso(ts), price) for pid, ts, price in self.conn.execute(
             "SELECT product_id, last_ts, last_price FROM price_summary")}
+
+    def came_back(self, since: str) -> List[Tuple[int, str, str, float, str]]:
+        """(product, when it was in stock again, since when it had been found out of stock,
+        the last price shown before it came back, when) for each product in stock now that
+        was found out of stock at some time and in stock again at `since` or later.
+
+        Out of stock is what a shop said, or a crawl that no longer found it; a reading
+        that didn't know the stock is neither. Every part is a lookup by product and time,
+        so a long history costs no more. MIN(+price): see _summary_of."""
+        mine = "FROM prices WHERE product_id = pid"
+        return [tuple(row) for row in self.conn.execute(f"""
+            WITH away AS MATERIALIZED (
+                SELECT product_id AS pid, MAX(
+                    COALESCE((SELECT MAX(ts) FROM prices o WHERE o.product_id = s.product_id
+                              AND o.in_stock = 0 AND NOT EXISTS (
+                                  SELECT 1 FROM prices i WHERE i.product_id = o.product_id
+                                  AND i.ts = o.ts AND i.in_stock = 1)), ''),
+                    COALESCE((SELECT MAX(ts) FROM sold_out g
+                              WHERE g.product_id = s.product_id), '')) AS last_out
+                FROM price_summary s WHERE s.in_stock = 1 AND s.stock_ts = s.last_ts),
+            back AS MATERIALIZED (
+                SELECT pid, (SELECT MIN(ts) {mine} AND ts > last_out AND in_stock = 1) AS back,
+                       COALESCE((SELECT MAX(ts) {mine} AND ts < last_out AND in_stock = 1), '')
+                           AS had
+                FROM away WHERE last_out > ''),
+            seen AS MATERIALIZED (
+                SELECT pid, back, had, (SELECT MAX(ts) {mine} AND ts < back) AS old_ts
+                FROM back WHERE back >= ?)
+            SELECT pid, back,
+                   MIN(COALESCE((SELECT MIN(ts) {mine} AND ts > had AND in_stock = 0), back),
+                       COALESCE((SELECT MIN(ts) FROM sold_out WHERE product_id = pid
+                                 AND ts > had), back)),
+                   (SELECT MIN(+price) {mine} AND ts = old_ts), old_ts
+            FROM seen WHERE old_ts IS NOT NULL""", (since,))]
 
     def price_between_map(self, oldest: str, newest: str) -> dict:
         """product_id -> (the cheapest price at the latest observation in [oldest, newest],

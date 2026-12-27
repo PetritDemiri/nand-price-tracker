@@ -45,6 +45,11 @@ INDEX_RULE = f"2, in stock only, at least {MIN_MATCHED} matched"
 FOLLOWED_FOR = timedelta(days=7)
 ONE_ROUND = timedelta(hours=6)
 
+# "Back in stock this week": away for two days, to the nearest day, as a daily crawl runs
+# at another hour each day. Missing from one alone is 20 to 30 hours, from two 40 or more.
+BACK_WITHIN = timedelta(days=7)
+AWAY_FOR = timedelta(days=1.5)
+
 
 def pct(new: Optional[float], old: Optional[float]) -> Optional[float]:
     if not new or not old:
@@ -500,6 +505,41 @@ def movers(db: Database, limit: int = 8, products: Optional[Sequence[ProductStat
              if stat.week is not None and abs(stat.week) >= 0.05]
     moved.sort(key=lambda item: abs(item[1]), reverse=True)
     return moved[:limit]
+
+
+@dataclass(frozen=True)
+class Return:
+    """A product in stock again, and the last price its shop showed before."""
+    stat: ProductStat
+    back: datetime                   # the first time it was found in stock again
+    old_price: float                 # shown in stock or not
+    old_seen: datetime
+    change: float                    # % from that price to the one now
+
+
+def came_back(db: Database, products: Optional[Sequence[ProductStat]] = None) -> List[Return]:
+    """What is in stock now and came back within the last week, after two days or more out
+    of stock: the newest day first, then the largest change. One the shop never listed
+    before is new, not back: nothing ever found it out of stock. In no index: that
+    counts these moves by a rule of its own (chain_index)."""
+    found = {pid: (parse_iso(back), parse_iso(gone), old, parse_iso(seen))
+             for pid, back, gone, old, seen in
+             db.came_back((_now() - BACK_WITHIN).isoformat())}
+    returns = []
+    for stat in product_stats(db) if products is None else products:
+        if stat.id in found and stat.listed:
+            back, gone, old, seen = found[stat.id]
+            change = pct(stat.current, old)
+            if change is not None and back - gone >= AWAY_FOR:
+                returns.append(Return(stat, back, old, seen, change))
+    returns.sort(key=lambda r: (-r.back.astimezone().toordinal(), -abs(r.change), r.stat.name))
+    return returns
+
+
+def average_change(returns: Iterable[Return]) -> Optional[float]:
+    """The geometric mean of their changes, in %: twice as dear and half as dear cancel out."""
+    logs = [math.log(r.stat.current / r.old_price) for r in returns]
+    return (math.exp(math.fsum(logs) / len(logs)) - 1) * 100.0 if logs else None
 
 
 # -- a mid-range build's memory bill ----------------------------------------------

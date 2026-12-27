@@ -13,6 +13,7 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from itertools import product as every
 from pathlib import Path
+from unittest import mock
 
 from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
 
@@ -136,6 +137,118 @@ class MoversTests(TempDb):
         moved = analytics.movers(self.db)
         self.assertEqual([(m[0].id, round(m[1], 1)) for m in moved],
                          [(big, -20.0), (small, 1.0)])
+
+
+class CameBackTests(TempDb):
+    """ "Back in stock this week": gone for two days or more, back within seven."""
+
+    def sell_out(self, when: str, *pids: int) -> None:
+        """A complete crawl no longer found them: no price, only that."""
+        crawl = self.db.start_crawl("gjirafa50", "daily", when, "{}")
+        self.db.end_crawl(crawl, "done", True, when, "{}", pids)
+
+    def read(self, pid: int, *readings) -> int:
+        """(days ago, price, in stock) each."""
+        self.db.insert_prices([(pid, ago(days), price, "gjirafa50", stock)
+                               for days, price, stock in readings])
+        return pid
+
+    def back(self) -> list:
+        return [(r.stat.id, round(r.change, 1)) for r in analytics.came_back(self.db)]
+
+    def test_gone_two_days_and_back(self) -> None:
+        said = self.read(self.product("said"), (9, 100.0, True), (5, 100.0, False),
+                         (2, 130.0, True))
+        unseen = self.read(self.product("unseen"), (9, 100.0, True))
+        self.sell_out(ago(5), unseen)
+        self.read(unseen, (2, 80.0, True))
+        self.assertEqual(self.back(), [(said, 30.0), (unseen, -20.0)])
+        self.assertEqual(analytics.movers(self.db), [(self.stat(said), 30.0),
+                                                     (self.stat(unseen), -20.0)])
+
+    def test_two_days_are_counted_to_the_nearest(self) -> None:
+        """A daily crawl runs at another hour each day: missed by two is 40 to 58 hours."""
+        for hours, counts in ((20, False), (29, False), (35, False), (37, True), (46, True),
+                              (48, True), (58, True)):
+            pid = self.read(self.product(str(hours)), (6, 100.0, True),
+                            (1 + hours / 24, 100.0, False), (1, 150.0, True))
+            self.assertEqual(pid in dict(self.back()), counts, hours)
+
+    def test_a_long_absence_seen_only_at_its_ends_counts_from_when_it_was_found(self) -> None:
+        pid = self.read(self.product("a"), (30, 100.0, True))        # in stock for all we know
+        self.sell_out(ago(2), pid)
+        self.read(pid, (1, 150.0, True))
+        self.assertEqual(self.back(), [])
+
+    def test_the_stretch_right_before_is_the_one_judged(self) -> None:
+        pid = self.read(self.product("a"), (20, 100.0, True), (15, 100.0, False),
+                        (4, 110.0, True), (3, 110.0, False), (2, 120.0, True))
+        self.assertEqual(self.back(), [])                  # then for days, now for one
+        pid = self.read(self.product("b"), (20, 100.0, True), (6, 100.0, False),
+                        (5, 100.0, None), (4, 105.0, False), (3, 120.0, True), (1, 130.0, True))
+        found, = analytics.came_back(self.db)
+        self.assertEqual((found.stat.id, found.old_price, round(found.change, 1)),
+                         (pid, 105.0, 23.8))
+        self.assertAlmostEqual((analytics._now() - found.back) / timedelta(days=1), 3, 2)
+        self.assertAlmostEqual((analytics._now() - found.old_seen) / timedelta(days=1), 4, 2)
+
+    def test_the_old_price_is_the_last_one_shown_in_stock_or_not(self) -> None:
+        pid = self.read(self.product("a"), (9, 100.0, True))
+        self.sell_out(ago(6), pid)
+        self.read(pid, (4, 125.0, False), (1, 150.0, True))
+        self.assertEqual(self.back(), [(pid, 20.0)])
+
+    def test_what_does_not_count(self) -> None:
+        self.read(self.product("new"), (1, 100.0, True))
+        self.read(self.product("always there"), (9, 100.0, True), (1, 150.0, True))
+        self.read(self.product("long back"), (20, 100.0, False), (8, 150.0, True),
+                  (1, 160.0, True))
+        self.read(self.product("gone again"), (9, 100.0, False), (3, 150.0, True),
+                  (1, 150.0, False))
+        self.read(self.product("stock unknown now"), (9, 100.0, False), (3, 150.0, True),
+                  (1, 150.0, None))
+        self.read(self.product("stock was unknown"), (9, 100.0, None), (1, 150.0, True))
+        self.sell_out(ago(0), self.read(self.product("gone unseen"), (9, 100.0, False),
+                                        (3, 150.0, True)))
+        never_priced = self.product("no price before")
+        self.sell_out(ago(5), never_priced)
+        self.read(never_priced, (1, 150.0, True))
+        self.read(self.product("in review", "unclassified"), (9, 100.0, False), (1, 150.0, True))
+        away = self.read(self.product("delisted"), (9, 100.0, False), (1, 150.0, True))
+        self.assertEqual(self.back(), [(away, 50.0)])
+        self.db.conn.execute("UPDATE products SET status='delisted' WHERE id=?", (away,))
+        self.db.conn.commit()
+        self.assertEqual(self.back(), [])
+        self.assertEqual(analytics.came_back(
+            self.db, analytics.product_stats(self.db, include_delisted=True)), [])
+
+    def test_first_found_out_of_stock_is_not_new(self) -> None:
+        pid = self.read(self.product("a"), (9, 100.0, False), (1, 150.0, True))
+        self.assertEqual(self.back(), [(pid, 50.0)])
+
+    def test_the_newest_day_first_then_the_largest_change(self) -> None:
+        noon = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+        with mock.patch.object(analytics, "_now", lambda: noon):
+            ids = {}
+            for name, days, hour, price in (("a", 3, 6, 101.0), ("b", 3, 9, 100.0),
+                                            ("c", 3, 7, 60.0), ("d", 1, 6, 101.0),
+                                            ("e", 1, 6, 130.0)):
+                ids[self.product(name)] = name
+                pid = max(ids)
+                when = (noon - timedelta(days=days)).replace(hour=hour)
+                self.db.insert_prices([
+                    (pid, iso(noon - timedelta(days=8)), 100.0, "gjirafa50", False),
+                    (pid, iso(when), price, "gjirafa50", True)])
+            self.assertEqual("".join(ids[pid] for pid, _ in self.back()), "edcab")
+
+    def test_the_average_is_the_geometric_mean(self) -> None:
+        self.assertIsNone(analytics.average_change([]))
+        for name, price in (("a", 200.0), ("b", 50.0)):
+            self.read(self.product(name), (9, 100.0, False), (1, price, True))
+        self.assertAlmostEqual(analytics.average_change(analytics.came_back(self.db)), 0.0)
+        self.read(self.product("c"), (9, 100.0, False), (1, 270.0, True))
+        self.assertAlmostEqual(analytics.average_change(analytics.came_back(self.db)),
+                               (2.7 ** (1 / 3) - 1) * 100)
 
 
 # -- the chained index: pure maths -------------------------------------------------

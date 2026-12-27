@@ -628,7 +628,7 @@ class TextColourTests(LookTest):
             self.assertGreaterEqual({s for s, _, _ in pairs}, {
                 "QWidget", "#CardFoot", "#NavGroup", "#NavRail QPushButton:checked",
                 "QHeaderView::section", "#StatusText", "#Warning", "#DangerText",
-                "QPushButton#Primary", "QPushButton#Danger", "#BannerButton:pressed",
+                "QPushButton#Primary", "QPushButton#Danger", "QPushButton#Link", "#BannerButton:pressed",
                 "QLineEdit placeholder", "QTableView selected", "QTableView every other row",
                 "QToolTip", "QMenu::item:selected"})
             for selector, ink, ground in pairs:

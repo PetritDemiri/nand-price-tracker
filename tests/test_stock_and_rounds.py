@@ -66,6 +66,10 @@ class MigrationTests(unittest.TestCase):
         # The modelled row is split out; the real quote stays, stock unknown.
         rows = db.conn.execute("SELECT price, source, in_stock FROM prices").fetchall()
         self.assertEqual([tuple(r) for r in rows], [(62.5, "shop", None)])
+        # Made once the column is there, and the list that uses it can be read.
+        self.assertIn("ix_prices_out", {r["name"] for r in db.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index'")})
+        self.assertEqual(db.came_back(""), [])
         db.close()
         Database(str(path)).close()                                  # second open is a no-op
 

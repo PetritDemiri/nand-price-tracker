@@ -440,6 +440,49 @@ class NoteLabel(QLabel):
                       for text in self._texts])
 
 
+class LinkLine(QWidget):
+    """One line of small text that ends in a link, and never wraps. It takes turns, like
+    NoteLabel: always as wide as the widest of `turns` needs, so that pressing the link
+    moves nothing around it. The link is a button: Tab stops at it, and both Space and
+    Enter press it."""
+
+    pressed = Signal()
+    DOT = " \u00b7 "
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._turns: Sequence[Tuple[str, str]] = ()
+        self.text, self.link = QLabel(), QPushButton()
+        self.text.setObjectName("CardFoot")
+        self.link.setObjectName("Link")
+        self.link.setAutoDefault(True)              # Enter, too
+        self.link.setCursor(Qt.PointingHandCursor)
+        self.link.clicked.connect(self.pressed)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addWidget(self.text)
+        row.addWidget(self.link)
+        row.addStretch(1)
+
+    def show_turn(self, turns: Sequence[Tuple[str, str]], turn: int) -> None:
+        """`turns`: (text, link) of each."""
+        self._turns = tuple(turns)
+        text, link = turns[turn]
+        self.text.setText(text + self.DOT)
+        self.link.setText(link)
+        self.updateGeometry()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        size = super().minimumSizeHint()
+        text, link = (part.fontMetrics().horizontalAdvance for part in (self.text, self.link))
+        return QSize(max([size.width()] + [text(a + self.DOT) + link(b)
+                                           for a, b in self._turns]), size.height())
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.minimumSizeHint()
+
+
 class FlowLayout(QLayout):
     """Left to right, and on to the next line when the width runs out."""
 

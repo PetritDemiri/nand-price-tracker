@@ -264,6 +264,15 @@ QPushButton#Primary {{
     font-weight: 600;
 }}
 QPushButton#Ghost {{ background: transparent; border-color: {c['line']}; }}
+/* A few words to press in a line of small text (LinkLine): as high as that text. */
+QPushButton#Link {{
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: {c['focus']};
+    font-size: 11.5px;
+}}
+QPushButton#Link:hover, QPushButton#Link:pressed {{ text-decoration: underline; }}
 /* A rule that names a button wins over the plain :disabled one above, so each kind
    that sets its own colours has to say what it looks like switched off. */
 QPushButton#Primary:disabled {{

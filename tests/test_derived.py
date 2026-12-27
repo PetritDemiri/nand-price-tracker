@@ -464,6 +464,7 @@ class CostTests(DerivedTest):
         products = analytics.product_stats(self.db)
         analytics.category_stats(self.db, products)
         analytics.movers(self.db, products=products)
+        analytics.came_back(self.db, products)
         analytics.memory_bill(self.db)
         self.db.review_list()
 

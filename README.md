@@ -353,7 +353,11 @@ two shops have an index, the solid lines are the two combined and a button for
 each shop adds its own as thin lines. Its 3M, 1Y and All views add the modelled
 curve behind it, as context. The products that moved most in the last 7 days, from one price in stock to another,
 each after a dot in its category's colour, and a double-click from its row in its category or a button from its page at
-the shop. The chart can be saved as a PNG and the real indexes exported as CSV,
+the shop. A line under them says how many products are **back in stock this week** and how much dearer
+or cheaper on average, and *Show them* lists them all in the same table: those in stock now that came
+back in the last 7 days after two days or more out of stock, each against the last price its shop showed
+before, in stock or not. Two days are counted to the nearest, as a daily crawl runs at another hour each day;
+the average is the geometric mean, and the index has its own rule for these products (below). The chart can be saved as a PNG and the real indexes exported as CSV,
 never the dashed context. And a mid-range build's memory bill: the cheapest
 in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 at any shop, with its
 30-day change. Every "cheapest" names the shop.

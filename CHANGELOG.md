@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **"Back in stock this week" on the dashboard.** A line under "Moved most this week" says how
+  many products came back in the last 7 days after two days or more out of stock, and how much
+  dearer or cheaper they are on average than the last price the shop showed before. **Show
+  them** turns the table into the list of all of them, the newest first and then the largest
+  change, and **Show moved most** turns it back. Pointing at a product shows its old price, when
+  that was last seen and when it came back; pointing at the line shows each category. New
+  prices leave the list and your place in it as they are, and the app always starts on "Moved
+  most this week". The price index and "Moved most this week" count as before.
+- **New prices no longer move your selection** in "Moved most this week" to whatever product
+  took that row.
+
 ## v2.7.0
 
 The price index is right about what you can really buy, products land in the right

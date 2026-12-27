@@ -8,8 +8,9 @@ for everything, the page scrolls. Nothing is squeezed below what it needs.
 from __future__ import annotations
 
 import csv
+from contextlib import contextmanager
 from datetime import timezone
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap
@@ -25,9 +26,9 @@ from .charts import PriceChart, Series
 from .dialogs import MessageBox
 from .names import Label, shorten
 from .theme import change_colour, palette
-from .widgets import (DOT_ROLE, CategoryCard, DottedNames, NoteLabel, StatBlock, ToggleButton,
-                      at_shop, format_change, open_shop_page, num_font, scrolling_page,
-                      set_sheet)
+from .widgets import (DOT_ROLE, CategoryCard, DottedNames, LinkLine, NoteLabel, StatBlock,
+                      ToggleButton, at_shop, format_change, open_shop_page, num_font,
+                      scrolling_page, set_sheet)
 
 
 # The meta key that remembers "Not now".
@@ -41,6 +42,8 @@ CHART_MIN_HEIGHT = 160
 # One point on an index of 100. Half a point is a move the index is there to show.
 INDEX_SMALLEST_RANGE = 0.01
 MOVERS_MIN_WIDTH = 300
+# The table under the cards shows one of two lists: (its title, its last column).
+MOVED, BACK = ("Moved most this week", "7 days"), ("Back in stock this week", "Change")
 WATCH_NAME_MOST = 48                    # letters of each of the three names under the movers
 MARGIN, GAP, SCROLL_BAR = 20, 14, 10
 RANGE_WIDTH = 83                        # the short ones too: easy to hit, in one rhythm
@@ -49,6 +52,12 @@ RANGE_WIDTH = 83                        # the short ones too: easy to hit, in on
 def _names(names) -> str:
     names = list(names)
     return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else "".join(names)
+
+
+def _dearer(change: float) -> str:
+    whole = round(change)
+    return (f"{abs(whole):,}% {'dearer' if whole > 0 else 'cheaper'}" if whole
+            else "about the same price")
 
 
 # Two generations closer than this, in shares of the listings, are an even split.
@@ -84,6 +93,10 @@ class Dashboard(QWidget):
         self._notes: tuple = ()          # under the chart: real prices only, with the curve
         self._cats: list = []
         self._indexed: list = []         # shops with an index of their own, by key
+        self._moved: list = []           # the two lists of the movers' table ...
+        self._returns: list = []
+        self._show_back = False          # ... which it shows; never remembered ...
+        self._shown: tuple = ()          # ... and what it says: (title, rows)
         self._bill_change = None         # the memory bill's, in 30 days, which colours it
 
         self.scroll = scrolling_page(self, by_key=True)
@@ -319,14 +332,14 @@ class Dashboard(QWidget):
         panel.setObjectName("Panel")
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(8)
+        layout.setSpacing(6)             # ten rows and all three lines fit at the first size
 
-        title = QLabel("Moved most this week")
-        title.setObjectName("Heading")
-        title.setStyleSheet("font-size:15px;")
+        self.movers_title = QLabel(MOVED[0])
+        self.movers_title.setObjectName("Heading")
+        self.movers_title.setStyleSheet("font-size:15px;")
         head = QHBoxLayout()
         head.setSpacing(8)
-        head.addWidget(title)
+        head.addWidget(self.movers_title)
         head.addStretch(1)
         # As in the review list and the categories. Double-click still opens the
         # product in its category, as it always has.
@@ -341,7 +354,7 @@ class Dashboard(QWidget):
 
         self.movers = QTableWidget(0, 3)
         self.movers.setObjectName("Movers")
-        self.movers.setHorizontalHeaderLabels(["Product", "Now", "7 days"])
+        self.movers.setHorizontalHeaderLabels(["Product", "Now", MOVED[1]])
         self.movers.setItemDelegateForColumn(0, DottedNames(self.movers))
         self.movers.verticalHeader().setVisible(False)
         self.movers.setAlternatingRowColors(True)
@@ -361,6 +374,11 @@ class Dashboard(QWidget):
         self.movers_empty.setObjectName("CardFoot")
         self.movers_empty.setWordWrap(True)
         layout.addWidget(self.movers_empty)
+
+        self.back_line = LinkLine()
+        self.back_line.pressed.connect(self._switch_list)
+        self.back_line.hide()
+        layout.addWidget(self.back_line)
 
         self.watch_note = QLabel()
         self.watch_note.setObjectName("CardFoot")
@@ -390,7 +408,12 @@ class Dashboard(QWidget):
         self._draw_index()
         self.export_btn.setEnabled(bool(self.index_rows()))
 
-        self._fill_movers(products)
+        self._moved = analytics.movers(self.db, limit=10, products=products)
+        self._returns = analytics.came_back(self.db, products)
+        self._show_back = self._show_back and bool(self._returns)
+        self._fill_movers(self._place())
+        self._sync_mover_page()                 # its product may have a page only now
+        self._fill_watch_note()
         self._fill_bill()
         self._update_first_run()
         self.arrange()                          # the shop buttons change what fits
@@ -599,32 +622,117 @@ class Dashboard(QWidget):
         self.legend_note.setText(hidden if self._range == "real" and self.chart.has_data()
                                  else model)
 
-    def _fill_movers(self, products) -> None:
-        rows = analytics.movers(self.db, limit=10, products=products)
-        self.movers.setRowCount(len(rows))
-        self.movers_empty.setVisible(not rows)
-        for r, (stat, change) in enumerate(rows):
-            name = QTableWidgetItem(stat.name)
-            name.setData(Qt.UserRole, stat.id)
-            name.setToolTip(f"{stat.name}\n{CATEGORIES[stat.category]['label']} \u00b7 "
-                            f"{at_shop(stat.brand, stat.shop)} \u00b7 {stat.interface}\n"
-                            "Double-click to open the chart")
-            name.setData(DOT_ROLE, CATEGORIES[stat.category]["colour"])
+    @contextmanager
+    def _columns_still(self):
+        """Fit the columns to what is in them once, not after every cell: with a hundred
+        rows and more, each cell measured them all again."""
+        header = self.movers.horizontalHeader()
+        for column in (1, 2):
+            header.setSectionResizeMode(column, QHeaderView.Fixed)
+        try:
+            yield
+        finally:
+            for column in (1, 2):
+                header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
 
-            price = QTableWidgetItem(self.settings.money(stat.current))
-            price.setFont(num_font(10))
-            price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    def _fill_movers(self, place: Optional[tuple] = None) -> None:
+        """The list that is chosen, from what refresh() read, back at `place`. One that
+        would say what the table says already is left as it is."""
+        title, last = BACK if self._show_back else MOVED
+        self.movers_title.setText(title)
+        chosen = ([(r.stat, r.change, self._was(r)) for r in self._returns] if self._show_back
+                  else [(stat, change, "") for stat, change in self._moved])
+        # Beside the other list it leaves its room empty, so that the table stays as it is.
+        policy = self.movers_empty.sizePolicy()
+        policy.setRetainSizeWhenHidden(not self._moved)
+        self.movers_empty.setSizePolicy(policy)
+        self.movers_empty.setVisible(not chosen)
+        self._show_back_line()
 
-            pct = QTableWidgetItem(format_change(change))
-            pct.setData(Qt.UserRole, change)
-            pct.setFont(num_font(10, QFont.DemiBold))
-            pct.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            pct.setForeground(QBrush(QColor(change_colour(self.settings.theme, change))))
+        rows = [(stat.id, stat.name, stat.category,
+                 f"{stat.name}\n{CATEGORIES[stat.category]['label']} \u00b7 "
+                 f"{at_shop(stat.brand, stat.shop)} \u00b7 {stat.interface}\n"
+                 f"{was}Double-click to open the chart",
+                 self.settings.money(stat.current), change) for stat, change, was in chosen]
+        if (title, rows) == self._shown:
+            return
+        self._shown = (title, rows)
+        plain, bold = num_font(10), num_font(10, QFont.DemiBold)
+        with self._columns_still():
+            self.movers.horizontalHeaderItem(2).setText(last)
+            self.movers.setRowCount(len(rows))
+            for r, (pid, text, category, tip, now, change) in enumerate(rows):
+                name = QTableWidgetItem(text)
+                name.setData(Qt.UserRole, pid)
+                name.setToolTip(tip)
+                name.setData(DOT_ROLE, CATEGORIES[category]["colour"])
 
-            self.movers.setItem(r, 0, name)
-            self.movers.setItem(r, 1, price)
-            self.movers.setItem(r, 2, pct)
+                price = QTableWidgetItem(now)
+                price.setFont(plain)
+                price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
+                pct = QTableWidgetItem(format_change(change))
+                pct.setData(Qt.UserRole, change)
+                pct.setFont(bold)
+                pct.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                pct.setForeground(QBrush(QColor(change_colour(self.settings.theme, change))))
+
+                self.movers.setItem(r, 0, name)
+                self.movers.setItem(r, 1, price)
+                self.movers.setItem(r, 2, pct)
+        self._go_to(place)
+
+    def _was(self, item) -> str:
+        """The tooltip's line on what a product cost before it was gone."""
+        seen, back = (f"{when.astimezone():%d %b %Y}" for when in (item.old_seen, item.back))
+        return (f"Old price {self.settings.money(item.old_price)}, last seen {seen} "
+                f"\u00b7 back in stock {back}\n")
+
+    def _show_back_line(self) -> None:
+        returns = self._returns
+        self.back_line.setVisible(bool(returns))
+        if not returns:
+            return
+        average = _dearer(analytics.average_change(returns))
+        self.back_line.show_turn((
+            (f"{len(returns):,} back in stock, {'on average ' if len(returns) > 1 else ''}{average}",
+             "Show them"),
+            ("Compared with their old price", "Show moved most")), int(self._show_back))
+        by_kind = {key: [r for r in returns if r.stat.category == key] for key in CATEGORY_ORDER}
+        self.back_line.setToolTip("Back in stock this week, against the last price before:\n"
+                                  + "\n".join(
+                                      f"{CATEGORIES[key]['label']}: {len(some):,}, "
+                                      f"{_dearer(analytics.average_change(some))}"
+                                      for key, some in by_kind.items() if some))
+
+    def _switch_list(self) -> None:
+        self._show_back = not self._show_back
+        self._fill_movers()
+
+    def _place(self) -> tuple:
+        """(the product selected, its column, the products from the top one in view on),
+        by what they are, not by row: new data puts others in their rows."""
+        top = self.movers.verticalScrollBar().value()
+        picked = self._selected_mover()
+        if not top and picked is None:
+            return None, 0, []                      # at the start, where the newest come in
+        return picked, max(0, self.movers.currentColumn()), [
+            self.movers.item(row, 0).data(Qt.UserRole)
+            for row in range(top, self.movers.rowCount())]
+
+    def _go_to(self, place: Optional[tuple]) -> None:
+        picked, column, below = place or (None, 0, [])
+        rows = {self.movers.item(row, 0).data(Qt.UserRole): row
+                for row in range(self.movers.rowCount())}
+        if picked in rows:
+            self.movers.setCurrentCell(rows[picked], column)
+        else:
+            self.movers.selectionModel().clear()
+        top = next((rows[pid] for pid in below if pid in rows), 0)
+        if rows:
+            self.movers.scrollToItem(self.movers.item(top, 0), QTableWidget.PositionAtTop)
+
+    def _fill_watch_note(self) -> None:
         watched = self.db.products(watched_only=True)
         if watched:
             first = [w["name"] for w in watched[:3]]
@@ -673,6 +781,7 @@ class Dashboard(QWidget):
         self._draw_line_icons()
         colour = self._bill_colour()
         set_sheet(self.basket.value, f"color:{colour};" if colour else "")
-        for row in range(self.movers.rowCount()):
-            pct = self.movers.item(row, 2)
-            pct.setForeground(QBrush(QColor(change_colour(theme, pct.data(Qt.UserRole)))))
+        with self._columns_still():
+            for row in range(self.movers.rowCount()):
+                pct = self.movers.item(row, 2)
+                pct.setForeground(QBrush(QColor(change_colour(theme, pct.data(Qt.UserRole)))))
