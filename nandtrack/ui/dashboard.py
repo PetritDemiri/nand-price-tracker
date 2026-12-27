@@ -290,9 +290,9 @@ class Dashboard(QWidget):
         self.chart.set_value_label("index (100 = first crawl)")
         layout.addWidget(self.chart, 1)
 
-        # As in the categories. Export data is the real index alone: CLAUDE.md
-        # keeps the modelled curve, and the outside prices drawn beside it, out
-        # of every export.
+        # As in the categories. Export data is the real index alone. An export
+        # holds only what comes from prices a shop showed: never the modelled
+        # curve, nor the outside prices drawn beside it.
         actions = QHBoxLayout()
         actions.setSpacing(8)
         actions.addStretch(1)

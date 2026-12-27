@@ -2104,7 +2104,8 @@ class ChartGestureTests(WindowTest):
 
 class DashboardExportTests(WindowTest):
     """Save chart and Export data on the dashboard, as in the categories. The
-    export is the real index alone: never the dashed context (CLAUDE.md)."""
+    export is the real index alone: never the dashed context, which is not
+    made from prices a shop showed."""
 
     def setUp(self) -> None:
         super().setUp()
