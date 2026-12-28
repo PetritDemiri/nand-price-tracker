@@ -254,7 +254,7 @@ class FetchWorker(QObject):
     # -- work -------------------------------------------------------------
     @Slot()
     def _maybe_refresh_index(self) -> str:
-        """Fetch the market index when it is due, and have the chart redrawn."""
+        """Fetch the monthly prices when they are due, and have the chart redrawn."""
         settings = self._settings
         if self._db is None or settings is None or settings.index_provider == "off":
             return ""

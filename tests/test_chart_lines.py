@@ -52,11 +52,10 @@ class ChartLines(unittest.TestCase):
     def index(self, count: int = 20, **more) -> list:
         """The kinds of line the dashboard's chart has."""
         past = [(START - timedelta(days=30 * i), 60.0 + i) for i in range(1, 8)][::-1]
-        return [Series("RAM", days(count), "#ff9f43", backdrop=past, backdrop_monthly=True,
-                       **more),
-                Series("SATA", days(count, up=9), "#4da3ff", backdrop=past, backdrop_monthly=True,
+        return [Series("RAM", days(count), "#ff9f43", backdrop=past, bold=True, **more),
+                Series("SATA", days(count, up=9), "#4da3ff", backdrop=past, bold=True,
                        backdrop_stand_in=True, **more),
-                Series("GPU", days(count, up=18), "#b57bee", backdrop=past, **more),
+                Series("GPU", days(count, up=18), "#b57bee", bold=True, **more),       # none behind
                 Series("RAM one", days(count, up=27), "#ff9f43", thin=SHOP_DASHES[0]),
                 Series("RAM two", days(count, up=36), "#ff9f43", thin=SHOP_DASHES[1])]
 
@@ -70,9 +69,8 @@ class ChartLines(unittest.TestCase):
         self.assertEqual({k: self.look(chart, k) for k in chart._curves if k != "__zero__"}, {
             "RAM": (3.2, 255, 8), "SATA": (3.2, 255, 8), "GPU": (3.2, 255, 8),
             "RAM one": (2.0, 225, 5), "RAM two": (2.0, 225, 5),
-            "__model__RAM": (2.0, 125, 9), "__model__SATA": (2.0, 125, 17),
-            "__model__GPU": (2.0, 125, None)})
-        for name in ("__model__RAM", "__model__SATA"):
+            "__behind__RAM": (2.0, 125, 9), "__behind__SATA": (2.0, 125, 17)})
+        for name in ("__behind__RAM", "__behind__SATA"):
             outline = chart._curves[name].opts["symbolPen"]
             self.assertEqual((outline.widthF(), outline.color().alpha()), (2.0, 215))
 
@@ -123,13 +121,13 @@ class ChartLines(unittest.TestCase):
         return {(x + i, y + j) for x, y in pixels for i in (-1, 0, 1) for j in (-1, 0, 1)}
 
     def test_the_other_lines_lie_where_they_did_and_as_thick(self) -> None:
-        for name, line in (("main", Series("RAM", days(30), "#4da3ff",
-                                           backdrop=[(START, 100.0), (START, 100.0)])),
-                           ("modelled", Series("RAM", [], "#4da3ff", backdrop=days(480, 60)))):
+        for name, line in (("main", Series("RAM", days(30), "#4da3ff", bold=True)),
+                           ("dashed", Series("RAM", [], "#4da3ff", backdrop=[
+                               (START + timedelta(days=30 * i), 60.0 + i) for i in range(12)]))):
             with self.subTest(name):
                 quick, plain = self.both_ways(line)
                 colour = "#4da3ff"
-                if name == "modelled":                       # half see-through
+                if name == "dashed":                       # half see-through
                     a, b = QColor(colour), QColor(palette("dark")["panel"])
                     colour = QColor(*((p * 125 + q * 130) // 255 for p, q in zip(
                         a.getRgb()[:3], b.getRgb()[:3]))).name()

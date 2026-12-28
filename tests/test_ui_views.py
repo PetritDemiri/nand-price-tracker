@@ -118,11 +118,17 @@ class FirstRunTests(ViewTest):
     def test_the_chart_opens_on_real_prices(self) -> None:
         view = self.dashboard()
         self.assertTrue(view._range_buttons["real"].isChecked())
-        # No real index yet in this database: the model is all there is, so it shows.
-        self.assertTrue(view.chart._backdrop_visible)
+        self.assertIn("No real index yet", view.legend_note.text())
+        self.assertEqual(view.chart._curves, {})             # nothing stands in for it
+        for side in ("left", "bottom"):                      # ... nor numbers for nothing
+            self.assertFalse(view.chart.plot.getAxis(side).style["showValues"])
+        view.chart.set_series([("RAM", [(NOW, 100.0)])])
+        for side in ("left", "bottom"):
+            self.assertTrue(view.chart.plot.getAxis(side).style["showValues"])
+        view.chart.clear()
         view.set_range("1y")
         self.assertTrue(view._range_buttons["1y"].isChecked())
-        self.assertIn("Dashed lines", view.legend_note.text())
+        self.assertNotIn("ashed curve", view.first_run_text.text())
 
     def test_before_you_opt_in_it_offers_to_start(self) -> None:
         view = self.dashboard()
@@ -208,14 +214,14 @@ class SettingsTakeEffectTests(ViewTest):
             self.db.replace_index(holds, marketdata.FEED,
                                   [("2026-10-01", 14.0), ("2026-11-01", 15.0)])
         self.settings.index_provider = marketdata.FEED
-        marketdata.load_into_curve(self.db, self.settings)
+        marketdata.load_into_chart(self.db, self.settings)
         view = SettingsView(self.db, self.settings)
         fetched = market.monthly("DDR5")
         self.assertEqual(len(fetched), 2)
 
         view.index_provider.setCurrentIndex(view.index_provider.findData("off"))
         self.assertEqual(market.monthly("DDR5"), [])
-        marketdata.load_into_curve(self.db, self.settings)          # the next start
+        marketdata.load_into_chart(self.db, self.settings)          # the next start
         self.assertEqual(market.monthly("DDR5"), [])
 
         with mock.patch.object(marketdata, "fetch", side_effect=AssertionError):
@@ -977,7 +983,7 @@ class TwoShopViewTests(ViewTest):
         self.assertFalse(dash.shop_row.isHidden())
         self.assertIn("across Kosovo", dash.index_title.text())
         self.assertIn("Gjirafa50 and Foleja, each weighing the same", dash.legend_note.text())
-        self.assertIn("Only products in stock count", dash.legend_note.text())
+        self.assertIn("indexes of what is in stock", dash.legend_note.text())
         self.assertAlmostEqual(dash.chart._series["Graphics cards"].ys[-1], 110.0)
         drawn = dash.chart._series
         self.assertFalse(drawn["Graphics cards, Foleja"].shown)
@@ -986,8 +992,7 @@ class TwoShopViewTests(ViewTest):
         self.assertEqual(drawn["Graphics cards, Foleja"].ys, [100.0, 100.0])
         self.assertTrue(drawn["Graphics cards, Foleja"].shown)
         self.assertFalse(drawn["Graphics cards, Gjirafa50"].shown)
-        self.assertEqual(dash.chart.legend_names(), ["Desktop RAM", "Laptop RAM", "Graphics cards",
-                                                     "SATA SSDs", "NVMe SSDs"])
+        self.assertEqual(dash.chart.legend_names(), ["Graphics cards"])
         dash._shop_buttons["gjirafa50"].setChecked(True)
         self.assertTrue(drawn["Graphics cards, Gjirafa50"].shown)
         self.assertAlmostEqual(drawn["Graphics cards, Gjirafa50"].ys[-1], 121.0)
@@ -2208,6 +2213,8 @@ class DashboardExportTests(WindowTest):
     def test_export_data_is_the_real_index_and_nothing_else(self) -> None:
         import csv
         self.two_shops()
+        self.addCleanup(market.set_monthly, {})
+        market.set_monthly({"DDR5": [(date(2026, 10, 1), 14.0), (date(2026, 11, 1), 15.0)]})
         self.main = self.window()
         self.main.show_view("dashboard")
         board = self.main.dashboard
@@ -2897,6 +2904,16 @@ class TextInTheWindowTests(WindowTest):
 class SmallWindowTests(WindowTest):
     """Nothing is cut off or drawn over something else, down to the minimum size."""
 
+    named = 5                                            # lines the dashboard's chart names
+
+    def monthly(self) -> None:
+        self.settings.index_provider = marketdata.FEED
+        self.addCleanup(market.set_monthly, {})
+        for holds in marketdata.SERIES:
+            self.db.replace_index(holds, marketdata.FEED,
+                                  [("2026-10-01", 14.0), ("2026-11-01", 15.0)])
+        marketdata.load_into_chart(self.db, self.settings)
+
     def faults(self, view) -> list:
         """Controls narrower or lower than their own text, or over one another."""
         from PySide6.QtCore import QPoint, QRect
@@ -2951,7 +2968,7 @@ class SmallWindowTests(WindowTest):
         label = axis.label.mapRectToParent(axis.label.boundingRect())
         self.assertGreaterEqual(label.top(), 0)
         self.assertLessEqual(label.bottom(), axis.height() + 1)
-        self.assertEqual(sum(name.isVisible() for name in chart._key.names), 5)
+        self.assertEqual(sum(name.isVisible() for name in chart._key.names), self.named)
         self.assertLessEqual(chart._key.geometry().bottom(), chart.plot.geometry().top())
 
     def test_the_dashboard_does_not_scroll_for_a_few_pixels(self) -> None:
@@ -3003,19 +3020,17 @@ class SmallWindowTests(WindowTest):
                                          room, (size, combo.itemText(i)))
 
     def test_a_fresh_install_at_the_minimum(self) -> None:
+        self.named = 0
         self.check()
 
     def test_the_caption_of_the_market_index_fits(self) -> None:
-        self.settings.index_provider = marketdata.FEED
-        self.addCleanup(market.set_monthly, {})
-        for holds in marketdata.SERIES:
-            self.db.replace_index(holds, marketdata.FEED,
-                                  [("2026-10-01", 14.0), ("2026-11-01", 15.0)])
-        marketdata.load_into_curve(self.db, self.settings)
+        self.monthly()
+        self.named = 4                                   # no graphics cards in the file
         self.check((1040, 640), (1360, 860))
 
     def test_two_shops_from_the_minimum_up(self) -> None:
         self.two_shops()
+        self.monthly()                                   # four more names, and a longer note
         self.check((1040, 640), (1160, 640), (1200, 700), (1280, 690), (1360, 860), (1700, 950))
 
     def test_the_default_size_shows_the_dashboard_without_scrolling(self) -> None:
@@ -3041,6 +3056,9 @@ class StillChartTests(WindowTest):
                 crawl = self.db.start_crawl(shop, "daily", stamp, "{}")
                 self.db.insert_prices([(pid, stamp, price, shop, True) for pid in ids])
                 self.db.end_crawl(crawl, "done", True, stamp, "{}")
+        self.addCleanup(market.set_monthly, {})      # dashed lines too, for the other four
+        market.set_monthly({holds: [(date(2026, 10, 1), 14.0), (date(2026, 11, 1), 15.0)]
+                            for holds in marketdata.SERIES})
         self.main = self.window()
 
     def settle(self) -> None:
@@ -3861,7 +3879,8 @@ class FreshFiguresTests(WindowTest):
             # Legend labels that were replaced go now, not at the next event loop.
             QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             out[key] = sorted(label.text() + label.toolTip()
-                              for label in view.findChildren(QLabel))
+                              for label in view.findChildren(QLabel)
+                              if not label.isHidden())   # a name the chart may need again
             for table in (getattr(view, "table", None), getattr(view, "movers", None)):
                 model = table.model() if table is not None else None
                 for row in range(model.rowCount() if model else 0):

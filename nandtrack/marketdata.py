@@ -43,7 +43,7 @@ SERIES: Dict[str, Tuple[str, str]] = {
 }
 # Which of them a category can be drawn with. Of two, the one most of its listings
 # are (analytics.category_stats); the first while there are none. No graphics card
-# prices are in the file: that curve stays the shipped one.
+# prices are in the file, so that category has no dashed line.
 CHOICES: Dict[str, Tuple[str, ...]] = {
     "ram": ("DDR5", "DDR4"),
     "ram_sodimm": ("DDR5", "DDR4"),
@@ -181,7 +181,7 @@ def refresh(db, settings) -> bool:
     """Fetch, keep and use. True when there is something new to draw."""
     if not store(db, fetch(settings.index_url)):
         return False
-    load_into_curve(db, settings)
+    load_into_chart(db, settings)
     return True
 
 
@@ -204,9 +204,9 @@ def due(db, settings) -> bool:
         hours=max(1, int(settings.index_refresh_hours)))
 
 
-def load_into_curve(db, settings) -> None:
-    """Hand the chart the months on file; with the market index off, the shipped
-    curve stands and what was fetched stays on file."""
+def load_into_chart(db, settings) -> None:
+    """Hand the chart the months on file; with the setting on None there are none to
+    draw, and what was fetched stays on file."""
     from . import market
 
     market.set_monthly({} if settings.index_provider == "off" else {
@@ -215,18 +215,15 @@ def load_into_curve(db, settings) -> None:
 
 
 def status(db, settings) -> str:
-    """Where the curve comes from and whether that works, in plain words."""
-    from .market import LAST_REPORTED
-
+    """Whether the monthly prices are there and up to date, in plain words."""
     if settings.index_provider == "off":
-        return (f"The dashed curve is the shipped model. Everything after {LAST_REPORTED.day} "
-                f"{LAST_REPORTED:%B %Y} in it is extrapolated.")
+        return "No dashed lines."
     problem = db.get_meta("index_problem") or ""
     last = {holds: points[-1][0] for holds in SERIES
             if (points := db.index_series(holds, FEED))}
     if not last:
-        return (f"{problem}. Until that works, the chart shows the shipped model." if problem
-                else "No copy yet: it comes with the next check, or at once with Fetch it now.")
+        return (f"{problem}. Until that works there are no dashed lines." if problem else
+                "Not read yet: that comes with the next check, or at once with Fetch it now.")
     try:
         when = datetime.fromisoformat(db.get_meta("index_refreshed") or "")
         stamp = f"{when.astimezone():%d %b %H:%M}"
@@ -235,6 +232,6 @@ def status(db, settings) -> str:
     until = f"{date.fromisoformat(min(last.values())):%b %Y}"
     if problem:
         return (f"{problem}. The chart keeps the last good copy, which runs to {until}."
-                + (" Anything it has no copy of shows the shipped model."
+                + (" Anything it has no copy of has no dashed line."
                    if len(last) < len(SERIES) else ""))
     return f"Fetched {stamp}. One price a month, to {until}, for each of {', '.join(last)}."

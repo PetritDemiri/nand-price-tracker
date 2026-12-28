@@ -163,7 +163,7 @@ class RefreshTests(DatabaseTest):
                          ({"return_value": answer(HEADER)}, "no \u201cDDR5 (Keepa)\u201d")):
             with self.subTest(why=why):
                 self.assertFalse(self.refresh(**get))
-                marketdata.load_into_curve(self.db, self.settings)       # the next start
+                marketdata.load_into_chart(self.db, self.settings)       # the next start
                 self.assertEqual({s: market.monthly(s) for s in marketdata.SERIES}, before)
                 text = marketdata.status(self.db, self.settings)
                 self.assertIn(why, text)
@@ -171,13 +171,13 @@ class RefreshTests(DatabaseTest):
         self.refresh(return_value=answer())
         self.assertIn("Fetched", marketdata.status(self.db, self.settings))
 
-    def test_with_no_copy_the_shipped_curve_stands_and_the_reason_shows(self) -> None:
+    def test_with_no_copy_there_are_no_dashes_and_the_reason_shows(self) -> None:
         self.refresh(side_effect=requests.Timeout())
         stat = analytics.category_stats(self.db)[0]
         self.assertEqual(stat.context_source, "")
-        self.assertGreater(len(stat.context), 400)
+        self.assertEqual(stat.context, [])
         self.assertRegex(marketdata.status(self.db, self.settings),
-                         "did not answer in time.*shows the shipped model")
+                         "did not answer in time.*no dashed lines")
 
     def test_a_lost_series_keeps_its_copy_while_the_other_moves_on(self) -> None:
         self.refresh(return_value=answer())
@@ -242,6 +242,28 @@ class SettingsFileTests(unittest.TestCase):
                 self.assertEqual(self.load(index_provider="stanford", index_url=url).index_url,
                                  INDEX_URL)
 
+    def test_no_dashed_lines_unless_you_choose_them(self) -> None:
+        self.assertEqual(Settings().index_provider, "off")
+        self.assertEqual(self.load().index_provider, "off")
+        for provider in ("off", "stanford"):         # an older file, and one of this version
+            for more in ({}, {"version": 2}):
+                self.assertEqual(self.load(index_provider=provider, **more).index_provider,
+                                 provider)
+
+    def test_the_old_interval_goes_to_a_day_once_and_yours_stays(self) -> None:
+        self.assertEqual(Settings().index_refresh_hours, 24)
+        for saved, now in ((12, 24), (6, 6), (24, 24), (168, 168)):
+            self.assertEqual(self.load(index_refresh_hours=saved).index_refresh_hours, now)
+        path = Path(tempfile.mkdtemp(dir=_HOME)) / "settings.json"
+        path.write_text(json.dumps({"index_refresh_hours": 12}), encoding="utf-8")
+        with mock.patch("nandtrack.config.config_path", return_value=path):
+            settings = Settings.load()
+            settings.save()
+            self.assertEqual(Settings.load().index_refresh_hours, 24)
+            settings.index_refresh_hours = 12                       # chosen in this version
+            settings.save()
+            self.assertEqual(Settings.load().index_refresh_hours, 12)
+
     def test_fred_is_gone(self) -> None:
         self.assertFalse([f for f in Settings.__dataclass_fields__ if "fred" in f or "csv" in f])
         self.assertFalse([n for n in dir(marketdata) if "fred" in n.lower()])
@@ -280,7 +302,9 @@ class SettingsPageTests(QtTest):
         self.settings.index_provider = "off"
         page = self.page()
         self.assertEqual([page.index_provider.itemData(i)
-                          for i in range(page.index_provider.count())], ["off", "stanford"])
+                          for i in range(page.index_provider.count())], ["stanford", "off"])
+        self.assertEqual([page.index_provider.itemText(i) for i in range(2)],
+                         ["Stanford memory prices", "None"])
         self.choose(page, "stanford")
         self.assertEqual(page.index_status.text(), "Fetching\u2026")
         self.wait(lambda: not page._fetching_index)
@@ -340,7 +364,7 @@ class BackgroundFetchTests(QtTest):
         worker = self.worker()
         self.assertEqual(self.rounds(worker, 3, return_value=answer()), 1)
         self.assertEqual(len(self.changed), 1)             # the chart redraws itself
-        old = datetime.now(timezone.utc) - timedelta(hours=13)
+        old = datetime.now(timezone.utc) - timedelta(hours=25)
         self.db.set_meta("index_tried", old.isoformat())
         self.assertEqual(self.rounds(worker, 3, return_value=answer("", 500)), 1)
         self.assertEqual(len(self.changed), 1)
@@ -363,14 +387,14 @@ class BackgroundFetchTests(QtTest):
 
 
 class MonthlyChartTests(QtTest):
-    def chart(self, monthly: bool) -> "PriceChart":
+    def chart(self) -> "PriceChart":
         chart = PriceChart()
         self.addCleanup(chart.deleteLater)
         chart.resize(800, 500)
         chart.show()
         months = [(datetime(2026, m, 15, 12, tzinfo=timezone.utc), 50.0 + m) for m in range(1, 12)]
         chart.set_series([Series("RAM", [(datetime(2026, 12, 16, tzinfo=timezone.utc), 100.0)],
-                                 backdrop=months, backdrop_monthly=monthly)])
+                                 backdrop=months)])
         chart.reset_view()
         self.app.processEvents()
         return chart
@@ -381,12 +405,11 @@ class MonthlyChartTests(QtTest):
         return chart.readout.textItem.toPlainText() if chart.readout.isVisible() else ""
 
     def test_every_month_is_marked_and_only_months(self) -> None:
-        curve = self.chart(True)._curves["__model__RAM"]
+        curve = self.chart()._curves["__behind__RAM"]
         self.assertEqual((len(curve.getData()[0]), curve.opts["symbol"]), (11, "o"))
-        self.assertIsNone(self.chart(False)._curves["__model__RAM"].opts["symbol"])
 
     def test_the_readout_names_the_month_and_stops_after_the_last(self) -> None:
-        chart = self.chart(True)
+        chart = self.chart()
         self.assertIn("~57.00  (Jul 2026)".replace("57.00", chart._money(57.0)),
                       self.readout(chart, datetime(2026, 7, 4, tzinfo=timezone.utc)))
         self.assertNotIn("04 Jul", chart.readout.textItem.toPlainText())
@@ -399,22 +422,19 @@ class MonthlyChartTests(QtTest):
         dash = Dashboard(self.db, self.settings)
         self.addCleanup(dash.deleteLater)
         dash.refresh()
+        self.assertNotIn("Graphics cards", dash.chart._series)     # nothing real either yet
         note = dash.legend_note.text()
         for words in ("to Nov 2026, from Stanford", "in dollars",
-                      "Rings: Desktop RAM, DDR5 prices; 60% of these listings are DDR5. "
-                      "Laptop RAM, DDR4 prices; 75% of these listings are DDR4. "
-                      "NVMe SSDs, NVMe prices. Diamonds",
-                      "a stand-in, not a match: SATA SSDs, NVMe prices, as the file has no SATA "
-                      "drives.",
-                      "Graphics cards: no prices from the file, so a dashed line modelled"):
+                      "Rings: Desktop RAM, DDR5 prices (60% of its listings). "
+                      "Laptop RAM, DDR4 prices (75% of its listings). "
+                      "NVMe SSDs, NVMe prices. Diamonds, a stand-in: SATA SSDs, NVMe prices, as "
+                      "the file has no SATA drives. There are no monthly prices for Graphics "
+                      "cards yet."):
             self.assertIn(words, note)
-        monthly = {label: s.monthly for label, s in dash.chart._series.items()}
-        self.assertEqual(sum(monthly.values()), 4)
-
-        marks = {k[9:]: (c.opts["symbol"], c.opts["symbolSize"], c.zValue())
-                 for k, c in dash.chart._curves.items() if k.startswith("__model__")}
+        marks = {k[10:]: (c.opts["symbol"], c.opts["symbolSize"], c.zValue())
+                 for k, c in dash.chart._curves.items() if k.startswith("__behind__")}
         self.assertEqual({label: mark[0] for label, mark in marks.items()},
-                         {"Desktop RAM": "o", "Laptop RAM": "o", "Graphics cards": None,
+                         {"Desktop RAM": "o", "Laptop RAM": "o",
                           "SATA SSDs": "d", "NVMe SSDs": "o"})
         # On the same points as the line it repeats: it must show around its rings.
         # The diamond is 0.4 of its size wide to each side, the ring half its size and half its
@@ -429,20 +449,57 @@ class MonthlyChartTests(QtTest):
         said = self.readout(dash.chart, datetime(2026, 10, 15, tzinfo=timezone.utc))
         for label, source in (("Desktop RAM", "(DDR5, Oct 2026)"),
                               ("Laptop RAM", "(DDR4, Oct 2026)"),
-                              ("Graphics cards", "(modelled)"),
                               ("SATA SSDs", "(NVMe standing in, Oct 2026)"),
                               ("NVMe SSDs", "(NVMe, Oct 2026)")):
             line = next(x for x in said.splitlines() if x.startswith(label))
             self.assertTrue(line.endswith(source), line)
 
-    def test_without_the_file_the_caption_says_what_is_modelled(self) -> None:
-        self.settings.index_provider = "off"
+    def test_without_the_file_there_are_only_the_real_indexes(self) -> None:
+        """None chosen, or not read yet: nothing dashed in any range, and the note says so."""
+        self.real_index()
+        for provider, problem, said in (
+                ("off", "", "Settings can add monthly memory prices as dashed lines."),
+                ("stanford", "", "The monthly prices haven\u2019t been read yet."),
+                ("stanford", "Offline", "haven\u2019t been read yet: Settings says why.")):
+            self.settings.index_provider = provider
+            self.db.set_meta("index_problem", problem)
+            marketdata.load_into_chart(self.db, self.settings)
+            dash = Dashboard(self.db, self.settings)
+            self.addCleanup(dash.deleteLater)
+            dash.refresh()
+            for key in ("real", "3m", "1y", "all"):
+                with self.subTest(provider=provider, problem=problem, key=key):
+                    dash.set_range(key)
+                    self.assertEqual([k for k in dash.chart._curves if k != "__zero__"],
+                                     ["Graphics cards"])
+                    note = dash.legend_note.text()
+                    self.assertIn("Solid lines are real price indexes", note)
+                    self.assertEqual(said in note, key != "real")
+                    self.assertNotIn("iamond", note)
+                    self.assertNotIn("3M, 1Y and All add", note)
+            low, high = dash.chart.plot.getPlotItem().vb.viewRange()[0]
+            self.assertLess(high - low, 9 * 86400)            # All: what there is, not 16 months
+
+    def test_a_category_the_file_lacks_keeps_its_real_line(self) -> None:
+        self.real_index()
+        self.refresh(return_value=answer())
         dash = Dashboard(self.db, self.settings)
         self.addCleanup(dash.deleteLater)
         dash.refresh()
-        self.assertIn("The model has no Laptop RAM of its own and uses Desktop RAM\u2019s.",
-                      dash.legend_note.text())
-        self.assertNotIn("iamond", dash.legend_note.text())
+        self.assertIn("3M, 1Y and All add monthly prices", dash.legend_note.text())
+        self.assertIn("Graphics cards", dash.chart._curves)
+        self.assertNotIn("__behind__Graphics cards", dash.chart._curves)
+        self.assertIn("__behind__Desktop RAM", dash.chart._curves)
+        self.assertEqual(dash.chart._curves["Graphics cards"].opts["pen"].widthF(), 3.2)
+
+    def real_index(self) -> None:
+        """Two crawls of ten graphics cards."""
+        self.listings("gpu", other=10)
+        for day, price in ((15, 500.0), (16, 510.0)):
+            stamp = f"2026-12-{day}T00:00:00+00:00"
+            crawl = self.db.start_crawl("gjirafa50", "daily", stamp, "{}")
+            self.db.insert_prices([(i, stamp, price, "gjirafa50", True) for i in range(1, 11)])
+            self.db.end_crawl(crawl, "done", True, stamp, "{}")
 
     def caption(self, **listings: dict) -> str:
         for category, kinds in listings.items():
@@ -456,17 +513,16 @@ class MonthlyChartTests(QtTest):
 
     def test_memory_follows_what_most_of_its_listings_are(self) -> None:
         note = self.caption(ram={"DDR5": 1, "DDR4": 4}, ram_sodimm={"DDR5": 4, "DDR4": 1})
-        self.assertIn("Desktop RAM, DDR4 prices; 80% of these listings are DDR4.", note)
-        self.assertIn("Laptop RAM, DDR5 prices; 80% of these listings are DDR5.", note)
+        self.assertIn("Desktop RAM, DDR4 prices (80% of its listings).", note)
+        self.assertIn("Laptop RAM, DDR5 prices (80% of its listings).", note)
         self.assertAlmostEqual(self.drawn["ram"][0][1], 2.116 / 6.451 * 100)
         self.assertAlmostEqual(self.drawn["ram_sodimm"][0][1], 2.177 / 15.202 * 100)
 
     def test_a_near_even_split_is_said(self) -> None:
         note = self.caption(ram={"DDR5": 10, "DDR4": 11, "other": 1},
                             ram_sodimm={"DDR5": 9, "DDR4": 11})
-        self.assertIn("Desktop RAM, DDR4 prices, but the listings are split almost evenly: "
-                      "50% DDR4 and 45% DDR5.", note)
-        self.assertIn("Laptop RAM, DDR4 prices; 55% of these listings are DDR4.", note)
+        self.assertIn("Desktop RAM, DDR4 prices (almost an even split: 50% DDR4, 45% DDR5).", note)
+        self.assertIn("Laptop RAM, DDR4 prices (55% of its listings).", note)
         self.assertIn("Desktop RAM and Laptop RAM are drawn over each other.", note)
 
     def test_with_no_listings_no_share_is_claimed(self) -> None:
@@ -487,7 +543,7 @@ class MonthlyChartTests(QtTest):
         dash.refresh()
         note = dash.legend_note.text()
         self.assertIn("Rings: NVMe SSDs, NVMe prices.", note)
-        self.assertIn("Desktop RAM, Laptop RAM and Graphics cards: no prices from the file", note)
+        self.assertIn("no monthly prices for Desktop RAM, Laptop RAM and Graphics cards yet.", note)
         self.assertNotIn("DDR5", note)
 
 

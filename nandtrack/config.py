@@ -12,7 +12,9 @@ from .paths import config_path
 
 FIRST_SHOP = "gjirafa50"                # the shop `Settings.discovery` switches
 
-# Where the market index comes from (marketdata.py), and what that file is.
+# The dashed lines on the dashboard: none, or monthly prices (marketdata.py) from this
+# file. None unless you choose it: Stanford's terms allow downloads for "personal,
+# non-commercial use", and whether yours is that is not for the app to say.
 INDEX_PROVIDERS = ("off", "stanford")
 INDEX_URL = "https://dam.stanford.edu/assets/memory-prices/memory-prices.csv"
 
@@ -25,6 +27,11 @@ def is_web_address(text: object) -> bool:
     except ValueError:
         return False
 
+
+# What a settings file was written by: goes up when a default changes that is saved in
+# older files as if it had been chosen. None: up to v2.7.0.
+FILE_VERSION = 2
+_OLD_REFRESH_HOURS = 12
 
 CURRENCIES = {
     "EUR": "\u20ac",
@@ -58,7 +65,7 @@ class Settings:
     in_stock_only: bool = False          # the categories' tables; no figure follows it
     index_provider: str = "off"          # one of INDEX_PROVIDERS
     index_url: str = INDEX_URL           # always a web address: see __post_init__
-    index_refresh_hours: int = 12
+    index_refresh_hours: int = 24        # the file changes once a month
 
     def __post_init__(self) -> None:
         """A source that is on always has an address to go to."""
@@ -82,6 +89,9 @@ class Settings:
         if raw.get("index_provider") == "csv":
             raw["index_provider"] = "stanford"
             raw.setdefault("index_url", (raw.get("index_csv_urls") or {}).get("all"))
+        # Once: chosen in this version, 12 hours is a choice like any other.
+        if raw.get("version") is None and raw.get("index_refresh_hours") == _OLD_REFRESH_HOURS:
+            del raw["index_refresh_hours"]
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in raw.items() if k in known})
 
@@ -98,7 +108,7 @@ class Settings:
     def save(self) -> None:
         try:
             config_path().write_text(
-                json.dumps(asdict(self), indent=2), encoding="utf-8"
+                json.dumps({**asdict(self), "version": FILE_VERSION}, indent=2), encoding="utf-8"
             )
         except OSError:
             pass  # a read-only profile must not take the app down

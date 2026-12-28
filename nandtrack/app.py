@@ -1,7 +1,7 @@
 """Start-up: open the database, then show the window.
 
 Nothing has to be built first, and nothing is shipped: products come from what
-the shop lists, and the modelled category curve is computed when drawn.
+the shop lists.
 
 The log is opened first, so every start leaves a line, including one that ends
 early. Started by Windows the app has no console, and an error with nowhere to
@@ -162,12 +162,12 @@ def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
     except Exception:                         # noqa: BLE001
         log.exception("the decisions that come with the app could not be applied")
 
-    # The market index on file has to be in place before anything is drawn.
+    # The monthly prices on file have to be in place before anything is drawn.
     try:
-        from .marketdata import load_into_curve
-        load_into_curve(db, settings)
+        from .marketdata import load_into_chart
+        load_into_chart(db, settings)
     except Exception:                         # noqa: BLE001
-        log.exception("the market index on file could not be loaded")
+        log.exception("the monthly prices on file could not be loaded")
 
     from . import autostart
     if autostart.supported():

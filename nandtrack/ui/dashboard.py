@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QFileDialog, QFrame, QG
 from .. import analytics, marketdata, scrape
 from ..paths import exports_dir
 from ..catalog import CATEGORIES, CATEGORY_ORDER
-from ..market import LAST_REPORTED, MODEL_OF
 from .charts import PriceChart, Series
 from .dialogs import MessageBox
 from .names import Label, shorten
@@ -34,7 +33,7 @@ from .widgets import (DOT_ROLE, CategoryCard, DottedNames, LinkLine, NoteLabel, 
 # The meta key that remembers "Not now".
 FIRST_RUN_DISMISSED = "first_run_dismissed"
 # How each shop's own index lines are drawn, in the shops' order: dots, then
-# dash-dot. Never plain dashes, which are the modelled curve.
+# dash-dot. Never plain dashes, which are the monthly prices.
 SHOP_DASHES = ((1, 3), (7, 3, 1, 3), (1, 2, 1, 6), (10, 3, 1, 3, 1, 3))
 # The least that reads: a plot its y-axis label fits beside, and a movers table
 # with room for a product's name.
@@ -65,7 +64,7 @@ NEARLY_EVEN = 0.10
 
 
 def _match(stat) -> str:
-    """The prices a category is drawn with, and how many of its listings they fit."""
+    """The monthly prices a category is drawn with, and how many of its listings they fit."""
     source, prices = stat.context_source, f"{stat.context_source} prices"
     if source not in stat.shares:
         return prices
@@ -73,9 +72,8 @@ def _match(stat) -> str:
     other, rest = max(((g, s) for g, s in stat.shares.items() if g != source),
                       key=lambda pair: pair[1])
     if share - rest < NEARLY_EVEN:
-        return (f"{prices}, but the listings are split almost evenly: {share:.0%} {source} "
-                f"and {rest:.0%} {other}")
-    return f"{prices}; {share:.0%} of these listings are {source}"
+        return f"{prices} (almost an even split: {share:.0%} {source}, {rest:.0%} {other})"
+    return f"{prices} ({share:.0%} of its listings)"
 
 
 class Dashboard(QWidget):
@@ -90,7 +88,7 @@ class Dashboard(QWidget):
         self.settings = settings
         self._cards: Dict[str, CategoryCard] = {}
         self._crawl_progress = ""
-        self._notes: tuple = ()          # under the chart: real prices only, with the curve
+        self._notes: tuple = ()          # under the chart: real prices only, with the dashes
         self._cats: list = []
         self._indexed: list = []         # shops with an index of their own, by key
         self._moved: list = []           # the two lists of the movers' table ...
@@ -216,13 +214,11 @@ class Dashboard(QWidget):
         self.first_run_text.setText(
             f"NANDTrack follows every memory module, graphics card and SSD in {shops}'s "
             "listings, with a real price for each on every crawl. Its price history starts "
-            "with your first crawl: until then there is no price in the app, only the dashed "
-            "curve below, which is context. The first crawl reads every "
+            "with your first crawl: until then there is no price in the app. The first crawl reads every "
             f"listing page: {self._first_crawls()}. After that, a daily crawl of "
             "the in-stock pages takes 60 to 90 page loads and 3 to 5 minutes, and a weekly one "
             "rereads everything to learn what is out of stock or gone. Nothing is fetched "
-            "until you start; you can stop it in Settings. The dashed lines below are "
-            "context, not prices here.")
+            "until you start; you can stop it in Settings.")
         self.start_button.show()
         self.not_now.show()
 
@@ -276,17 +272,17 @@ class Dashboard(QWidget):
             shop_row.addWidget(btn)
         shop_row.addStretch(1)
         self.shop_row.hide()
-        # "Real prices" - the crawls only, no modelled curve - is the default;
-        # the longer ranges bring the dashed curves back as context.
+        # "Real prices" - the crawls only - is the default; the longer ranges have the
+        # monthly prices behind, if there are any.
         self._range = "real"
         self._range_buttons: Dict[str, QPushButton] = {}
         group = QButtonGroup(panel)
         group.setExclusive(True)
         for key, label, tip in (
                 ("real", "Real prices", "Only the period the crawls cover"),
-                ("3m", "3M", "Three months, with the dashed curves as context"),
-                ("1y", "1Y", "A year, with the dashed curves as context"),
-                ("all", "All", "The whole shortage since September 2025, as context")):
+                ("3m", "3M", "The last three months, with any monthly prices behind"),
+                ("1y", "1Y", "The last year, with any monthly prices behind"),
+                ("all", "All", "Everything on file, with any monthly prices since September 2025")):
             btn = ToggleButton(label, at_least=RANGE_WIDTH)
             btn.setToolTip(tip)
             btn.clicked.connect(lambda _=False, k=key: self.set_range(k))
@@ -304,15 +300,15 @@ class Dashboard(QWidget):
         layout.addWidget(self.chart, 1)
 
         # As in the categories. Export data is the real index alone. An export
-        # holds only what comes from prices a shop showed: never the modelled
-        # curve, nor the outside prices drawn beside it.
+        # holds only what comes from prices a shop showed: never the outside
+        # prices drawn behind it.
         actions = QHBoxLayout()
         actions.setSpacing(8)
         actions.addStretch(1)
         self.export_btn = QPushButton("Export data")
         self.export_btn.setObjectName("Ghost")
         self.export_btn.setToolTip("Every category's real index, across the shops and each "
-                                   "shop's own, as CSV - not the dashed context lines")
+                                   "shop's own, as CSV - not the dashed lines")
         self.export_btn.clicked.connect(self._export_csv)
         png_btn = QPushButton("Save chart")
         png_btn.setObjectName("Ghost")
@@ -430,13 +426,11 @@ class Dashboard(QWidget):
     def _draw_index(self) -> None:
         """Solid: each category's real index, across the shops. Thin, when asked
         for: each shop's own, always in the chart so that asking moves nothing.
-        Dashed, behind: the context - outside prices by the
-        month, or the modelled curve - rebased to when the index starts."""
+        Dashed, behind: the context - outside prices by the month, where there are
+        any - rebased to when the index starts."""
         series = [Series(stat.label, [(p.when, p.value) for p in stat.index], stat.colour,
-                         backdrop=stat.context, backdrop_monthly=bool(stat.context_source),
-                         backdrop_source=stat.context_source or "modelled",
-                         backdrop_stand_in=bool(stat.context_source)
-                         and stat.key in marketdata.STAND_INS)
+                         bold=True, backdrop=stat.context, backdrop_source=stat.context_source,
+                         backdrop_stand_in=stat.key in marketdata.STAND_INS)
                   for stat in self._cats]
         for i, (key, btn) in enumerate(self._shop_buttons.items()):
             if len(self._indexed) > 1:
@@ -541,8 +535,7 @@ class Dashboard(QWidget):
 
     def set_range(self, key: str) -> None:
         """Real prices (default): the crawled period, context hidden.
-        3M / 1Y / All: that span, with the context behind.
-        With no real index yet, the context is all there is to show."""
+        3M / 1Y / All: that span, with the context behind, if there is any."""
         self._range = key
         self._range_buttons[key].setChecked(True)
         real_only = key == "real" and self.chart.has_data()
@@ -561,46 +554,38 @@ class Dashboard(QWidget):
         started = [c.started for c in cats if c.started]
         if started:
             first = min(started).astimezone().strftime("%d %b %Y")
-            real = ("Solid lines are real price indexes. Only products in stock count, "
-                    f"each against its last price; 100 at the start ({first}).")
+            real = ("Solid lines are real price indexes of what is in stock, 100 at the start "
+                    f"({first}).")
             if len(self._indexed) > 1:
                 real += (f" They combine {_names(map(scrape.shop_name, self._indexed))}, each "
-                         "weighing the same; the shop buttons add each one\u2019s own index, "
-                         "100 on its own first crawl.")
+                         "weighing the same; the shop buttons add each one\u2019s own.")
         else:
             real = ("No real index yet: it begins at 100 on the first complete crawl and "
                     "moves as later crawls price the same products.")
             if (not self.settings.tracked_shops()
                     and self.db.get_meta(FIRST_RUN_DISMISSED) == "1"):
                 real += " Turn on shop discovery in Settings to start it."
-        model = self._context_note(cats)
-        hidden = "The dashed curves are hidden here: 3M, 1Y and All show them as context."
-        self._notes = (f"{real} {hidden}", f"{real} {model}")
+        more = (" 3M, 1Y and All add monthly prices from Amazon as dashed lines."
+                if any(c.context for c in cats) else "")
+        self._notes = (real + more, f"{real} {self._context_note(cats)}")
         self.legend_note.keep_room_for(self._notes)
         self._show_note()
 
     def _context_note(self, cats) -> str:
         """Which series each category's dashed line comes from, how many of its
         listings that series is, and which one only stands in."""
-        monthly = [c for c in cats if c.context_source]
-        modelled = [c for c in cats if not c.context_source]
-        # Drawn with another category's curve, for want of one of its own.
-        borrowed = " ".join(f"The model has no {c.label} of its own and uses "
-                            f"{CATEGORIES[MODEL_OF[c.key]]['label']}\u2019s."
-                            for c in modelled if c.key in MODEL_OF)
-        if not monthly:
-            note = ("Dashed lines are modelled for each category from published contract "
-                    f"pricing to {LAST_REPORTED.day} {LAST_REPORTED:%B %Y} and extrapolated "
-                    f"since, rebased to the same day. {borrowed} They show the shortage\u2019s "
-                    "shape; they are context, not prices.")
-            if self.settings.index_provider != "off":
-                note += " The market index has brought no prices yet: Settings says why."
-            return note
-        last = max(c.context[-1][0] for c in monthly)
-        own = [c for c in monthly if c.key not in marketdata.STAND_INS]
-        stand_ins = [c for c in monthly if c.key in marketdata.STAND_INS]
-        note = ("Monthly marks are the cheapest price per GB on Amazon, in dollars, to "
-                f"{last:%b %Y}, from {marketdata.FEED_NAME}.")
+        drawn = [c for c in cats if c.context]
+        if not drawn:
+            if self.settings.index_provider == "off":
+                return "Settings can add monthly memory prices as dashed lines."
+            return ("The monthly prices haven\u2019t been read yet"
+                    + (": Settings says why." if self.db.get_meta("index_problem") else "."))
+        last = max(c.context[-1][0] for c in drawn)
+        own = [c for c in drawn if c.key not in marketdata.STAND_INS]
+        stand_ins = [c for c in drawn if c.key in marketdata.STAND_INS]
+        note = ("Dashed lines are the cheapest price per GB on Amazon each month, in dollars, to "
+                f"{last:%b %Y}, from {marketdata.FEED_NAME}: 100 in the month the index starts or "
+                "the last one before it. They are context, not prices here.")
         if own:
             note += " Rings: " + " ".join(f"{c.label}, {_match(c)}." for c in own)
         for source in dict.fromkeys(c.context_source for c in own):
@@ -608,19 +593,18 @@ class Dashboard(QWidget):
             if len(same) > 1:
                 note += f" {_names(same)} are drawn over each other."
         if stand_ins:
-            note += " Diamonds are a stand-in, not a match: " + " ".join(
+            note += " Diamonds, a stand-in: " + " ".join(
                 f"{c.label}, {c.context_source} prices, {marketdata.STAND_INS[c.key]}."
                 for c in stand_ins)
-        if modelled:
-            note += (f" {_names(c.label for c in modelled)}: no prices from the file, so a dashed "
-                     f"line modelled from published contract pricing. {borrowed}").rstrip()
-        return note + (" The marks are 100 in the month the index starts or the last one before "
-                       "it, and the dashes only join them. All of it is context, not prices here.")
+        if len(drawn) < len(cats):
+            note += (" There are no monthly prices for "
+                     f"{_names(c.label for c in cats if not c.context)} yet.")
+        return note
 
     def _show_note(self) -> None:
-        hidden, model = self._notes
-        self.legend_note.setText(hidden if self._range == "real" and self.chart.has_data()
-                                 else model)
+        alone, behind = self._notes
+        self.legend_note.setText(alone if self._range == "real" and self.chart.has_data()
+                                 else behind)
 
     @contextmanager
     def _columns_still(self):

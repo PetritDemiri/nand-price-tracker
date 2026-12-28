@@ -1,7 +1,7 @@
 """SQLite storage. One connection per thread, WAL mode, no ORM.
 
 `prices` holds observations only: what a source actually reported. Nothing
-modelled is ever stored here.
+estimated is ever stored here.
 """
 
 from __future__ import annotations
@@ -1024,7 +1024,7 @@ class Database:
         """product_id -> (timestamp, in_stock) from the latest row that knew its stock,
         or from a later crawl that no longer found it in stock.
 
-        Rows with unknown stock (the modelled curve, generic selectors) are
+        Rows with unknown stock (generic selectors) are
         ignored, so they can't mask the last real reading. If several shops
         reported at that moment, one having it in stock is enough.
         """

@@ -1,148 +1,25 @@
-"""The modelled category curves drawn behind the real index, as context.
+"""The monthly prices from outside that the dashboard's chart is using now.
 
-The app has no retail history before a user's first crawl (no free public API
-serves one), so these curves sketch the shortage's shape from published
-contract pricing. They are anchored to published figures so the shape and the
-magnitude are right even though an individual day is not a receipt:
-
-  * NAND contract prices rose 33-38% in Q4 2025, 85-90% in Q1 2026 and a further
-    70-75% in Q2 2026 (TrendForce), cumulatively about 4.2-4.5x over three
-    quarters, decelerating to +10-15% in Q3 2026.
-  * Conventional DRAM contract prices rose about 90-95% QoQ in Q1 2026 and
-    58-63% in Q2 2026, then +13-18% in Q3 2026 (TrendForce).
-  * Retail checkpoints: a 32GB DDR5-6000 CL30 kit went from roughly EUR 70-90 in
-    late 2025 to about EUR 127 by December and EUR 282-309 by Q1/April 2026; a
-    1TB entry Gen4 NVMe drive went from about EUR 50 to EUR 140-250 over the
-    same window; DDR4 32GB kits landed at EUR 150-210.
-  * GPUs were insulated until fixed memory contracts expired, then took three
-    2026 hikes (January +10-15%, a May round aimed at the flagship, and a
-    July/August round of +20-30%). RTX 5090 street pricing went from a ~2,000
-    launch price to 4,300 in June 2026 and past 5,000 by September; RTX 5080
-    from 1,199 to about 1,595; RX 9070 XT from 599 to about 1,037.
-
-Only the category curve is modelled; no product is. The curve is context:
-the dashboard draws it dashed behind the real index measured from what shops
-list, rebased to the day tracking began, so the shortage's shape is visible
-without any number in the app being an estimate. Nothing here is ever stored.
+One price a month, by what the series holds (marketdata.SERIES), as marketdata.py read
+them. They are drawn dashed behind the real index, as context: they are not prices here
+and never enter a figure, an alert or an export. Empty means there are no dashed lines.
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
-from typing import Dict, List, Optional, Sequence, Tuple
+from datetime import date
+from typing import Dict, List, Tuple
 
-BASELINE_DATE = date(2025, 9, 1)
-# The last anchor that reflects something somebody published. What comes after it
-# in ANCHORS only keeps the curve running.
-LAST_REPORTED = date(2026, 9, 15)
+BASELINE_DATE = date(2025, 9, 1)         # the shortage's start: nothing earlier is drawn
 
-# (date, index) with the baseline day at 1.00. Linear interpolation in log space
-# between anchors keeps month-to-month growth smooth instead of stair-stepped.
-ANCHORS: Dict[str, List[Tuple[date, float]]] = {
-    "ram": [
-        (date(2025, 9, 1), 1.00),
-        (date(2025, 10, 1), 1.04),
-        (date(2025, 10, 20), 1.12),
-        (date(2025, 11, 15), 1.26),
-        (date(2025, 12, 10), 1.45),
-        (date(2026, 1, 15), 1.95),
-        (date(2026, 2, 15), 2.35),
-        (date(2026, 3, 15), 2.85),
-        (date(2026, 4, 10), 3.35),
-        (date(2026, 5, 15), 3.90),
-        (date(2026, 6, 20), 4.25),
-        (date(2026, 8, 1), 4.55),
-        (date(2026, 9, 15), 4.70),
-        (date(2027, 6, 30), 5.10),   # tail so the curve keeps running
-    ],
-    "nvme_ssd": [
-        (date(2025, 9, 1), 1.00),
-        (date(2025, 10, 1), 1.03),
-        (date(2025, 11, 10), 1.22),
-        (date(2025, 12, 15), 1.55),
-        (date(2026, 1, 20), 1.90),
-        (date(2026, 2, 20), 2.40),
-        (date(2026, 3, 20), 2.85),
-        (date(2026, 4, 15), 3.20),
-        (date(2026, 5, 20), 3.65),
-        (date(2026, 6, 30), 4.00),
-        (date(2026, 8, 1), 4.25),
-        (date(2026, 9, 15), 4.40),
-        (date(2027, 6, 30), 4.85),
-    ],
-    "sata_ssd": [
-        (date(2025, 9, 1), 1.00),
-        (date(2025, 10, 5), 1.02),
-        (date(2025, 11, 15), 1.18),
-        (date(2025, 12, 20), 1.48),
-        (date(2026, 1, 25), 1.82),
-        (date(2026, 2, 25), 2.25),
-        (date(2026, 3, 25), 2.70),
-        (date(2026, 4, 20), 3.05),
-        (date(2026, 5, 25), 3.45),
-        (date(2026, 7, 5), 3.80),
-        (date(2026, 8, 10), 4.00),
-        (date(2026, 9, 15), 4.10),
-        (date(2027, 6, 30), 4.45),
-    ],
-    "gpu": [
-        (date(2025, 9, 1), 1.00),
-        (date(2025, 11, 1), 1.01),
-        (date(2025, 12, 20), 1.03),   # fixed memory contracts still holding
-        (date(2026, 1, 31), 1.15),    # first hike
-        (date(2026, 3, 1), 1.21),
-        (date(2026, 4, 15), 1.26),
-        (date(2026, 5, 20), 1.34),    # flagship-focused round
-        (date(2026, 6, 20), 1.46),
-        (date(2026, 8, 5), 1.68),     # third hike, +20-30% across the stack
-        (date(2026, 9, 15), 1.80),
-        (date(2027, 6, 30), 2.05),
-    ],
-}
-
-# Categories that share another's market: laptop SO-DIMMs are the same DRAM
-# chips as desktop modules, so they follow RAM's modelled curve and feed.
-MODEL_OF: Dict[str, str] = {"ram_sodimm": "ram"}
-
-
-def model_category(category: str) -> str:
-    return MODEL_OF.get(category, category)
-
-
-def _interp(anchors: Sequence[Tuple[date, float]], day: date) -> float:
-    if day <= anchors[0][0]:
-        return anchors[0][1]
-    if day >= anchors[-1][0]:
-        return anchors[-1][1]
-    for (d0, v0), (d1, v1) in zip(anchors, anchors[1:]):
-        if d0 <= day <= d1:
-            span = (d1 - d0).days or 1
-            t = (day - d0).days / span
-            # geometric interpolation - price series compound, they don't add
-            return v0 * (v1 / v0) ** t
-    return anchors[-1][1]
-
-
-# One price a month from outside, by what the series holds (marketdata.SERIES). It
-# is drawn in place of a modelled curve, never mixed into it. Empty means the
-# anchors are all there is, which is the offline case.
 _MONTHLY: Dict[str, List[Tuple[date, float]]] = {}
 
 
 def set_monthly(series: Dict[str, List[Tuple[date, float]]]) -> None:
-    """What it holds -> (first day of the month, price). Pass {} for the anchors."""
+    """What it holds -> (first day of the month, price). Pass {} for none."""
     global _MONTHLY
     _MONTHLY = {k: sorted(v) for k, v in series.items() if v}
 
 
 def monthly(holds: str) -> List[Tuple[date, float]]:
     return _MONTHLY.get(holds, [])
-
-
-def category_index(category: str, day: date) -> float:
-    """The modelled category-wide multiplier against the 1 Sep 2025 baseline."""
-    return _interp(ANCHORS.get(model_category(category), ANCHORS["nvme_ssd"]), day)
-
-
-def today() -> date:
-    return datetime.now(timezone.utc).date()

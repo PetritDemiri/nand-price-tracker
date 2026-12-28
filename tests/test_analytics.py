@@ -10,7 +10,7 @@ import math
 import random
 import tempfile
 import unittest
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from itertools import product as every
 from pathlib import Path
 from unittest import mock
@@ -482,31 +482,6 @@ class RealIndexTests(TempDb):
                          (0, 0, 0, None))
         self.assertEqual((card.index, card.week, card.since_start, card.started),
                          ([], None, None, None))
-
-
-class ModelledContextTests(unittest.TestCase):
-    def test_rebased_to_100_on_the_day_the_index_starts(self) -> None:
-        start = datetime.combine(market.today() - timedelta(days=20), datetime.min.time(),
-                                 tzinfo=timezone.utc)
-        curve = analytics.modelled_context("gpu", start)
-        self.assertEqual(curve[0][0].date(), market.BASELINE_DATE)
-        self.assertEqual(curve[-1][0].date(), market.today())
-        at_start = next(v for when, v in curve if when.date() == start.date())
-        self.assertAlmostEqual(at_start, 100.0)
-        self.assertLess(curve[0][1], 100.0)          # the shortage: lower back in 2025
-
-    def test_without_an_index_it_is_100_today(self) -> None:
-        self.assertAlmostEqual(analytics.modelled_context("ram")[-1][1], 100.0)
-
-
-class LaptopRamModelTests(unittest.TestCase):
-    def test_laptop_ram_follows_the_ram_curve_not_a_fallback(self) -> None:
-        for d in (date(2025, 12, 1), date(2026, 6, 1)):
-            with self.subTest(day=d):
-                self.assertEqual(market.category_index("ram_sodimm", d),
-                                 market.category_index("ram", d))
-        self.assertNotEqual(market.category_index("ram_sodimm", date(2026, 6, 1)),
-                            market.category_index("nvme_ssd", date(2026, 6, 1)))
 
 
 class NoPerProductModelTests(unittest.TestCase):

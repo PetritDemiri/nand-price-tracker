@@ -317,14 +317,11 @@ class SettingsView(QWidget):
         layout.setSpacing(9)
 
         explain = QLabel(
-            "The dashed curves behind the dashboard\u2019s chart. Off, they are the "
-            "shipped model of the shortage. On, memory and SSDs show real monthly "
-            f"prices from {marketdata.FEED_NAME} instead: the cheapest DDR5, DDR4 and NVMe per "
-            "GB on Amazon each month, in dollars. Each RAM category shows "
-            "DDR5 or DDR4, whichever most of its listings are; the chart\u2019s caption "
-            "gives the share. SATA SSDs show NVMe as a stand-in, marked with diamonds, as "
-            "the file has no SATA drives. "
-            "Graphics cards aren\u2019t in it and keep the model. Context only: none of it enters a price, a figure or an alert."
+            "Dashed lines behind the dashboard\u2019s chart: the cheapest DDR5, DDR4 and NVMe per "
+            f"GB on Amazon each month, in dollars, from {marketdata.FEED_NAME}. They are context "
+            "and never enter a price, a figure or an alert. SATA SSDs show NVMe as a stand-in; "
+            "there are no graphics cards in it yet. Stanford\u2019s terms allow personal, "
+            "non-commercial use."
         )
         explain.setObjectName("CardFoot")
         explain.setWordWrap(True)
@@ -334,12 +331,12 @@ class SettingsView(QWidget):
         form.setSpacing(9)
 
         self.index_provider = DropDown()
-        self.index_provider.addItem("Off \u2014 use the shipped curve", "off")
-        self.index_provider.addItem("Stanford memory prices, monthly", marketdata.FEED)
+        self.index_provider.addItem("Stanford memory prices", marketdata.FEED)
+        self.index_provider.addItem("None", "off")
         index = self.index_provider.findData(self.settings.index_provider)
-        self.index_provider.setCurrentIndex(max(index, 0))
+        self.index_provider.setCurrentIndex(index)
         self.index_provider.currentIndexChanged.connect(self._on_provider)
-        form.addRow("Source", self.index_provider)
+        form.addRow("Dashed lines", self.index_provider)
 
         # There to follow the file if it moves. It can't be left empty or hold
         # something that isn't an address: _on_index_url puts a working one back.
@@ -378,7 +375,7 @@ class SettingsView(QWidget):
 
     def _on_provider(self) -> None:
         self._save()
-        marketdata.load_into_curve(self.db, self.settings)     # shows or drops it at once
+        marketdata.load_into_chart(self.db, self.settings)     # shows or drops it at once
         self.refresh_index_status()
         if self.settings.index_provider != "off" and not all(
                 self.db.index_series(c, marketdata.FEED) for c in marketdata.SERIES):
@@ -433,8 +430,8 @@ class SettingsView(QWidget):
             self.refresh_index_status()
             return
         if marketdata.store(self.db, fetched):
-            marketdata.load_into_curve(self.db, self.settings)
-            self.notice.emit("Market index updated")
+            marketdata.load_into_chart(self.db, self.settings)
+            self.notice.emit("Monthly prices updated")
         self.refresh_index_status()
 
     def _alerts_group(self) -> QGroupBox:

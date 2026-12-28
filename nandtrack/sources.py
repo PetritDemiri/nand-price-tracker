@@ -1,8 +1,7 @@
 """Where observed prices come from.
 
-Every source here reports what a shop actually asks. The modelled category
-curve is not a source: it is never written to the database, and is only ever
-drawn as context. With no live source configured a poll fetches nothing.
+Every source here reports what a shop actually asks. With no live source configured a
+poll fetches nothing.
 
 HttpSource       Reads sources.json from the data directory and scrapes real
                  retailer pages you nominate. Nothing is hard-coded to a
@@ -405,7 +404,7 @@ def apply_page_reads(db, reads: List[PageRead]) -> int:
 
 def build_sources(use_live: bool, shops: Collection[str] = (),
                   covered_since: Optional[Dict[str, str]] = None) -> List[PriceSource]:
-    """The live sources to poll - possibly none. The model is never one of them.
+    """The live sources to poll - possibly none.
 
     use_live reads your sources.json; `shops` are the ones switched on, whose
     starred products get their pages read. Either one alone is enough."""

@@ -1,7 +1,27 @@
 # Changelog
 
-## Unreleased
+## v2.8.0
 
+Everything on screen is now a real price, and the app is easier to look at. In short:
+
+- **The estimated price curves are gone.** The dashboard draws what the shops asked, and, if
+  you want, Stanford's real monthly memory prices behind it.
+- **See what came back in stock this week**, and how much dearer or cheaper it is.
+- **The dashboard's chart is easier to read**, and drop-down lists open smoothly.
+- **Small screens**: the chart on the category pages is never too low to read.
+
+In detail:
+
+- **No more modelled curves.** The dashed lines behind the dashboard's chart were estimates
+  unless you had switched on Stanford's prices. Settings → Market index now offers **Stanford
+  memory prices** or **None**. It is None until you choose, as Stanford allows downloads for
+  personal, non-commercial use, and what you had chosen stays. With None, 3M, 1Y and All show
+  only the real indexes. Graphics cards have no dashed line, as there are no monthly prices
+  for them yet.
+- **A new month of those prices is looked for once a day** instead of every 12 hours. An
+  interval you changed stays.
+- **Shorter notes** under the chart and in Settings, and no numbers on the axes of a chart
+  that is still empty.
 - **"Back in stock this week" on the dashboard.** A line under "Moved most this week" says how
   many products came back in the last 7 days after two days or more out of stock, and how much
   dearer or cheaper they are on average than the last price the shop showed before. **Show
@@ -13,7 +33,7 @@
 - **New prices no longer move your selection** in "Moved most this week" to whatever product
   took that row.
 - **The dashboard's chart is easier to see**: thicker index lines, thicker lines for each
-  shop, and stronger dashed shortage lines with larger circles and diamonds. The samples on
+  shop, and stronger dashed lines with larger circles and diamonds. The samples on
   the Gjirafa50 and Foleja buttons are thicker too, and show each pattern whole. Save chart
   shows the same. From 46 days on, a shop's own line is drawn without dots, which would hide
   its pattern. The charts on the category pages are as before.

@@ -8,8 +8,8 @@ the next (see chain_index). Hundreds of mixed products make an average price mea
 and one that rises because the shop started listing 4 TB drives is not a
 price rise; matched pairs of the same products are.
 
-The modelled category curve (market.py) appears only as context: drawn
-dashed, rebased to the day the real index starts, and never used in a figure.
+Monthly prices from outside (market.py) appear only as context: drawn dashed,
+rebased to the month the real index starts, and never used in a figure.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 from . import classify, market, marketdata
 from .catalog import CATEGORIES, CATEGORY_ORDER
 from .db import Database, parse_iso
-from .market import BASELINE_DATE
 
 log = logging.getLogger("nandtrack.analytics")
 
@@ -414,21 +413,6 @@ def monthly_context(holds: str, rebase_on: Optional[datetime] = None
     return [(_noon(month.replace(day=15)), value / base[-1] * 100.0) for month, value in months]
 
 
-def modelled_context(category: str, rebase_on: Optional[datetime] = None
-                     ) -> List[Tuple[datetime, float]]:
-    """The modelled category curve from September 2025 to today, as 100 on
-    the day the real index starts (today, when it hasn't started). Context
-    for the chart; never a figure."""
-    rebase_day = (rebase_on or _now()).date()
-    anchor = market.category_index(category, rebase_day) or 1.0
-    out: List[Tuple[datetime, float]] = []
-    day, today = BASELINE_DATE, market.today()
-    while day <= today:
-        out.append((_noon(day), market.category_index(category, day) / anchor * 100.0))
-        day += timedelta(days=1)
-    return out
-
-
 # -- categories -----------------------------------------------------------------
 @dataclass
 class CategoryStat:
@@ -447,7 +431,7 @@ class CategoryStat:
     week: Optional[float] = None     # real index over 7 days
     since_start: Optional[float] = None   # ... since it started; None until a shop has two crawls
     context: List[Tuple[datetime, float]] = field(default_factory=list)   # never a figure
-    context_source: str = ""         # what the outside prices drawn are of; "": modelled
+    context_source: str = ""         # what those outside prices are of
     shares: Dict[str, float] = field(default_factory=dict)    # memory: DDR5 and DDR4 listings
 
     @property
@@ -489,7 +473,7 @@ def category_stats(db: Database, products: Optional[Sequence[ProductStat]] = Non
             # Two shops' first crawls make two points, but nothing was compared yet.
             since_start=(pct(index[-1].value, index[0].value)
                          if any(len(own) > 1 for own in by_shop.values()) else None),
-            context=monthly or modelled_context(key, started),
+            context=monthly,
             context_source=source if monthly else "",
             shares=shares,
         ))

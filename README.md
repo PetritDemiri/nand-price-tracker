@@ -5,9 +5,8 @@
 A Windows desktop app that records PC hardware prices — desktop and laptop
 RAM, graphics cards, SATA SSDs and NVMe drives — from what real shops actually
 list, on one screen, updating while it runs. Its price history starts the day
-you run your first crawl; nothing before that is a price. Behind it, a dashed
-modelled curve sketches the memory shortage since September 2025, as context
-only.
+you run your first crawl; nothing before that is a price. If you want it, Stanford's
+monthly memory prices are drawn behind it as dashed lines, as context only.
 
 Not a console tool: it opens as a proper window with a navigation rail, live
 charts you can zoom and pan, a watchlist, threshold alerts in the notification
@@ -121,9 +120,9 @@ cheapest, and the index stops following it.
 Earlier versions shipped 29 products with a modelled price history back to
 September 2025, fitted to published contract-price reports. None of them was
 sold where the app looked, so none could ever get a real price, and the model's
-numbers ended up standing in for prices. That is gone. The modelled curve
-survives only as faded, dashed context behind the real index on the dashboard
-(see below), and is labelled as such.
+numbers ended up standing in for prices. That is gone, and since v2.8.0 so are the
+modelled curves that were left behind the real index: every line the app draws comes
+from real prices.
 
 ### Crawls
 
@@ -301,42 +300,33 @@ first 7-day change needs crawls a week apart. A category that has not reached 10
 products stays without one. Until there is a change to show, the card says so in words:
 "First prices saved. Changes appear after the next crawl."
 
-### The modelled curve, as context
+### Monthly memory prices, as context
 
 The dashboard chart opens on **Real prices**: just the period the crawls
-cover. Its 3M, 1Y and All views add the old modelled category curve behind the
-real indexes, dashed and faded, rebased to 100 on the day the real index
-starts. It shows the shape of the shortage since September 2025 — the steep
-climb through 2026 — without putting a price on it. It is anchored to published contract pricing:
+cover. 3M, 1Y and All show longer spans, and on their own they hold the same real
+lines. Settings → Market index can put monthly prices behind them, dashed and faded,
+to show the shape of the shortage since September 2025: the cheapest new DDR5 and DDR4
+memory and the cheapest consumer NVMe drive per GB on Amazon, in US dollars, from
+[Stanford's Digital Assets Model](https://dam.stanford.edu/memory-prices.html).
 
-| Period | What actually happened | Source |
-|---|---|---|
-| Q4 2025 | NAND contract prices +33–38%; November NAND wafer contracts +60% MoM | TrendForce |
-| Q1 2026 | Conventional DRAM +90–95% QoQ; NAND +85–90% | TrendForce |
-| Q2 2026 | DRAM +58–63% QoQ; NAND +70–75% QoQ | TrendForce |
-| Q3 2026 | DRAM +13–18%; NAND +10–15% — the first real deceleration | TrendForce via Igor's Lab |
-| GPUs | Insulated until fixed memory contracts expired, then three 2026 hikes: January +10–15%, a May round aimed at the flagship, July/August +20–30% | Economic Daily News, Tom's Hardware |
-
-The anchors run to 15 September 2026; what the curve does after that is
-extrapolated. Settings → Market index can put real monthly prices in its place,
-from [Stanford's Digital Assets Model](https://dam.stanford.edu/memory-prices.html):
-the cheapest new DDR5 and DDR4 memory and the cheapest consumer NVMe drive per GB
-on Amazon each month, in US dollars.
-
+- **None unless you choose it.** [Stanford's terms](https://www.stanford.edu/site/terms/)
+  allow downloads for personal, non-commercial use, so whether to fetch the file is your
+  decision. Chosen, it is looked for once a day; you can change that.
 - **One point a month.** Each price covers a whole month and is published once
   it is over, so the chart marks each month and only joins the marks. Nothing is
   filled in between or carried past the last one. The marks are 100 in the month
   the real index starts, or in the last month before it.
 - **What follows what.** Each RAM category follows the DDR5 or the DDR4 series,
-  whichever most of its listings are, and the caption gives the share: "DDR5
-  prices; 61% of these listings are DDR5". Within ten points of each other it says
+  whichever most of its listings are, and the note under the chart gives the share: "DDR5
+  prices (61% of its listings)". Within ten points of each other it says
   the split is almost even. It is counted again with every crawl, so the series can
   change. NVMe SSDs follow the NVMe series. SATA SSDs show it too, as a
   **stand-in** drawn with diamonds instead of rings, as the file leaves SATA drives
-  out. It has no graphics cards, so they keep the modelled curve.
+  out. It has no graphics cards, so they have no dashed line yet.
 - **It is a lowest price, so it jumps** when one cheap listing comes or goes.
 - **When the file can't be had or has changed,** the chart keeps the last good
-  copy and Settings says what is wrong. A series is found by its name, and one
+  copy and Settings says what is wrong. Before the first copy there are only the real
+  indexes, and the note says so. A series is found by its name, and one
   that is lost doesn't take the other with it.
 
 None of this ever enters a price, a card figure, a mover or an alert.
@@ -350,15 +340,15 @@ stock, and when the last shop price came in. One card per category: the index's
 change since it began, its 7-day change, a sparkline, and "N listed · M in stock · cheapest X". A chart
 of every category's real index, opening on the period your crawls cover. Once
 two shops have an index, the solid lines are the two combined and a button for
-each shop adds its own as thin lines. Its 3M, 1Y and All views add the modelled
-curve behind it, as context. The products that moved most in the last 7 days, from one price in stock to another,
+each shop adds its own as thin lines. Its 3M, 1Y and All views have the monthly prices
+behind, if you chose them. The products that moved most in the last 7 days, from one price in stock to another,
 each after a dot in its category's colour, and a double-click from its row in its category or a button from its page at
 the shop. A line under them says how many products are **back in stock this week** and how much dearer
 or cheaper on average, and *Show them* lists them all in the same table: those in stock now that came
 back in the last 7 days after two days or more out of stock, each against the last price its shop showed
 before, in stock or not. Two days are counted to the nearest, as a daily crawl runs at another hour each day;
 the average is the geometric mean, and the index has its own rule for these products (below). The chart can be saved as a PNG and the real indexes exported as CSV,
-never the dashed context. And a mid-range build's memory bill: the cheapest
+never the dashed lines. And a mid-range build's memory bill: the cheapest
 in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 at any shop, with its
 30-day change. Every "cheapest" names the shop.
 
@@ -389,8 +379,8 @@ put in a category, set aside, bring back, or double-click to open the shop's
 page.
 
 **Settings** — polling interval, close-to-tray, start with Windows, theme,
-currency symbol, notifications, shop discovery, `sources.json`, the market
-index feed, your armed alerts, and *Delete all data…*.
+currency symbol, notifications, shop discovery, `sources.json`, the monthly
+memory prices, your armed alerts, and *Delete all data…*.
 
 Out of stock: a price that was out of stock at the last check is marked in the
 tables with a small ring with a slash through it, drawn as a hollow marker on
@@ -510,8 +500,8 @@ nandtrack/
   netwatch.py           hears from Windows when the connection goes or comes
   analytics.py          what each view shows: product stats, the chained index, the bill
   alerts.py             threshold rules
-  market.py             the modelled category curve, drawn as context only
-  marketdata.py         monthly memory prices from Stanford, drawn in the curve's place
+  market.py             the monthly prices the chart is using now, as context only
+  marketdata.py         reads and keeps those prices, from Stanford's file
   logsetup.py           nandtrack.log in %APPDATA%, rotated at 1 MB
   ui/
     theme.py            the one Qt style, and palette and stylesheet for both themes

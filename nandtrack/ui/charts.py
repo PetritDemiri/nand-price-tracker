@@ -7,17 +7,17 @@ date and price of the nearest sample.
 
 A series has up to three layers. Its points are the data - real prices, or a
 real index - drawn solid with a marker on each one. Its backdrop is context -
-the modelled category curve on the dashboard - drawn thin, dashed and faded
+monthly prices from outside, on the dashboard - drawn thin, dashed and faded
 behind them, kept out of the legend, and read out with a "~" - and can be
 hidden altogether (set_backdrop_visible), as the dashboard does by default so
-the real lines are the subject. A backdrop of monthly prices has a ring on each
-month, which is all there is: the dashes only join them, and the readout names
-the month, and gives nothing further than half a month from one. Where those
-prices are another product's, standing in, the months are diamonds instead, large
-enough to show around the rings of the line they repeat. Its dots are extra observations shown as
-points only. A series can also be thin: a detail beside the main lines - one
-shop's own index - drawn fine, in a pattern that is never the backdrop's dashes,
-and left out of the legend. One that isn't shown keeps its room on the axes, so
+the real lines are the subject. It has a ring on each month, which is all there is:
+the dashes only join them, and the readout names the month, and gives nothing further
+than half a month from one. Where those prices are another product's, standing in, the
+months are diamonds instead, large enough to show around the rings of the line they
+repeat. Its dots are extra observations shown as points only. A series can be bold: a
+main line, drawn heavier than what lies behind and beside it, whether anything does or
+not. Or it can be thin: a detail beside the main lines - one shop's own index - drawn
+fine, in a pattern that is never the backdrop's dashes, and left out of the legend. One that isn't shown keeps its room on the axes, so
 showing it (show_series) moves nothing.
 
 The legend sits above the plot (_Key), where it can cover no line and no line can
@@ -93,12 +93,12 @@ class Series:
     label: str
     points: Sequence[tuple] = ()                                # (when, value[, in_stock])
     colour: Optional[str] = None
-    backdrop: Sequence[Tuple[datetime, float]] = ()             # context, never data
-    backdrop_monthly: bool = False                              # ... one price a month
+    backdrop: Sequence[Tuple[datetime, float]] = ()             # context: one price a month
     backdrop_source: str = ""                                   # ... said in the readout
     backdrop_stand_in: bool = False                             # ... for something else
     baseline: Optional[float] = None                            # percent mode's zero
     dots: Sequence[Tuple[datetime, float]] = ()                 # points-only extras
+    bold: bool = False                                          # what the chart is about
     thin: Optional[Sequence[float]] = None                      # a thin line's dash pattern
     shown: bool = True                                          # see show_series
     lead: str = ""                                              # before the label, never cut
@@ -113,12 +113,12 @@ class _Prepared:
     stock: List[Optional[bool]]
     bx: List[float] = field(default_factory=list)
     by: List[float] = field(default_factory=list)
-    monthly: bool = False
     source: str = ""
     stand_in: bool = False
     dx: List[float] = field(default_factory=list)
     dy: List[float] = field(default_factory=list)
     baseline: Optional[float] = None
+    bold: bool = False
     thin: Optional[Sequence[float]] = None
     shown: bool = True
 
@@ -355,7 +355,7 @@ class _Plot(pg.PlotWidget):
 def _fewer(xs: List[float], ys: List[float], share: float = 0.001
            ) -> Tuple[List[float], List[float]]:
     """The same line of fewer points: none of those left out is further from it than this
-    share of its height. The modelled curve has one for each day and hardly ever turns."""
+    share of its height. An index has one for each day and seldom turns sharply."""
     if len(xs) < 3:
         return xs, ys
     near = share * (max(ys) - min(ys))
@@ -577,8 +577,8 @@ class PriceChart(QWidget):
         values: List[float] = []
         for s in self._series.values():
             ref = s.reference()
-            model = self._scaled(s.by, ref) if self._backdrop_visible else []
-            values += self._scaled(s.ys, ref) + model + self._scaled(s.dy, ref)
+            behind = self._scaled(s.by, ref) if self._backdrop_visible else []
+            values += self._scaled(s.ys, ref) + behind + self._scaled(s.dy, ref)
         return (min(values), max(values)) if values else None
 
     def _apply_log(self, wanted: bool) -> None:
@@ -666,12 +666,12 @@ class PriceChart(QWidget):
                 stock=[p[2] if len(p) > 2 else None for p in s.points],
                 bx=[epoch(p[0]) for p in s.backdrop],
                 by=[p[1] for p in s.backdrop],
-                monthly=s.backdrop_monthly,
                 source=s.backdrop_source,
                 stand_in=s.backdrop_stand_in,
                 dx=[epoch(p[0]) for p in s.dots],
                 dy=[p[1] for p in s.dots],
                 baseline=s.baseline,
+                bold=s.bold,
                 thin=s.thin,
                 shown=s.shown,
             )
@@ -727,14 +727,14 @@ class PriceChart(QWidget):
                 backdrop = draw(
                     s.bx, self._scaled(s.by, ref),
                     pen=pg.mkPen(faded, width=2.0, style=Qt.DashLine),
-                    symbol=("d" if s.stand_in else "o") if s.monthly else None,
+                    symbol="d" if s.stand_in else "o",
                     symbolSize=17 if s.stand_in else 9,
                     symbolPen=pg.mkPen(ring, width=2.0), symbolBrush=pg.mkBrush(panel),
-                    autoDownsample=not s.monthly,
+                    autoDownsample=False,
                 )
                 backdrop.setZValue(-6 if s.stand_in else -5)     # never over the real match
                 backdrop.setVisible(self._backdrop_visible)   # hidden: out of autorange too
-                self._curves[f"__model__{label}"] = backdrop
+                self._curves[f"__behind__{label}"] = backdrop
 
             values = self._scaled(s.ys, ref)
             few = len(s.xs) <= (SHOP_DOTS if s.thin else MARKER_LIMIT)
@@ -753,12 +753,10 @@ class PriceChart(QWidget):
                 self._curves[label] = curve
                 continue
 
-            curve = (draw if s.bx else self.plot.plot)(
+            curve = (draw if s.bold else self.plot.plot)(
                 s.xs, values,
-                # Heavier where a modelled backdrop sits behind: the real line
-                # must read as the subject, not as one more curve.
-                pen=pg.mkPen(s.colour, width=3.2 if s.bx else 1.8),
-                symbol="o" if few else None, symbolSize=8 if s.bx else 5,
+                pen=pg.mkPen(s.colour, width=3.2 if s.bold else 1.8),
+                symbol="o" if few else None, symbolSize=8 if s.bold else 5,
                 symbolPen=pg.mkPen(s.colour), symbolBrush=pg.mkBrush(s.colour),
                 autoDownsample=not few,
             )
@@ -793,6 +791,8 @@ class PriceChart(QWidget):
             self._curves["__zero__"] = zero
         self._apply_log(self._log and self._mode == "price")
         self._relabel_axis()
+        for side in ("left", "bottom"):         # with nothing drawn, its numbers mean nothing
+            self.plot.getAxis(side).setStyle(showValues=bool(self._series))
         if self._series:
             self.plot.enableAutoRange()
             self._widen_short_span()
@@ -829,11 +829,11 @@ class PriceChart(QWidget):
         self.plot.enableAutoRange(axis="y")
 
     def set_backdrop_visible(self, visible: bool) -> None:
-        """Show or hide every series' modelled backdrop. Hidden, it neither
+        """Show or hide every series' backdrop. Hidden, it neither
         draws, sets the axis range, nor answers the crosshair."""
         self._backdrop_visible = bool(visible)
         for key, curve in self._curves.items():
-            if key.startswith("__model__"):
+            if key.startswith("__behind__"):
                 curve.setVisible(self._backdrop_visible)
 
     def has_data(self) -> bool:
@@ -913,16 +913,16 @@ class PriceChart(QWidget):
                 continue
             ref = s.reference()
             idx = min(range(len(s.xs)), key=lambda i: abs(s.xs[i] - x)) if s.xs else None
-            model = s.bx if self._backdrop_visible else []
-            near = idx is not None and (not model or
+            behind = s.bx if self._backdrop_visible else []
+            near = idx is not None and (not behind or
                                         abs(s.xs[idx] - x) <= READOUT_REACH_SECONDS)
             if near:
                 at, value, prefix = s.xs[idx], s.ys[idx], ""
-            elif model:
+            elif behind:
                 b = min(range(len(s.bx)), key=lambda i: abs(s.bx[i] - x))
-                if s.monthly and abs(s.bx[b] - x) > MONTH_REACH_SECONDS:
+                if abs(s.bx[b] - x) > MONTH_REACH_SECONDS:
                     continue                                     # no price for that month
-                at, value, prefix = s.bx[b], s.by[b], "~"        # the model, marked
+                at, value, prefix = s.bx[b], s.by[b], "~"        # context, marked
             else:
                 continue
             drawn = self._scaled([value], ref)[0]
@@ -937,18 +937,12 @@ class PriceChart(QWidget):
                 shown += "  out of stock"
             if not near:
                 about = [s.source + (" standing in" if s.stand_in else "")] if s.source else []
-                if s.monthly:
-                    month = datetime.fromtimestamp(at, tz=timezone.utc).strftime("%b %Y")
-                    about.append(month)
-                if about:
-                    shown += f"  ({', '.join(about)})"
+                month = datetime.fromtimestamp(at, tz=timezone.utc).strftime("%b %Y")
+                shown += f"  ({', '.join(about + [month])})"
             names.append(s.label)
             values.append(shown)
-            if s.monthly and not near:
-                continue
-            # A real price is stamped to the minute; a model value is a day.
-            fmt = "%d %b %Y, %H:%M" if near else "%d %b %Y"
-            stamp = datetime.fromtimestamp(at, tz=timezone.utc).strftime(fmt)
+            if near:                             # stamped to the minute
+                stamp = datetime.fromtimestamp(at, tz=timezone.utc).strftime("%d %b %Y, %H:%M")
         if not names:
             self._hide_readout()
             return
