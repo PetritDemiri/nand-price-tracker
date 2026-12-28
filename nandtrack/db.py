@@ -351,8 +351,12 @@ class Database:
         return conn
 
     def _from(self, country: str, p: str = "") -> str:
-        """The condition that a row of `products` is from this country."""
-        return f"{whose(self._has_country, p)} = '{countries.get(country).code}'"
+        """The condition that a row of `products` is from this country. Its shops first, as
+        that settles nearly every row; the + keeps SQLite from looking them up (see whose)."""
+        code = countries.get(country).code
+        shops = ", ".join("'" + shop.replace("'", "''") + "'"
+                          for shop, where in scrape.shop_countries().items() if where == code)
+        return f"(+{p}shop IN ({shops}) OR {whose(self._has_country, p)} = '{code}')"
 
     def changes(self) -> Tuple[int, int]:
         """Different after any write: by another connection, by this one."""
@@ -1164,6 +1168,11 @@ class Database:
 
     def last_ts(self, country: str) -> Optional[datetime]:
         """When a source last reported a price in this country; None if none ever has."""
+        newest = self.conn.execute(
+            f"SELECT ts, {self._from(country)} its FROM prices JOIN products "
+            "ON products.id = product_id ORDER BY ts DESC LIMIT 1").fetchone()
+        if newest is None or newest["its"]:          # nearly always: found at once
+            return parse_iso(newest["ts"]) if newest else None
         row = self.conn.execute("SELECT MAX(last_ts) m FROM price_summary JOIN products "
                                 f"ON id = product_id WHERE {self._from(country)}").fetchone()
         return parse_iso(row["m"]) if row and row["m"] else None
