@@ -1,5 +1,18 @@
 # Changelog
 
+## Not released yet
+
+The groundwork for shops in a second country. Nothing on screen changes: the app shows Kosovo.
+
+- Every figure, list, alert and export is for one country, in its own currency. Two countries'
+  prices never meet in an index, a cheapest price or the memory bill.
+- A country and its currency are entries in a rules file, not code.
+- A price is read the way its shop writes numbers. One that doesn't fit is refused and logged,
+  where it was guessed at before.
+- **Your database gets one new column at the first start**, after a backup to
+  `prices.db.pre-countries.bak`. Prices are not touched, and v2.8.1 can still open it.
+- Adapter cards that take an SSD are no longer filed as SSDs.
+
 ## v2.8.1
 
 The monthly memory prices are credited to the right source. In short:

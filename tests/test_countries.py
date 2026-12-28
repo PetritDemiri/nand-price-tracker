@@ -10,6 +10,7 @@ Offline. Run from the project root:
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -62,9 +63,13 @@ class ElsewhereCase(unittest.TestCase):
         shutil.copytree(SHIPPED, self.rules)
         for key in (SKOPJE, *self.MORE):
             add_shop(self.rules, key, key.title(), "MK", "MKD", "1.234,56")
+        self.more_rules()
         patch = mock.patch.object(scrape, "bundled_rules_dir", lambda: self.rules)
         patch.start()
         self.addCleanup(patch.stop)
+
+    def more_rules(self) -> None:
+        """What a test adds to the rules files, before the app reads them."""
 
     def edit(self, name: str, **changes) -> None:
         """Change a rules file. The app reads each folder once, so this comes first."""
@@ -842,6 +847,99 @@ class AddProductTests(WindowTest, ElsewhereDb):
         self.assertEqual(self.added("One", f"https://{SKOPJE}.example/x"), [])
         dialog.live_group.setChecked(False)          # no page after all
         self.assertTrue(dialog._ok.isEnabled())
+
+
+class ThirdCountryTests(PagesTests):
+    """Everything above once more, with a country nobody wrote a line of code for: two
+    entries in countries.json and the rules files of its shops."""
+    STRELSAU = "strelsau"
+
+    def more_rules(self) -> None:
+        path = self.rules / countries.FILE
+        table = json.loads(path.read_text(encoding="utf-8"))
+        table["currencies"]["RKR"] = {"before": "Kr ", "decimals": 1, "limit": 1000}
+        table["countries"]["RU-X"] = {"name": "Ruritania", "currency": "RKR",
+                                      "numbers": "1.234,56", "min_matched": 7}
+        path.write_text(json.dumps(table), encoding="utf-8")
+        for key in (self.STRELSAU, "zenda"):
+            add_shop(self.rules, key, key.title(), "RU-X", "RKR", "1.234,56")
+
+    def setUp(self) -> None:
+        super().setUp()
+        for shop in (self.STRELSAU, "zenda"):
+            self.settings.track(shop, True)
+            self.fill(shop, 0.5)
+
+    def test_figures_and_money(self) -> None:
+        self.assertEqual(countries.every(), ("XK", "MK", "RU-X"))
+        stats = analytics.product_stats(self.db, "RU-X")
+        self.assertEqual((len(stats), {s.shop for s in stats}), (72, {self.STRELSAU, "zenda"}))
+        self.assertAlmostEqual(analytics.real_index(self.db, "RU-X", "gpu")[-1].value, 130.0)
+        bill = analytics.memory_bill(self.db, "RU-X")
+        self.assertAlmostEqual(
+            bill.total, analytics.memory_bill(self.db, "XK").total / 2)
+        self.assertEqual(self.settings.money_for("RU-X")(1008.5), "Kr 1,008.5")
+        self.assertEqual(analytics.index_rule(), analytics.INDEX_RULE + ", 7 in RU-X")
+
+    def test_its_pages(self) -> None:
+        for page, said in self.pages("RU-X").items():
+            for text in said:
+                self.assertNotRegex(text, r"\u20ac|\bden\b|Kosovo|Foleja|Skopje", page)
+            if page not in ("ram_sodimm", "sata_ssd"):
+                self.assertTrue(any("Kr " in text for text in said), page)
+
+    def test_its_prices_are_read_and_exported(self) -> None:
+        rules = scrape.load_rules(self.STRELSAU)
+        self.assertEqual(scrape.to_float("999,90", scrape.price_limit(rules), rules["numbers"]),
+                         999.9)
+        self.assertIsNone(scrape.to_float("1.000,00", scrape.price_limit(rules),
+                                          rules["numbers"]))
+        ids = {c: self.db.products(c)[0]["id"] for c in countries.every()}
+        header, _ = analytics.price_table(self.db, [ids["RU-X"]], self.settings.currency_of)
+        self.assertIn("price_RKR", header)
+        _, rows = analytics.price_table(self.db, list(ids.values()), self.settings.currency_of)
+        self.assertEqual({row[4:6] for row in rows}, {
+            ("EUR", "Kosovo"), ("MKD", "North Macedonia"), ("RKR", "Ruritania")})
+
+    def test_older_versions_see_none_of_it(self) -> None:
+        self.assertEqual(self.rows("SELECT DISTINCT shop FROM products WHERE active=1"),
+                         [("foleja",)])
+        self.assertEqual(self.rows("SELECT DISTINCT shop FROM crawls WHERE complete=1"),
+                         [("foleja",)])
+
+
+class NoCountryInTheCodeTests(unittest.TestCase):
+    """A country, its currency and its shops are in the rules files, nowhere in the code."""
+    # The symbols Settings offers, and the one it starts with.
+    ALLOWED = {("config.py", "EUR"), ("config.py", "\u20ac")}
+
+    def written(self, source: str) -> list:
+        """The texts in some code that name a country or its money, docstrings aside."""
+        known = [countries.get(code) for code in countries.every()]
+        codes = {c.code for c in known} | {c.currency.code for c in known}
+        signs = {s.strip() for c in known for s in (c.currency.before, c.currency.after)} - {""}
+        names = re.compile("|".join([*(re.escape(c.name) for c in known), "\u20ac",
+                                     *(rf"(?<!\w){re.escape(s)}(?!\w)" for s in signs)]))
+        tree = ast.parse(source)
+        said = {id(node.body[0].value) for node in ast.walk(tree)
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef))
+                and node.body and isinstance(node.body[0], ast.Expr)}
+        return [node.value for node in ast.walk(tree)
+                if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and id(node) not in said and (node.value in codes or names.search(node.value)
+                                              or re.search(r"_(%s)\b" % "|".join(codes),
+                                                           node.value))]
+
+    def test_none(self) -> None:
+        for path in sorted((ROOT / "nandtrack").rglob("*.py")):
+            found = {(path.name, text) for text in self.written(path.read_text(encoding="utf-8"))}
+            self.assertEqual(found - self.ALLOWED, set(), path)
+
+    def test_it_would_be_found(self) -> None:
+        for line in ("x = 'XK'", "x = f' across Kosovo {y}'", "x = '\u20ac5'", "x = '5 den'",
+                     "x = 'price_MKD'", "def f():\n    return 'EUR'"):
+            self.assertEqual(len(self.written(line)), 1, line)
+        self.assertEqual(self.written("\'\'\'Kosovo\'\'\'\nx = 'a dent, garden'"), [])
 
 
 class EverythingGoesTests(ElsewhereDb):

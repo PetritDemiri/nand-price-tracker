@@ -39,8 +39,9 @@ It deletes only files it knows are its own, by name: `prices.db` with its `-wal`
 and `-shm`, `settings.json`, `sources.json`, your rule overrides in `rules\`,
 `nandtrack.log` and its older parts, `nandtrack.lock`, and the backups the app made
 itself (`prices.db.pre-split.bak`, `prices.db.pre-discovery.bak`, `prices.db.pre-decisions.bak`,
-`prices.before-recheck-….db`). Anything else in the folder stays, and so do the
-charts and CSVs you exported. The data folder goes only if it is empty afterwards.
+`prices.db.pre-countries.bak`, `prices.before-recheck-….db`). Anything else in the folder
+stays, and so do the charts and CSVs you exported. The data folder goes only if it is empty
+afterwards.
 Links and junctions are neither followed nor removed. If a file can't be deleted,
 it tells you which one and where it is.
 
@@ -483,6 +484,7 @@ nandtrack/
   db.py                 SQLite: products, prices, crawls, alerts (WAL, one conn per thread)
   catalog.py            the five categories (and, frozen, the SKUs older versions shipped)
   classify.py           a product's category and attributes from its name, never guessed
+  countries.py          which country a shop, a product and a price are from, and its money
   partnumbers.py        listings that share a part number, compared with each other
   discovery.py          crawls: daily and weekly passes, resumable, guarded delisting
   review.py             your verdicts on unclassified products
@@ -494,6 +496,7 @@ nandtrack/
   scrape.py             rule-driven extraction: loads rules, logs every miss
   rules/gjirafa50.json  Gjirafa50 pages and listings (data, overridable)
   rules/foleja.json     Foleja's, with the few names only it uses
+  rules/countries.json  the countries: currency, number format, highest price to believe
   rules/classify.json   what product names mean, the same for every shop (data, overridable)
   art/                  the arrows, the tick and the clear cross, per theme
   sources.py            product-page polling and the plug-in point for other sources
@@ -559,6 +562,31 @@ Network failures, unreadable pages, a missing `sources.json` and a read-only
 profile are all handled quietly: the views keep the last real prices, the status
 bar, or the banner when there is no internet connection, says why there are no
 new ones, and nothing is made up to fill the gap.
+
+### Countries
+
+Every price belongs to a country and is in its currency; two countries never share a
+figure, an index or a chart. The app shows Kosovo. Another country is data, not code:
+
+1. An entry in `nandtrack/rules/countries.json`: its name, its currency and how that is
+   written, the highest price to believe, how its shops write numbers ("1,234.56" or
+   "1.234,56"), and how many products the index needs in common to move.
+2. A rules file for each of its shops, saying `country`, `currency` and `numbers`. A price
+   that doesn't fit the shop's numbers is refused and logged, never guessed at.
+
+Prices are stored as the shop gave them, without a currency: it is the shop's, and so it can
+never be changed later. A shop's product is from its shop's country, and one you added
+yourself has its own in `products.country`. A file exported with one country's prices names
+the currency in its price column; with several, it has the columns `price`, `currency` and
+`country`.
+
+### Upgrading from v2.8.1 or earlier
+
+At its first start the app copies the database to `prices.db.pre-countries.bak`, then adds
+one column to it, for the country of the products you added yourself. Your prices are not
+touched. If the copy can't be written, nothing is changed and it tries again next time.
+Versions up to 2.8.1 still open the database afterwards, so there is no need to restore the
+backup to go back to one.
 
 ### Upgrading from v1.2 or earlier
 
