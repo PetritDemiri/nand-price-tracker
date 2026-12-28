@@ -303,11 +303,12 @@ products stays without one. Until there is a change to show, the card says so in
 ### Monthly memory prices, as context
 
 The dashboard chart opens on **Real prices**: just the period the crawls
-cover. 3M, 1Y and All show longer spans, and on their own they hold the same real
-lines. Settings → Market index can put monthly prices behind them, dashed and faded,
+cover. Settings → Market index can put monthly prices behind them, dashed and faded,
 to show the shape of the shortage since September 2025: the cheapest new DDR5 and DDR4
 memory and the cheapest consumer NVMe drive per GB on Amazon, in US dollars, from
-[Stanford's Digital Assets Model](https://dam.stanford.edu/memory-prices.html).
+[Stanford's Digital Assets Model](https://dam.stanford.edu/memory-prices.html). With them
+come buttons for longer spans: 3M, 1Y and All. Without them there is a button only once it has
+more to show: 3M when the real prices go back more than three months, 1Y after more than a year.
 
 - **None unless you choose it.** [Stanford's terms](https://www.stanford.edu/site/terms/)
   allow downloads for personal, non-commercial use, so whether to fetch the file is your
@@ -340,8 +341,8 @@ stock, and when the last shop price came in. One card per category: the index's
 change since it began, its 7-day change, a sparkline, and "N listed · M in stock · cheapest X". A chart
 of every category's real index, opening on the period your crawls cover. Once
 two shops have an index, the solid lines are the two combined and a button for
-each shop adds its own as thin lines. Its 3M, 1Y and All views have the monthly prices
-behind, if you chose them. The products that moved most in the last 7 days, from one price in stock to another,
+each shop adds its own as thin lines. The monthly prices, if you chose them, are
+behind in its 3M, 1Y and All views. The products that moved most in the last 7 days, from one price in stock to another,
 each after a dot in its category's colour, and a double-click from its row in its category or a button from its page at
 the shop. A line under them says how many products are **back in stock this week** and how much dearer
 or cheaper on average, and *Show them* lists them all in the same table: those in stock now that came

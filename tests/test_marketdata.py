@@ -455,7 +455,7 @@ class MonthlyChartTests(QtTest):
             self.assertTrue(line.endswith(source), line)
 
     def test_without_the_file_there_are_only_the_real_indexes(self) -> None:
-        """None chosen, or not read yet: nothing dashed in any range, and the note says so."""
+        """None chosen, or not read yet: nothing dashed, no longer range, and the note says so."""
         self.real_index()
         for provider, problem, said in (
                 ("off", "", "Settings can add monthly memory prices as dashed lines."),
@@ -467,18 +467,17 @@ class MonthlyChartTests(QtTest):
             dash = Dashboard(self.db, self.settings)
             self.addCleanup(dash.deleteLater)
             dash.refresh()
-            for key in ("real", "3m", "1y", "all"):
-                with self.subTest(provider=provider, problem=problem, key=key):
-                    dash.set_range(key)
-                    self.assertEqual([k for k in dash.chart._curves if k != "__zero__"],
-                                     ["Graphics cards"])
-                    note = dash.legend_note.text()
-                    self.assertIn("Solid lines are real price indexes", note)
-                    self.assertEqual(said in note, key != "real")
-                    self.assertNotIn("iamond", note)
-                    self.assertNotIn("3M, 1Y and All add", note)
-            low, high = dash.chart.plot.getPlotItem().vb.viewRange()[0]
-            self.assertLess(high - low, 9 * 86400)            # All: what there is, not 16 months
+            with self.subTest(provider=provider, problem=problem):
+                self.assertTrue(all(b.isHidden() for b in dash._range_buttons.values()))
+                self.assertEqual([k for k in dash.chart._curves if k != "__zero__"],
+                                 ["Graphics cards"])
+                note = dash.legend_note.text()
+                self.assertIn("Solid lines are real price indexes", note)
+                self.assertIn(said, note)
+                self.assertNotIn("iamond", note)
+                self.assertNotIn("3M, 1Y and All add", note)
+                low, high = dash.chart.plot.getPlotItem().vb.viewRange()[0]
+                self.assertLess(high - low, 9 * 86400)        # what there is, not 16 months
 
     def test_a_category_the_file_lacks_keeps_its_real_line(self) -> None:
         self.real_index()

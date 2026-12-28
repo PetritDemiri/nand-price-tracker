@@ -118,6 +118,7 @@ class FirstRunTests(ViewTest):
     def test_the_chart_opens_on_real_prices(self) -> None:
         view = self.dashboard()
         self.assertTrue(view._range_buttons["real"].isChecked())
+        self.assertTrue(all(b.isHidden() for b in view._range_buttons.values()))
         self.assertIn("No real index yet", view.legend_note.text())
         self.assertEqual(view.chart._curves, {})             # nothing stands in for it
         for side in ("left", "bottom"):                      # ... nor numbers for nothing
@@ -125,9 +126,6 @@ class FirstRunTests(ViewTest):
         view.chart.set_series([("RAM", [(NOW, 100.0)])])
         for side in ("left", "bottom"):
             self.assertTrue(view.chart.plot.getAxis(side).style["showValues"])
-        view.chart.clear()
-        view.set_range("1y")
-        self.assertTrue(view._range_buttons["1y"].isChecked())
         self.assertNotIn("ashed curve", view.first_run_text.text())
 
     def test_before_you_opt_in_it_offers_to_start(self) -> None:
@@ -1168,6 +1166,11 @@ class WindowTest(ViewTest):
                 self.db.insert_prices([(pid, stamp, price, shop, True) for pid in ids])
                 self.db.end_crawl(crawl, "done", True, stamp, "{}")
 
+    def monthly_prices(self) -> None:
+        """Two months of them, so that every range has a button."""
+        self.addCleanup(market.set_monthly, {})
+        market.set_monthly({holds: [(date(2026, 10, 1), 14.0), (date(2026, 11, 1), 15.0)]
+                            for holds in marketdata.SERIES})
 
 
 class FirstDayTests(WindowTest):
@@ -3056,9 +3059,7 @@ class StillChartTests(WindowTest):
                 crawl = self.db.start_crawl(shop, "daily", stamp, "{}")
                 self.db.insert_prices([(pid, stamp, price, shop, True) for pid in ids])
                 self.db.end_crawl(crawl, "done", True, stamp, "{}")
-        self.addCleanup(market.set_monthly, {})      # dashed lines too, for the other four
-        market.set_monthly({holds: [(date(2026, 10, 1), 14.0), (date(2026, 11, 1), 15.0)]
-                            for holds in marketdata.SERIES})
+        self.monthly_prices()                    # dashed lines too, for the other four
         self.main = self.window()
 
     def settle(self) -> None:
@@ -3386,6 +3387,7 @@ class ToggleButtonTests(WindowTest):
         self.addCleanup(QApplication.setStyle, QApplication.style().name())
         QApplication.setStyle("Windows")
         self.two_shops()
+        self.monthly_prices()
         self.main = self.window()
         self.main.show_view("dashboard")
         self.main.resize(1400, 860)
@@ -3500,6 +3502,157 @@ class ToggleButtonTests(WindowTest):
                 self.assertEqual(len(places), 1)
 
 
+class RangeButtonTests(WindowTest):
+    """A range has a button only while it has more to show than Real prices."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.two_shops()
+        self.addCleanup(market.set_monthly, {})
+
+    def open(self):
+        self.main = self.window()
+        self.main.fetcher = mock.Mock()
+        self.main.show_view("dashboard")
+        self.settle()
+        return self.main.dashboard
+
+    def settle(self) -> None:
+        for _ in range(8):
+            self.app.processEvents()
+
+    @staticmethod
+    def shown(board) -> list:
+        return [key for key, button in board._range_buttons.items() if button.isVisible()]
+
+    @staticmethod
+    def seconds(board) -> float:
+        low, high = board.chart.plot.getPlotItem().vb.viewRange()[0]
+        return high - low
+
+    def put_on_file(self) -> None:
+        for holds in marketdata.SERIES:
+            self.db.replace_index(holds, marketdata.FEED,
+                                  [("2026-10-01", 14.0), ("2026-11-01", 15.0)])
+
+    def test_with_nothing_more_to_show_only_the_title_is_there(self) -> None:
+        for provider, said in (("off", "Settings can add monthly memory prices as dashed lines."),
+                               (marketdata.FEED, "The monthly prices haven\u2019t been read yet.")):
+            with self.subTest(provider=provider):
+                self.settings.index_provider = provider
+                marketdata.load_into_chart(self.db, self.settings)
+                board = self.open()
+                self.assertEqual(self.shown(board), [])
+                self.assertTrue(board.index_title.isVisible())
+                self.assertIn(said, board.legend_note.text())
+                self.assertNotIn("3M", board.legend_note.text())
+                self.assertLess(self.seconds(board), 9 * 86400)       # the real prices fill it
+
+    def test_hiding_them_moves_nothing(self) -> None:
+        from PySide6.QtCore import QPoint
+        board = self.open()
+
+        def places() -> dict:
+            self.settle()
+            return {name: part.mapTo(self.main, QPoint(0, 0)).toTuple() + part.size().toTuple()
+                    for name, part in (
+                        ("panel", board.index_panel), ("title", board.index_title),
+                        ("shops", board.shop_row), ("chart", board.chart),
+                        ("note", board.legend_note), ("movers", board.movers_panel))}
+        for size in ((1360, 860), (1200, 760), (1040, 640)):
+            self.main.resize(*size)
+            hidden = places()
+            for some in (("real", "3m"), ("real", "3m", "1y"), ("real", "3m", "1y", "all")):
+                for key, button in board._range_buttons.items():
+                    button.setVisible(key in some)
+                with self.subTest(size=size, shown=some):
+                    self.assertEqual(places(), hidden)
+                    last = board._range_buttons[some[-1]]             # they end at the right
+                    self.assertEqual(last.mapTo(board.index_panel, last.rect().topRight()).x(),
+                                     board.chart.geometry().right())
+            for button in board._range_buttons.values():
+                button.hide()
+
+    def test_which_ranges_there_are(self) -> None:
+        from types import SimpleNamespace as Some
+        board = self.open()
+        now = datetime.now(timezone.utc)
+        every = ("real", "3m", "1y", "all")
+        for first, last, monthly, expected in (
+                (9, 0, False, ()), (89, 0, False, ()), (91, 0, False, ("real", "3m")),
+                (364, 0, False, ("real", "3m")), (366, 0, False, ("real", "3m", "1y")),
+                (120, 60, False, ()),                   # not three months of them
+                (300, 100, False, ()),                  # none of them in the last three months
+                (500, 100, False, ("real", "1y")),
+                (9, 0, True, every), (None, None, True, every), (None, None, False, ())):
+            points = [] if first is None else [Some(when=now - timedelta(days=d))
+                                               for d in (first, last)]
+            board._cats = [Some(index=points, context=[(now, 100.0)] if monthly else []),
+                           Some(index=[], context=[])]
+            with self.subTest(first=first, last=last, monthly=monthly):
+                self.assertEqual(board._ranges(), expected)
+
+    def test_none_chosen_goes_back_to_real_prices_and_stanford_brings_them_back(self) -> None:
+        self.put_on_file()
+        self.settings.index_provider = marketdata.FEED
+        marketdata.load_into_chart(self.db, self.settings)
+        board = self.open()
+        self.assertEqual(self.shown(board), ["real", "3m", "1y", "all"])
+        box = self.main.settings_view.index_provider
+        for key in ("3m", "1y", "all"):
+            with self.subTest(key=key):
+                board._range_buttons[key].click()
+                self.settle()
+                self.assertGreater(self.seconds(board), 30 * 86400)
+                box.setCurrentIndex(box.findData("off"))
+                self.main.show_view("dashboard")
+                self.settle()
+                self.assertEqual(self.shown(board), [])
+                self.assertLess(self.seconds(board), 9 * 86400)
+                self.assertIn("Settings can add monthly", board.legend_note.text())
+                box.setCurrentIndex(box.findData(marketdata.FEED))
+                self.main.show_view("dashboard")
+                self.settle()
+                self.assertEqual(self.shown(board), ["real", "3m", "1y", "all"])
+                self.assertTrue(board._range_buttons["real"].isChecked())
+                self.assertIn("3M, 1Y and All add", board.legend_note.text())
+
+    def test_once_read_they_appear_by_themselves(self) -> None:
+        self.settings.index_provider = marketdata.FEED
+        board = self.open()
+        self.assertEqual(self.shown(board), [])
+        self.put_on_file()                                  # as a check in the background does
+        marketdata.load_into_chart(self.db, self.settings)
+        self.main._on_catalog_changed()
+        self.settle()
+        self.assertEqual(self.shown(board), ["real", "3m", "1y", "all"])
+        self.assertTrue(board._range_buttons["real"].isChecked())
+
+    def test_a_range_that_is_still_there_stays_chosen(self) -> None:
+        self.monthly_prices()
+        board = self.open()
+        board._range_buttons["3m"].click()
+        market.set_monthly({})
+        with mock.patch.object(Dashboard, "_ranges", return_value=("real", "3m")):
+            board.refresh()
+        self.settle()
+        self.assertEqual(self.shown(board), ["real", "3m"])
+        self.assertTrue(board._range_buttons["3m"].isChecked())
+        self.assertGreater(self.seconds(board), 80 * 86400)
+
+    def test_a_range_that_goes_while_the_lines_stay_is_left_too(self) -> None:
+        with mock.patch.object(Dashboard, "_ranges", return_value=("real", "3m")):
+            board = self.open()
+            board.refresh()
+            self.settle()
+            board._range_buttons["3m"].click()
+        self.assertGreater(self.seconds(board), 80 * 86400)
+        board.refresh()                                     # the same lines, a day too late
+        self.settle()
+        self.assertEqual(self.shown(board), [])
+        self.assertLess(self.seconds(board), 9 * 86400)
+
+
 class KeyboardFocusTests(WindowTest):
     """Tab shows where it is, everywhere; a click shows nothing."""
 
@@ -3509,6 +3662,7 @@ class KeyboardFocusTests(WindowTest):
         self.addCleanup(QApplication.setStyle, style)
         QApplication.setStyle("Windows")                   # draws Qt's own dotted rectangle
         self.two_shops()
+        self.monthly_prices()
         for i in range(3):
             self.product(f"Produkt {i}", "unclassified", 10.0 + i, reason="unclear")
         gpu = self.db.products(category="gpu")[0]["id"]

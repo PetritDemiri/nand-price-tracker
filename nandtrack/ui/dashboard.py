@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import csv
 from contextlib import contextmanager
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -25,8 +25,8 @@ from .charts import PriceChart, Series
 from .dialogs import MessageBox
 from .names import Label, shorten
 from .theme import change_colour, palette
-from .widgets import (DOT_ROLE, CategoryCard, DottedNames, LinkLine, NoteLabel, StatBlock,
-                      ToggleButton, at_shop, format_change, open_shop_page, num_font,
+from .widgets import (DOT_ROLE, ButtonRow, CategoryCard, DottedNames, LinkLine, NoteLabel,
+                      StatBlock, ToggleButton, at_shop, format_change, open_shop_page, num_font,
                       scrolling_page, set_sheet)
 
 
@@ -46,6 +46,7 @@ MOVED, BACK = ("Moved most this week", "7 days"), ("Back in stock this week", "C
 WATCH_NAME_MOST = 48                    # letters of each of the three names under the movers
 MARGIN, GAP, SCROLL_BAR = 20, 14, 10
 RANGE_WIDTH = 83                        # the short ones too: easy to hit, in one rhythm
+RANGE_DAYS = {"3m": 90, "1y": 365}      # the ranges that end today
 
 
 def _names(names) -> str:
@@ -273,11 +274,13 @@ class Dashboard(QWidget):
         shop_row.addStretch(1)
         self.shop_row.hide()
         # "Real prices" - the crawls only - is the default; the longer ranges have the
-        # monthly prices behind, if there are any.
+        # monthly prices behind, if there are any. Each is there only while it has more to
+        # show than Real prices: see _ranges().
         self._range = "real"
         self._range_buttons: Dict[str, QPushButton] = {}
         group = QButtonGroup(panel)
         group.setExclusive(True)
+        self.range_row = ButtonRow(layout.spacing())
         for key, label, tip in (
                 ("real", "Real prices", "Only the period the crawls cover"),
                 ("3m", "3M", "The last three months, with any monthly prices behind"),
@@ -288,7 +291,8 @@ class Dashboard(QWidget):
             btn.clicked.connect(lambda _=False, k=key: self.set_range(k))
             group.addButton(btn)
             self._range_buttons[key] = btn
-            head.addWidget(btn)
+            self.range_row.add(btn)
+        head.addWidget(self.range_row)
         self._range_buttons["real"].setChecked(True)
         layout.addLayout(head)
         layout.addWidget(self.shop_row)
@@ -438,8 +442,26 @@ class Dashboard(QWidget):
                                   [(p.when, p.value) for p in stat.by_shop[key]], stat.colour,
                                   thin=SHOP_DASHES[i % len(SHOP_DASHES)], shown=btn.isChecked())
                            for stat in self._cats if key in stat.by_shop]
-        if self.chart.renew(series):
-            self.set_range(self._range)
+        ranges = self._ranges()
+        for key, btn in self._range_buttons.items():
+            btn.setVisible(key in ranges)
+        gone = self._range not in ranges and self._range != "real"
+        if self.chart.renew(series) or gone:
+            self.set_range("real" if gone else self._range)
+
+    def _ranges(self) -> tuple:
+        """The range buttons with something to choose: all of them with monthly prices
+        behind. Without, 3M and 1Y once the real prices are longer than that and still
+        reach into it. All would be Real prices again, and Real prices alone no choice."""
+        if any(stat.context for stat in self._cats):
+            return tuple(self._range_buttons)
+        when = [p.when for stat in self._cats for p in stat.index]
+        if not when:
+            return ()
+        first, last, now = min(when), max(when), datetime.now(timezone.utc)
+        longer = [key for key, days in RANGE_DAYS.items()
+                  if last - first > timedelta(days=days) and last > now - timedelta(days=days)]
+        return ("real", *longer) if longer else ()
 
     def index_rows(self) -> List[list]:
         """The real index, as Export data writes it: each category across the
@@ -542,8 +564,8 @@ class Dashboard(QWidget):
         self.chart.set_backdrop_visible(not real_only)
         if real_only:
             self.chart.zoom_to_data()
-        elif key in ("3m", "1y"):
-            self.chart.zoom_to_days(90 if key == "3m" else 365)
+        elif key in RANGE_DAYS:
+            self.chart.zoom_to_days(RANGE_DAYS[key])
         else:
             self.chart.reset_view()
         if self._notes:
@@ -565,9 +587,9 @@ class Dashboard(QWidget):
             if (not self.settings.tracked_shops()
                     and self.db.get_meta(FIRST_RUN_DISMISSED) == "1"):
                 real += " Turn on shop discovery in Settings to start it."
-        more = (" 3M, 1Y and All add monthly prices from Amazon as dashed lines."
-                if any(c.context for c in cats) else "")
-        self._notes = (real + more, f"{real} {self._context_note(cats)}")
+        behind = f"{real} {self._context_note(cats)}"
+        self._notes = ((f"{real} 3M, 1Y and All add monthly prices from Amazon as dashed lines."
+                        if any(c.context for c in cats) else behind), behind)
         self.legend_note.keep_room_for(self._notes)
         self._show_note()
 

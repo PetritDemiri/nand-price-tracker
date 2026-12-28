@@ -15,9 +15,13 @@ In detail:
 - **No more modelled curves.** The dashed lines behind the dashboard's chart were estimates
   unless you had switched on Stanford's prices. Settings → Market index now offers **Stanford
   memory prices** or **None**. It is None until you choose, as Stanford allows downloads for
-  personal, non-commercial use, and what you had chosen stays. With None, 3M, 1Y and All show
-  only the real indexes. Graphics cards have no dashed line, as there are no monthly prices
-  for them yet.
+  personal, non-commercial use, and what you had chosen stays. Graphics cards have no dashed
+  line, as there are no monthly prices for them yet.
+- **No more almost empty charts.** The buttons above the dashboard's chart are there only while
+  they have more to show. With monthly prices there are all four, as before. Without them, or
+  until they have been read, 3M comes once your real prices go back more than three months and
+  1Y after more than a year; until then there is just the title, and the chart shows all your
+  real prices. The note under it says how to add the monthly ones.
 - **A new month of those prices is looked for once a day** instead of every 12 hours. An
   interval you changed stays.
 - **Shorter notes** under the chart and in Settings, and no numbers on the axes of a chart

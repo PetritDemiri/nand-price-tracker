@@ -528,6 +528,31 @@ class ToggleButton(QPushButton):
         return QSize(max(hint.width(), self._at_least), hint.height())
 
 
+class ButtonRow(QWidget):
+    """Buttons side by side, some of them hidden at times: always the size of all of them,
+    so that hiding one moves nothing around it. Those that are shown stand at the right."""
+
+    def __init__(self, spacing: int) -> None:
+        super().__init__()
+        self._buttons: list = []
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(0, 0, 0, 0)
+        self._row.setSpacing(spacing)
+        self._row.setAlignment(Qt.AlignRight)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+    def add(self, button: QWidget) -> None:
+        self._buttons.append(button)
+        self._row.addWidget(button)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        hints = [b.sizeHint() for b in self._buttons]
+        return QSize(sum(h.width() for h in hints) + self._row.spacing() * (len(hints) - 1),
+                     max(h.height() for h in hints))
+
+    minimumSizeHint = sizeHint
+
+
 class NoteLabel(QLabel):
     """Wrapped text that takes turns: always as tall as the tallest of them needs,
     so that showing another moves nothing around it."""
