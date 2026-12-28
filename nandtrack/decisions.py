@@ -39,7 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from . import classify, partnumbers, scrape
+from . import classify, countries, partnumbers, scrape
 from .catalog import CATEGORIES
 from .db import ASSIGNED, BY_RULE, IGNORED, SHIPPED, WAITING, Database, yours
 
@@ -203,7 +203,7 @@ def collect(conn: sqlite3.Connection, before: Shipped) -> Tuple[Shipped, List[st
     """The decisions that hold in a database: yours, and shipped ones you left alone.
     Never a product you typed in yourself, nor what the rules placed, unless they needed
     its part number for it (_by_part_number). An entry in `before` whose product isn't in
-    this database is kept. Also the products renamed since they were decided on, and how
+    this database is kept. Nothing of a shop in a country the app doesn't show. Also the products renamed since they were decided on, and how
     many entries were only kept."""
     columns = {r[1] for r in conn.execute("PRAGMA table_info(products)")}
     extra = ", ".join(c if c in columns else f"NULL AS {c}" for c in ("decided_by", "decided_name"))
@@ -215,7 +215,7 @@ def collect(conn: sqlite3.Connection, before: Shipped) -> Tuple[Shipped, List[st
     renamed, here = [], set()
     for row in [dict(zip(names, values)) for values in cursor]:
         here.add((row["shop"], row["shop_id"]))
-        if row["custom"]:
+        if row["custom"] or countries.of_shop(row["shop"]) not in (None, *countries.shown()):
             continue
         if not (yours(row) or row["decided_by"] == SHIPPED):
             where = by_number(row)
@@ -293,9 +293,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     conn = sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         after, renamed, kept = collect(conn, before)
-        waiting = conn.execute(
-            "SELECT COUNT(*) FROM products WHERE active != 0 AND category='unclassified' AND "
-            "status='listed' AND (reviewed IS NULL OR reviewed='waiting')").fetchone()[0]
+        waiting = sum(countries.of_shop(shop) in (None, *countries.shown()) for (shop,) in
+                      conn.execute("SELECT shop FROM products WHERE active != 0 AND "
+                                   "category='unclassified' AND status='listed' AND "
+                                   "(reviewed IS NULL OR reviewed='waiting')"))
     finally:
         conn.close()
     write(after, args.to)

@@ -576,7 +576,8 @@ figure, an index or a chart. The app shows Kosovo. Another country is data, not 
    that doesn't fit the shop's numbers is refused and logged, never guessed at.
 
 The first shop elsewhere, Anhoch in Skopje, has its rules file. The app doesn't show it or
-offer it in Settings yet, and asks it for nothing.
+offer it in Settings yet, and asks it for nothing unless `collect_unseen` in `settings.json`
+names it. Its crawl then runs after the others', and only the log tells of it.
 
 Prices are stored as the shop gave them, without a currency: it is the shop's, and so it can
 never be changed later. A shop's product is from its shop's country, and one you added

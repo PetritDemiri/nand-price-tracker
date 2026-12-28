@@ -190,7 +190,8 @@ class SettingsTakeEffectTests(ViewTest):
                     read.add(node.args[1].value)
         # Read through a method of Settings: what stands for each.
         through = {"currency": "money_for", "poll_minutes": "poll_seconds",
-                   "discovery": "tracked_shops", "shops": "tracked_shops"}
+                   "discovery": "tracked_shops", "shops": "tracked_shops",
+                   "collect_unseen": "unseen_shops"}
         unread = [f for f in Settings.__dataclass_fields__
                   if f not in read and through.get(f) not in read]
         self.assertEqual(unread, [])

@@ -60,6 +60,9 @@ class Settings:
     # from when there was only one; see tracks().
     discovery: bool = False
     shops: Dict[str, bool] = field(default_factory=dict)
+    # Shops of a country the app doesn't show yet, crawled all the same: their old prices
+    # can't be had later. By key, e.g. ["anhoch"]. Only this file has it, not Settings.
+    collect_unseen: List[str] = field(default_factory=list)
     default_chart_mode: str = "price"    # price | percent
     log_scale: bool = False
     in_stock_only: bool = False          # the categories' tables; no figure follows it
@@ -126,6 +129,13 @@ class Settings:
     def tracked_shops(self) -> List[str]:
         """Keys of the shops switched on, in crawling order: of the countries shown."""
         return [s.key for s in scrape.shops(*countries.shown()) if self.tracks(s.key)]
+
+    def unseen_shops(self) -> List[str]:
+        """Keys of the shops to crawl without a word of it anywhere but in the log. One of a
+        country that is shown is not among them: that has its own switch in Settings."""
+        wanted = self.collect_unseen if isinstance(self.collect_unseen, list) else []
+        return [s.key for s in scrape.shops()
+                if s.key in wanted and s.country not in countries.shown()]
 
     def shops_label(self) -> str:
         """The shops switched on, by name; the first shop's while none is."""

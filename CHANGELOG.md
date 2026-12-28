@@ -13,7 +13,7 @@ The groundwork for shops in a second country. Nothing on screen changes: the app
   `prices.db.pre-countries.bak`. Prices are not touched, and v2.8.1 can still open it.
 - Adapter cards that take an SSD are no longer filed as SSDs.
 - A shop's lists can come as data instead of as a page. The first that does is Anhoch, in
-  North Macedonia. The app doesn't show it or offer it yet, and asks it for nothing.
+  North Macedonia. The app doesn't show it or offer it yet, and asks it for nothing by itself.
 
 ## v2.8.1
 

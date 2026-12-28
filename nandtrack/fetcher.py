@@ -5,7 +5,8 @@ It polls every source in turn, writes whatever came back, and reports which
 products moved. With shop discovery on, each poll also carries the crawl
 schedule forward (discovery.run_due): a due crawl runs within the poll's time
 budget and resumes on the next poll if it doesn't finish. Nothing touches the
-network for discovery until you switch it on. Polling continues while the
+network for discovery until you switch it on. Shops the app doesn't show yet come after
+the round, on their own, and only the log hears of them (_crawl_unseen). Polling continues while the
 window is minimised or in the tray.
 """
 
@@ -33,6 +34,8 @@ OFFLINE_RETRY_SECONDS = 120
 SOON_AFTER_HINT = (3, 7, 15, 30)
 # Windows says it is gone: give it this long to change its mind before trying.
 HINT_SETTLES_MS = 2000
+# What the shops nobody sees may take of a round; the rest of their crawl waits for the next.
+UNSEEN_BUDGET_SECONDS = 180
 
 
 # Threads that were still waiting for a page when the app quit. Destroying one
@@ -251,6 +254,25 @@ class FetchWorker(QObject):
             self.catalog_changed.emit()
         return " + ".join(notes)
 
+    def _crawl_unseen(self) -> None:
+        """Crawl the shops the app doesn't show yet, once the round is over and said so.
+        Whatever happens here stays here: it is no word on the connection, no note, no
+        reason to redraw a page, and the next round comes when it would have."""
+        try:
+            if self._settings is None or self._db is None or self._cancel.is_set() \
+                    or self._lost_since is not None:
+                return
+            shops = self._settings.unseen_shops()
+            if not shops:
+                return
+            try:
+                discovery.run_shops(self._db, shops, budget_seconds=UNSEEN_BUDGET_SECONDS,
+                                    cancel=self._cancel)
+            finally:
+                self._db.close()                 # see poll
+        except Exception:                        # noqa: BLE001
+            log.exception("a shop that isn't shown could not be crawled")
+
     # -- work -------------------------------------------------------------
     @Slot()
     def _maybe_refresh_index(self) -> str:
@@ -384,6 +406,7 @@ class FetchWorker(QObject):
                 self._timer.start((self._soon.pop(0) if soon else self._next_wait()) * 1000)
             if not self._cancel.is_set():        # quitting: nobody is listening any more
                 self.finished_cycle.emit(movements, " + ".join(dict.fromkeys(labels)), error)
+        self._crawl_unseen()
 
 
 class FetchController(QObject):

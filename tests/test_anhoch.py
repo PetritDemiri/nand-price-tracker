@@ -1,6 +1,8 @@
 """Anhoch: a shop whose lists come as data, in a country the app doesn't show yet.
 
-Its rules, the reader they need, and the words only it uses.
+Its rules, the reader they need, the words only it uses, and that it is crawled only when
+the settings file asks for it - without a word of it on screen, and never in the way of
+the shops that are shown.
 
 Offline. The sample tests read lists saved in samples/anhoch/ (gitignored, so they skip
 in a fresh clone); the rest use small made-up ones.
@@ -11,6 +13,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from collections import Counter
@@ -21,11 +24,13 @@ from urllib.parse import parse_qs, urlparse
 
 from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
-from nandtrack import classify, countries, discovery, scrape  # noqa: E402
+from nandtrack import classify, countries, decisions, discovery, scrape  # noqa: E402
 from nandtrack.catalog import CATEGORIES  # noqa: E402
+from nandtrack.config import Settings  # noqa: E402
 from nandtrack.db import DELISTED, LISTED, Database  # noqa: E402
 from nandtrack.discovery import DAILY, WEEKLY, Crawler  # noqa: E402
 from tests.test_discovery_crawl import T0, CrawlTest  # noqa: E402
+from tests.test_ui_views import QApplication, WindowTest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLES = Path(os.environ.get("NANDTRACK_SAMPLES", ROOT / "samples")) / "anhoch"
@@ -99,7 +104,7 @@ class ReadingTests(unittest.TestCase):
                       b'{"message": "Server Error"}', page([])):
             with self.assertLogs("nandtrack.scrape", "ERROR"):
                 got = scrape.parse_listing(wrong, RULES, PAGE)
-            self.assertEqual((got.tiles, got.ok), ([], False), wrong)
+            self.assertEqual((got.tiles, got.excluded, got.ok), ([], 0, False), wrong)
 
 
 class RulesTests(unittest.TestCase):
@@ -301,6 +306,255 @@ class CrawlTests(CrawlTest):
         self.assertEqual((result.finished, result.complete), (True, False))
         self.assertEqual([tuple(r) for r in self.db.conn.execute("SELECT * FROM prices")], before)
         self.assertEqual(self.db.stock_flags(), stock)
+
+
+class SwitchTests(unittest.TestCase):
+    def test_off_for_everyone(self) -> None:
+        self.assertEqual(Settings().unseen_shops(), [])
+        everything = Settings(discovery=True, shops={"foleja": True, "anhoch": True})
+        self.assertEqual((everything.unseen_shops(), everything.tracked_shops()),
+                         ([], ["gjirafa50", "foleja"]))
+
+    def test_only_the_settings_file_turns_it_on(self) -> None:
+        from nandtrack.paths import config_path
+        self.addCleanup(lambda: config_path().unlink(missing_ok=True))
+        config_path().write_text('{"collect_unseen": ["anhoch"], "discovery": true}', "utf-8")
+        settings = Settings.load()
+        self.assertEqual((settings.unseen_shops(), settings.tracked_shops()),
+                         (["anhoch"], ["gjirafa50"]))
+        settings.save()                              # as the app does at any change in Settings
+        self.assertEqual(Settings.load().unseen_shops(), ["anhoch"])
+
+    def test_anything_else_there_is_off(self) -> None:
+        for wrong in (None, True, "anhoch", {"anhoch": True}, 1, [], [None, ["x"], "nowhere"],
+                      ["foleja"]):                   # which has a switch, in Settings
+            self.assertEqual(Settings(collect_unseen=wrong).unseen_shops(), [], wrong)
+
+    def test_shown_it_has_a_switch_like_the_others(self) -> None:
+        settings = Settings(collect_unseen=["anhoch"])
+        with mock.patch.object(countries, "shown", lambda: ("XK", "MK")):
+            self.assertEqual((settings.unseen_shops(), settings.tracked_shops()), ([], []))
+
+
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class RoundTests(unittest.TestCase):
+    """A round of the worker with a shop from Kosovo and this one."""
+
+    def setUp(self) -> None:
+        from nandtrack import fetcher
+        from tests.test_discovery_crawl import RULES as GJIRAFA, FakeShop
+        self.fetcher = fetcher
+        self.path = Path(tempfile.mkdtemp(dir=_HOME)) / "prices.db"
+        self.kosovo, self.site, self.heard = FakeShop(), Site(), []
+        self.kosovo.on_get = lambda url: self.heard.append("kosovo")
+        sites = {"gjirafa50": (GJIRAFA, self.kosovo), "anhoch": (RULES, self.site)}
+        build = Crawler.__init__
+
+        def crawler(this, db, rules=None, *, retailer="gjirafa50", **kw):
+            build(this, db, sites[retailer][0], get=sites[retailer][1].get,
+                  wait=lambda seconds, cancel: not cancel.is_set())
+        for target, name, new in (
+                (Crawler, "__init__", crawler), (fetcher.net, "reachable", lambda *a: self.online),
+                (fetcher, "build_sources", lambda *a, **k: [])):
+            patch = mock.patch.object(target, name, new)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.online = True
+
+    def worker(self, unseen=("anhoch",)):
+        worker = self.fetcher.FetchWorker(
+            str(self.path), 3600, False, Settings(discovery=True, collect_unseen=list(unseen)))
+        worker._db = Database(str(self.path))
+        self.addCleanup(worker._db.close)
+        for name in ("started_cycle", "finished_cycle", "catalog_changed", "crawl_progress",
+                     "connection_changed"):
+            getattr(worker, name).connect(
+                lambda *said, name=name: self.heard.append((name, *said)))
+        self.site.asked = self.asked = Asked(self.heard)
+        return worker
+
+    def rows(self, sql: str) -> list:
+        db = sqlite3.connect(self.path)
+        try:
+            return db.execute(sql).fetchall()
+        finally:
+            db.close()
+
+    def test_it_comes_after_the_round_and_says_nothing(self) -> None:
+        self.worker(unseen=()).poll()
+        without, self.heard = self.heard, []
+        self.kosovo.on_get = lambda url: self.heard.append("kosovo")
+        self.path = self.path.with_name("other.db")
+        self.worker().poll()
+        self.assertEqual(self.heard[-Site.PAGES:], ["anhoch"] * Site.PAGES)
+        self.assertEqual(self.heard[:-Site.PAGES], without)
+        self.assertEqual(without[-1][0], "finished_cycle")
+        self.assertNotIn("nhoch", repr(self.heard[:-Site.PAGES]))
+        self.assertEqual(self.rows("SELECT shop, state, complete FROM crawls ORDER BY id"),
+                         [("gjirafa50", "done", 1), ("anhoch", "done", 2)])
+
+    def test_once_a_day(self) -> None:
+        worker = self.worker()
+        worker.poll()
+        worker.poll()
+        worker.crawl_now()                           # Kosovo's, which is what the button says
+        self.assertEqual(len(self.asked), Site.PAGES)
+        self.assertEqual(self.rows("SELECT shop, COUNT(*) FROM crawls GROUP BY shop"),
+                         [("anhoch", 1), ("gjirafa50", 2)])
+
+    def test_nothing_is_asked_while_it_is_off(self) -> None:
+        self.worker(unseen=()).poll()
+        self.assertEqual(self.site.asked, [])
+
+    def kosovos(self) -> list:
+        return [self.rows(sql) for sql in (
+            "SELECT kind, state, complete FROM crawls WHERE shop='gjirafa50'",
+            "SELECT sku, name, category, status, missed_crawls FROM products "
+            "WHERE shop='gjirafa50' ORDER BY sku",
+            "SELECT sku, price, in_stock FROM prices JOIN products ON products.id=product_id "
+            "WHERE shop='gjirafa50' ORDER BY sku, ts")]
+
+    def test_however_it_fails_only_the_log_knows(self) -> None:
+        import requests
+        self.worker(unseen=()).poll()
+        heard, kosovo = self.heard, self.kosovos()
+        for i, wrong in enumerate((
+                requests.ConnectionError("refused"), requests.Timeout("slow"), OSError("?"),
+                b"<html>Please wait...</html>", b"", RuntimeError("anything"))):
+            self.heard, self.path = [], self.path.with_name(f"failed{i}.db")
+            self.kosovo.on_get = lambda url: self.heard.append("kosovo")
+            worker = self.worker()
+            self.site.error = wrong
+            with self.assertLogs("nandtrack", "WARNING"):
+                worker.poll()
+            self.assertEqual([h for h in self.heard if h != "anhoch"], heard, wrong)
+            self.assertEqual(self.kosovos(), kosovo, wrong)
+            self.assertIsNone(worker._lost_since)
+            self.assertFalse(worker._busy)
+        # Even a name that isn't found is no sign that the connection is gone.
+        self.heard, self.path = [], self.path.with_name("offline.db")
+        self.kosovo.on_get = lambda url: self.heard.append("kosovo")
+        worker = self.worker()
+        self.site.error = requests.ConnectionError()
+        with mock.patch.object(discovery, "no_network", lambda exc: True):
+            worker.poll()
+        self.assertEqual([h for h in self.heard if h != "anhoch"], heard)
+
+    def test_nor_does_an_error_in_the_app_itself(self) -> None:
+        for what in ("run_shops", "due"):
+            worker = self.worker()
+            real = getattr(discovery, what)
+
+            def broken(db, shops, *args, _real=real, **kw):
+                if "anhoch" in shops:
+                    raise MemoryError("made up")
+                return _real(db, shops, *args, **kw)
+            with mock.patch.object(discovery, what, broken), \
+                    self.assertLogs("nandtrack", "ERROR"):
+                worker.poll()
+            self.assertEqual(self.heard[-1][0], "finished_cycle")
+            self.assertEqual(self.heard[-1][3], "")
+
+    def test_not_without_a_connection_nor_while_closing(self) -> None:
+        worker = self.worker()
+        worker._connection_lost()
+        self.online = False
+        worker.poll()
+        self.assertEqual(self.site.asked, [])
+        self.online = True
+        worker.finished_cycle.connect(lambda *a: worker.cancel())
+        with mock.patch.object(discovery, "run_shops", wraps=discovery.run_shops) as run:
+            worker.poll()
+        # Not even the database is opened: Delete all data may just have removed it.
+        self.assertEqual([call.args[1] for call in run.call_args_list], [["gjirafa50"]])
+
+    def test_not_when_the_round_finds_the_connection_gone(self) -> None:
+        import requests
+        worker, self.online = self.worker(), False
+        with mock.patch.object(self.kosovo, "get", side_effect=requests.ConnectionError), \
+                self.assertLogs("nandtrack", "WARNING"):
+            worker.poll()
+        self.assertIsNotNone(worker._lost_since)
+        self.assertEqual(self.site.asked, [])
+
+    def test_closing_during_it(self) -> None:
+        worker = self.worker()
+        get = self.site.get
+
+        def close_then(url):
+            worker.cancel()
+            return get(url)
+        with mock.patch.object(self.site, "get", close_then):
+            worker.poll()
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(self.rows("SELECT state FROM crawls WHERE shop='anhoch'"), [("running",)])
+        self.path.rename(self.path.with_name("moved.db"))             # nothing holds the file
+
+    def test_it_may_take_a_few_minutes_of_a_round(self) -> None:
+        with mock.patch.object(discovery, "run_shops", return_value=[]) as run:
+            self.worker().poll()
+        unseen = [call for call in run.call_args_list if call.args[1] == ["anhoch"]]
+        self.assertEqual([call.kwargs["budget_seconds"] for call in unseen], [180])
+
+
+class Asked(list):
+    """What Anhoch was asked for, noted among what the window heard."""
+
+    def __init__(self, heard: list) -> None:
+        super().__init__()
+        self.heard = heard
+
+    def append(self, url: str) -> None:
+        super().append(url)
+        self.heard.append("anhoch")
+
+
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class UnseenTests(WindowTest):
+    """With its products in the database and its crawls on, no page has a word of it."""
+
+    def test_no_page_and_no_file_names_it(self) -> None:
+        from nandtrack.ui.add_product import AddProductDialog
+        from tests.test_countries import PAGES, _all_items
+        site = Site()
+        site.lists[LISTS[0]].append(entry(190, "DIMM 48GB DDR5 5600MHz ECC", 106980))
+        crawler = Crawler(self.db, RULES, get=site.get, wait=lambda s, c: True)
+        crawler.start(DAILY)
+        self.assertTrue(crawler.run().complete)
+        self.assertEqual(self.db.review_count("MK"), 1)
+        self.settings.collect_unseen = ["anhoch"]
+        self.settings.track("anhoch", True)
+        window = self.window()
+        for key in PAGES:
+            window.show_view(key)
+            for text in [*_all_items(window), window.windowTitle(), window.tray.toolTip()]:
+                self.assertNotRegex(text, r"nhoch|\bden\b|Macedonia|Skopje", key)
+        dialog = AddProductDialog(self.db, self.settings)
+        self.addCleanup(dialog.deleteLater)
+        dialog.name.setText("One")
+        dialog.url.setText("https://www.anhoch.com/products/x-2383")
+        self.assertNotIn("nhoch", "".join(t for t in _all_items(dialog) if "://" not in t))
+        self.assertTrue(dialog._ok.isEnabled())      # as for any page the app doesn't know
+
+    def test_the_decisions_that_ship_have_none_of_it(self) -> None:
+        site = Site()
+        site.lists[LISTS[3]] = [entry(401, 'SSD 2.5" Kingston A400 Series 480GB 7mm', 5980),
+                                entry(402, 'SSD 2.5" Acme 480GB 7mm', 5980),
+                                entry(403, 'SSD 2.5" Acme 960GB 7mm', 9980)]
+        crawler = Crawler(self.db, RULES, get=site.get, wait=lambda s, c: True)
+        crawler.start(DAILY)
+        crawler.run()
+        self.db.set_ignored([self.db.shop_product("anhoch", "402")["id"]])
+        found, renamed, _ = decisions.collect(self.db.conn, decisions.Shipped())
+        self.assertEqual((found.shops, renamed), ({}, []))
+        with mock.patch.object(countries, "shown", lambda: ("XK", "MK")):
+            found, _, _ = decisions.collect(self.db.conn, decisions.Shipped())
+        self.assertEqual(set(found.shops["anhoch"]), {"401", "402"})
+        target, said = Path(tempfile.mkdtemp(dir=_HOME)) / "decisions.json", []
+        with mock.patch("builtins.print", lambda text, **k: said.append(text)):
+            decisions.main(["--db", self.db.path, "--to", str(target)])
+        self.assertNotIn("nhoch", target.read_text("utf-8") + "".join(said))
+        self.assertNotIn("still wait", "".join(said))
 
 
 @unittest.skipUnless(SAMPLES.is_dir(), "no saved lists")
