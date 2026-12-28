@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import re
 from functools import cmp_to_key, lru_cache
-from typing import Iterable, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional
 
 from PySide6.QtCore import (QAbstractTableModel, QCollator, QEvent, QItemSelection,
                             QItemSelectionModel, QModelIndex, QSize, Qt, QTimer, Signal)
@@ -372,7 +372,7 @@ class CategoryView(QWidget):
         layout.addLayout(controls)
 
         self.chart = PriceChart(self.settings.theme)
-        self.chart.set_money_formatter(self.settings.money)
+        self.chart.set_money_formatter(self.settings.money_for(countries.on_pages()))
         self.chart.set_mode(self.mode.currentData())
         self.chart.set_log(self.log_toggle.isChecked())
         self.chart.keep_plot(PLOT_MIN_HEIGHT)
@@ -573,10 +573,17 @@ class CategoryView(QWidget):
             return
         priced = [s for s in listed if s.current]
         in_stock = sum(1 for s in priced if s.in_stock is True)
-        cheapest = analytics.cheapest_available(priced)
-        if cheapest:
-            price = at_shop(self.settings.money(cheapest.current), cheapest.shop)
-            line = Label("cheapest available: ", cheapest.name, f" at {price}")
+        # Prices of two countries can't be compared: each has a cheapest of its own.
+        cheapest = [found for country in dict.fromkeys(s.country for s in priced) if
+                    (found := analytics.cheapest_available(
+                        [s for s in priced if s.country == country]))]
+        if len(cheapest) > 1:
+            line = "cheapest available: " + " and ".join(
+                at_shop(self.settings.money_for(s.country)(s.current), s.shop) for s in cheapest)
+        elif cheapest:
+            [found] = cheapest
+            price = at_shop(self.settings.money_for(found.country)(found.current), found.shop)
+            line = Label("cheapest available: ", found.name, f" at {price}")
         elif priced:
             line = "nothing here is in stock right now"
         else:
@@ -654,6 +661,9 @@ class CategoryView(QWidget):
                     points=layers.observed,
                     colour=SERIES_COLOURS[i % len(SERIES_COLOURS)],
                 ))
+        if ids:
+            self.chart.set_money_formatter(self.settings.money_for(
+                country_of.get(ids[0]) or countries.on_pages()))
         self.chart.renew(series)
 
         real = [p for s in series for p in s.points]
@@ -780,10 +790,10 @@ class CategoryView(QWidget):
                 f"{stat.name} has no price from a shop yet, and an alert measures "
                 "from one. Set it once a price arrives.")
             return
+        price = self.settings.money_for(stat.country)(stat.current)
         value, ok = ask_number(
             self, "Alert me when this moves",
-            f"{stat.name}\nNotify when the price moves this far from "
-            f"{self.settings.money(stat.current)}:",
+            f"{stat.name}\nNotify when the price moves this far from {price}:",
             self.settings.notify_threshold_pct, 0.5, 90.0, 1,
         )
         if not ok:
@@ -791,8 +801,7 @@ class CategoryView(QWidget):
         self.db.add_alert(stat.id, "both", float(value), stat.current)
         self.touched.emit()
         self.alert_created.emit(
-            f"Watching {stat.name} for a {value:.1f}% move from "
-            f"{self.settings.money(stat.current)}"
+            f"Watching {stat.name} for a {value:.1f}% move from {price}"
         )
 
     def _export_csv(self) -> None:
@@ -806,10 +815,10 @@ class CategoryView(QWidget):
             return
         try:
             with open(path, "w", newline="", encoding="utf-8") as handle:
+                header, rows = analytics.price_table(self.db, ids, self.settings.currency_of)
                 writer = csv.writer(handle)
-                writer.writerow(["sku", "product", "timestamp_utc",
-                                 f"price_{self.settings.currency}", "stock"])
-                writer.writerows(self.db.export_rows(ids))
+                writer.writerow(header)
+                writer.writerows(rows)
         except OSError as exc:
             MessageBox.warning(self, "Export failed", f"That file could not be written.\n\n{exc}")
             return
@@ -890,11 +899,13 @@ class ProductModel(QAbstractTableModel):
         super().__init__(parent)
         self.settings = settings
         self.rows: List[ProductStat] = []
+        self._money: Dict[str, Callable[..., str]] = {}      # country -> how it writes one
         self._order = (0, Qt.DescendingOrder)        # the header's own starting point
         self._num_font = num_font(10)
 
     def show(self, rows: List[ProductStat]) -> None:
         self.beginResetModel()
+        self._money = {c: self.settings.money_for(c) for c in {s.country for s in rows}}
         self.rows = self._sorted(rows)
         self.endResetModel()
 
@@ -911,23 +922,23 @@ class ProductModel(QAbstractTableModel):
         if col == PRICE_COLUMN:
             # Out of stock: kept and shown, never hidden, just not buyable right now.
             # PriceDelegate draws the mark beside it.
-            return self.settings.money(s.current)
+            return self._money[s.country](s.current)
         if col == 7:
-            return self.settings.money(s.peak)
+            return self._money[s.country](s.peak)
         return format_change(s.since_first if col == 5 else s.week)
 
     def texts(self, col: int) -> Iterable[str]:
         """What a column says, row by row; the same value is put in words once."""
         field, said = _FIELDS[col], {}
         for s in self.rows:
-            value = getattr(s, field)
+            value = (getattr(s, field), s.country)       # 100 is EUR 100 or 100 den
             text = said.get(value)
             if text is None:
                 text = said[value] = self.text(s, col)
             yield text
 
     def _tip(self, s: ProductStat, col: int) -> Optional[str]:
-        money = self.settings.money
+        money = self._money[s.country]
         if col == 0:
             return "Follow this product on the dashboard"
         if col == 1:

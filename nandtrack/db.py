@@ -1318,17 +1318,21 @@ class Database:
             self.conn.commit()
 
     # -- export -----------------------------------------------------------
-    def export_rows(self, product_ids: Sequence[int]) -> List[Tuple[str, str, str, float, str]]:
-        """(sku, name, ts, cheapest price, stock) - stock is in_stock, out_of_stock or ''."""
+    def export_rows(self, product_ids: Sequence[int]
+                    ) -> List[Tuple[str, str, str, float, str, str]]:
+        """(sku, name, ts, cheapest price, stock, country) - stock is in_stock, out_of_stock
+        or '', and the country whose currency the price is in."""
         if not product_ids:
             return []
         marks = ",".join("?" * len(product_ids))
-        sql = (f"SELECT p.sku, p.name, pr.ts, MIN(pr.price) price, pr.in_stock FROM prices pr "
+        sql = (f"SELECT p.sku, p.name, pr.ts, MIN(pr.price) price, pr.in_stock, "
+               f"{whose(self._has_country, 'p.')} country FROM prices pr "
                f"JOIN products p ON p.id=pr.product_id WHERE pr.product_id IN ({marks}) "
                f"GROUP BY pr.product_id, pr.ts ORDER BY p.sku, pr.ts")
         labels = {True: "in_stock", False: "out_of_stock", None: ""}
         return [
-            (r["sku"], r["name"], r["ts"], float(r["price"]), labels[_stock_bool(r["in_stock"])])
+            (r["sku"], r["name"], r["ts"], float(r["price"]),
+             labels[_stock_bool(r["in_stock"])], r["country"])
             for r in self.conn.execute(sql, list(product_ids))
         ]
 

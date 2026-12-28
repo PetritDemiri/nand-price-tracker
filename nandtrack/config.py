@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List
+from typing import Callable, Dict, List, Optional
 from urllib.parse import urlsplit
 
 from . import countries, scrape
@@ -129,9 +129,8 @@ class Settings:
 
     def shops_label(self) -> str:
         """The shops switched on, by name; the first shop's while none is."""
-        names = [s.name for s in scrape.shops(*countries.shown()) if self.tracks(s.key)]
-        if not names:
-            return scrape.shop_name(FIRST_SHOP)
+        shops = scrape.shops(*countries.shown())
+        names = [s.name for s in shops if self.tracks(s.key)] or [shops[0].name]
         return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
 
     # -- helpers ----------------------------------------------------------
@@ -139,10 +138,19 @@ class Settings:
     def symbol(self) -> str:
         return CURRENCIES.get(self.currency, "\u20ac")
 
-    def money(self, value: float | None, decimals: int = 2) -> str:
-        if value is None:
-            return "\u2014"
-        return f"{self.symbol}{value:,.{decimals}f}"
+    def money_for(self, country: str) -> Callable[..., str]:
+        """money(value, decimals=2) -> how this country's prices are written; a dash for
+        none. The symbol chosen here is for a currency that takes one (countries.json)."""
+        currency = countries.get(country).currency
+
+        def money(value: Optional[float], decimals: int = 2) -> str:
+            return "\u2014" if value is None else currency.write(value, decimals, self.symbol)
+        return money
+
+    def currency_of(self, country: str) -> str:
+        """What a file calls the currency of this country's prices."""
+        currency = countries.get(country).currency
+        return self.currency if currency.symbol_in_settings else currency.code
 
     @property
     def poll_seconds(self) -> int:

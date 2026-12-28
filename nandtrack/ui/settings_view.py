@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QFormLayout, QFrame,
                                QWidget, QHeaderView)
 
 from .. import countries, discovery, marketdata, scrape
-from ..config import CURRENCIES, FIRST_SHOP, INDEX_URL, is_web_address
+from ..config import CURRENCIES, INDEX_URL, is_web_address
 from ..paths import data_dir, sources_path
 from ..sources import HttpSource
 from .dialogs import MessageBox
@@ -212,7 +212,7 @@ class SettingsView(QWidget):
                 label.setContentsMargins(24, 0, 0, 0)
                 layout.addWidget(label)
             self.shop_boxes[shop.key], self.shop_status[shop.key] = tick, status
-        self.discovery = self.shop_boxes[FIRST_SHOP]
+        self.discovery = next(iter(self.shop_boxes.values()))     # what a new user starts with
 
         self.delisting_note = QLabel()
         self.delisting_note.setObjectName("Warning")
@@ -488,10 +488,10 @@ class SettingsView(QWidget):
         self._refresh_source_status()
 
     def refresh_alerts(self) -> None:
-        rules = [rule for country in countries.shown()
+        rules = [(country, rule) for country in countries.shown()
                  for rule in self.db.alerts(country, enabled_only=False)]
         self.alerts_table.setRowCount(len(rules))
-        for r, rule in enumerate(rules):
+        for r, (country, rule) in enumerate(rules):
             self.alerts_table.setItem(r, 0, QTableWidgetItem(rule["name"]))
             paused = rule["status"] == "delisted"
             trigger = QTableWidgetItem(f"\u00b1{float(rule['threshold']):.1f}%"
@@ -501,7 +501,7 @@ class SettingsView(QWidget):
                                    "picks up again if it comes back")
             self.alerts_table.setItem(r, 1, trigger)
             self.alerts_table.setItem(
-                r, 2, QTableWidgetItem(self.settings.money(rule["reference"])))
+                r, 2, QTableWidgetItem(self.settings.money_for(country)(rule["reference"])))
             remove = QTableWidgetItem("Remove")
             remove.setData(Qt.UserRole, int(rule["id"]))
             remove.setForeground(QColor(palette(self.settings.theme)["danger_ink"]))

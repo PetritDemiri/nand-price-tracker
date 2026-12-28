@@ -96,8 +96,9 @@ class AddProductDialog(FittingDialog):
         self.selector.setPlaceholderText("span.price")
         live_form.addRow("Product page", self.url)
         live_form.addRow("Price element", self.selector)
+        known = " or ".join(s.name for s in scrape.shops(*countries.shown()))
         live_hint = QLabel("Saved into sources.json. Leave the price element empty for a "
-                           f"{' or '.join(s.name for s in scrape.shops(*countries.shown()))} page: the app knows "
+                           f"{known} page: the app knows "
                            "how to read those. Turn on live "
                            "sources in Settings for it to be read.")
         live_hint.setObjectName("CardFoot")

@@ -189,7 +189,7 @@ class SettingsTakeEffectTests(ViewTest):
                         and ast.unparse(node.args[0]).endswith("settings"):
                     read.add(node.args[1].value)
         # Read through a method of Settings: what stands for each.
-        through = {"currency": "money", "poll_minutes": "poll_seconds",
+        through = {"currency": "money_for", "poll_minutes": "poll_seconds",
                    "discovery": "tracked_shops", "shops": "tracked_shops"}
         unread = [f for f in Settings.__dataclass_fields__
                   if f not in read and through.get(f) not in read]
@@ -1527,7 +1527,7 @@ class NumberFontTests(WindowTest):
             with self.subTest(width=width):
                 chart = PriceChart("dark")
                 self.addCleanup(chart.deleteLater)
-                chart.set_money_formatter(self.settings.money)
+                chart.set_money_formatter(self.settings.money_for(KOSOVO))
                 chart.resize(width, 320)
                 chart.show()
                 chart.set_series([
@@ -1814,7 +1814,7 @@ class LongNameTests(WindowTest):
         from nandtrack.ui.charts import PriceChart, Series
         chart = PriceChart()
         self.addCleanup(chart.deleteLater)
-        chart.set_money_formatter(self.settings.money)
+        chart.set_money_formatter(self.settings.money_for(KOSOVO))
         chart.resize(400, 320)                            # a little narrower than it gets
         chart.show()
         name = "Memorie G.Skill Ripjaws M5 RGB, DDR5, 32 GB, 6000 MHz, CL30, F5-6000J3040F16GX2-"

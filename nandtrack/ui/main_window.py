@@ -513,7 +513,7 @@ class MainWindow(QMainWindow):
     def _check_alerts(self) -> None:
         for hit in [hit for country in countries.shown()
                     for hit in alerts.evaluate(self.db, country)]:
-            message = hit.body(self.settings.money)
+            message = hit.body(self.settings.money_for(hit.country))
             self.flash(message)
             if self.settings.notifications and QSystemTrayIcon.supportsMessages():
                 self.tray.showMessage(hit.title(), message, app_icon(), 8000)

@@ -543,6 +543,22 @@ def average_change(returns: Iterable[Return]) -> Optional[float]:
     return (math.exp(math.fsum(logs) / len(logs)) - 1) * 100.0 if logs else None
 
 
+# -- exports ----------------------------------------------------------------------
+def price_table(db: Database, product_ids: Sequence[int], currency_of: Callable[[str], str]
+                ) -> Tuple[List[str], List[tuple]]:
+    """The price history of these products for a file: its header and its rows. The price's
+    column names the currency; with prices from two countries, each row does. This alone
+    decides the columns. `currency_of` names a country's (Settings.currency_of)."""
+    rows = db.export_rows(product_ids)
+    found = sorted({row[-1] for row in rows}) or [countries.on_pages()]
+    start = ["sku", "product", "timestamp_utc"]
+    if len(found) == 1:
+        return start + [f"price_{currency_of(found[0])}", "stock"], [row[:-1] for row in rows]
+    said = {code: (currency_of(code), countries.get(code).name) for code in found}
+    return (start + ["price", "currency", "country", "stock"],
+            [row[:4] + said[row[-1]] + (row[4],) for row in rows])
+
+
 # -- a mid-range build's memory bill ----------------------------------------------
 def _ddr5_kit_32(a: classify.Attributes) -> bool:
     return a.modules == 2 and a.module_gb == 16 and a.interface.startswith("DDR5")

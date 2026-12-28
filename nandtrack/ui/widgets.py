@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDou
                                QStyleOptionGroupBox, QStyleOptionViewItem, QTableView,
                                QVBoxLayout, QWidget)
 
-from .. import scrape
+from .. import countries, scrape
 from .focus import Cells
 from .names import GAP, Label, brief, shorten
 from .theme import NUM_FAMILIES, change_colour, palette
@@ -1019,8 +1019,9 @@ class CategoryCard(QFrame):
         elif points:
             tip = f"{about}\nIt began on {started}; the first change comes with the next crawl."
         else:
+            least = countries.get(countries.on_pages()).min_matched
             tip = (f"{about}\nIt begins with the first complete crawl that prices at least "
-                   "ten products here.")
+                   f"{ {5: 'five', 10: 'ten'}.get(least, least)} products here.")
         self.value.setToolTip(tip)
         self.waiting.setToolTip(tip)
 

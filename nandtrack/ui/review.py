@@ -176,7 +176,7 @@ class ReviewView(QWidget):
                 or text in readable(r["review_reason"]).lower()]
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
-        money = self.settings.money
+        money = {c: self.settings.money_for(c) for c in countries.shown()}
         for i, row in enumerate(rows):
             name = QTableWidgetItem(row["name"])
             name.setData(Qt.UserRole, int(row["id"]))
@@ -186,7 +186,7 @@ class ReviewView(QWidget):
             why = readable(row["review_reason"])
             reason = QTableWidgetItem(why)
             reason.setToolTip(why)
-            price = PriceItem(money(row["price"]) if row["price"] else "—", row["price"])
+            price = PriceItem(money[countries.of_product(row)](row["price"]) if row["price"] else "—", row["price"])
             price.setFont(num_font(10))
             price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             for col, item in enumerate((name, shop, reason, price)):

@@ -11,6 +11,7 @@ Offline. Run from the project root:
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -25,8 +26,10 @@ from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack 
 
 from nandtrack import (alerts, analytics, classify, countries, db as db_module,  # noqa: E402
                        decisions, discovery, partnumbers, recheck, scrape)
-from nandtrack.catalog import CATEGORIES  # noqa: E402
+from nandtrack.catalog import CATEGORIES, CATEGORY_ORDER  # noqa: E402
+from nandtrack.config import Settings  # noqa: E402
 from nandtrack.db import COUNTRIES_BACKUP_SUFFIX, Database, iso  # noqa: E402
+from tests.test_ui_views import QApplication, WindowTest  # noqa: E402
 
 SHIPPED = scrape.bundled_rules_dir()
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,13 +52,15 @@ def add_shop(folder: Path, key: str, name: str, country: str, currency: str, num
 
 class ElsewhereCase(unittest.TestCase):
     """The app's own rules, and one more shop in North Macedonia."""
+    MORE = ()                            # shops there besides, by key
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory(prefix="nandtrack-rules-", ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.rules = Path(tmp.name) / "rules"
         shutil.copytree(SHIPPED, self.rules)
-        add_shop(self.rules, SKOPJE, "Skopje", "MK", "MKD", "1.234,56")
+        for key in (SKOPJE, *self.MORE):
+            add_shop(self.rules, key, key.title(), "MK", "MKD", "1.234,56")
         patch = mock.patch.object(scrape, "bundled_rules_dir", lambda: self.rules)
         patch.start()
         self.addCleanup(patch.stop)
@@ -372,7 +377,7 @@ class OlderVersionTests(ElsewhereDb):
         self.assertEqual(self.rows("SELECT complete FROM crawls WHERE id=?", crawl), [(0,)])
 
 
-class TwoCountriesTests(ElsewhereDb):
+class TwoCountries(ElsewhereDb):
     """The same shop twice: once in Kosovo, and once more in North Macedonia, with the same
     names and part numbers and prices that would win everywhere, or lose."""
 
@@ -396,8 +401,11 @@ class TwoCountriesTests(ElsewhereDb):
                        sold_out=gone if days == 8 else frozenset())
         self.db.set_watched(min(made), True)
         self.db.add_alert(min(made), "both", 5, 1.0 * times)
-        self.product(shop, 900, "Memorie 8GB", category="unclassified")
+        unsure = self.product(shop, 900, "Memorie 8GB", category="unclassified")
+        self.db.insert_prices([(unsure, iso(NOW - late), 50.0 * times, shop, True)])
 
+
+class TwoCountriesTests(TwoCountries):
     def figures(self, country: str) -> dict:
         """Everything a page can say of one country."""
         return {
@@ -523,6 +531,199 @@ class TwoCountriesTests(ElsewhereDb):
         with mock.patch.object(scrape, "bundled_rules_dir", lambda: other):
             self.assertEqual(analytics.index_rule(), analytics.INDEX_RULE + ", 5 in MK")
             self.assertIn(6, [p.matched for p in analytics.real_index(self.db, "MK", "ram")])
+
+
+PAGES = ("dashboard", *CATEGORY_ORDER, "watchlist", "review", "settings")
+
+
+def _all_items(widget) -> list:
+    """Every text a widget and what is in it can show, tables and tooltips too."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QAbstractItemView, QWidget
+    said = []
+    for w in [widget, *widget.findChildren(QWidget)]:
+        said += [w.text() if callable(getattr(w, "text", None)) else "", w.toolTip()]
+        if isinstance(w, QAbstractItemView) and w.model():
+            model = w.model()
+            for r in range(model.rowCount()):
+                for c in range(model.columnCount()):
+                    index = model.index(r, c)
+                    said += [index.data(role) for role in (Qt.DisplayRole, Qt.ToolTipRole)]
+    return [text for text in said if isinstance(text, str) and text]
+
+
+class MoneyTests(TwoCountries):
+    def setUp(self) -> None:
+        super().setUp()
+        self.settings = Settings()
+
+    def test_how_each_country_writes_it(self) -> None:
+        euros, denars = map(self.settings.money_for, ("XK", "MK"))
+        self.assertEqual([euros(1008.5), euros(1008.5, 0), euros(None)],
+                         ["\u20ac1,008.50", "\u20ac1,008", "\u2014"])
+        self.assertEqual([denars(20980.0), denars(20980.0, 0), denars(None)],
+                         ["20,980 den", "20,980 den", "\u2014"])
+        self.settings.currency = "CHF"               # Settings' symbol is for euros only
+        self.assertEqual((euros(80), denars(80)), ("CHF 80.00", "80 den"))
+
+    def test_a_file_says_whose_money_it_is(self) -> None:
+        here, there = self.product("foleja", 1, "Here"), self.product(SKOPJE, 1, "There")
+        self.crawl("foleja", NOW, {here: 85.5})
+        self.crawl(SKOPJE, NOW, {there: 20980.0})
+
+        def table(*ids):
+            return analytics.price_table(self.db, ids, self.settings.currency_of)
+        self.assertEqual(table(here), (
+            ["sku", "product", "timestamp_utc", "price_EUR", "stock"],
+            [("foleja:1", "Here", iso(NOW), 85.5, "in_stock")]))
+        self.assertEqual(table(there), (
+            ["sku", "product", "timestamp_utc", "price_MKD", "stock"],
+            [("skopje:1", "There", iso(NOW), 20980.0, "in_stock")]))
+        self.assertEqual(table(here, there), (
+            ["sku", "product", "timestamp_utc", "price", "currency", "country", "stock"],
+            [("foleja:1", "Here", iso(NOW), 85.5, "EUR", "Kosovo", "in_stock"),
+             ("skopje:1", "There", iso(NOW), 20980.0, "MKD", "North Macedonia", "in_stock")]))
+        self.assertEqual(table()[0][3], "price_EUR")
+        self.settings.currency = "USD"               # as a file has said it since v1
+        self.assertEqual(table(here)[0][3], "price_USD")
+
+
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class PagesTests(TwoCountries, WindowTest):
+    """Every page, with both countries in the database."""
+    MORE = ("bitola",)
+
+    def setUp(self) -> None:
+        WindowTest.setUp(self)                       # nothing asks the internet
+        self.db.close()
+        TwoCountries.setUp(self)
+        for shop in ("gjirafa50", "foleja", SKOPJE):
+            self.settings.track(shop, True)
+        self.fill("foleja", 1.0)
+        self.fill(SKOPJE, 60.0)
+
+    def show(self, *shown: str):
+        """The window, while these countries are shown."""
+        patch = mock.patch.object(countries, "shown", lambda: shown)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return self.window()
+
+    def pages(self, *shown: str) -> dict:
+        """page -> all it says, while these countries are shown."""
+        with mock.patch.object(countries, "shown", lambda: shown):
+            window = self.window()
+            said = {}
+            for key in PAGES:
+                window.show_view(key)
+                self.assertEqual(window.pages.current(), key)
+                said[key] = _all_items(window.stack.currentWidget())
+            self.delete_widgets()
+        return said
+
+    def test_kosovo_alone_shows_nothing_of_the_other(self) -> None:
+        for page, said in self.pages(*countries.shown()).items():
+            for text in said:
+                self.assertNotRegex(text, r"\bden\b|Skopje|Macedonia", page)
+            if page not in ("ram_sodimm", "sata_ssd"):           # which are empty here
+                self.assertTrue(any("\u20ac" in text for text in said), page)
+
+    def test_the_other_alone_shows_its_own_money(self) -> None:
+        said = self.pages("MK")
+        for page, texts in said.items():
+            for text in texts:
+                self.assertNotRegex(text, "\u20ac|Foleja|Gjirafa50|Kosovo", page)
+        self.assertIn("7,800 den", said["ram"])
+        self.assertTrue(any(re.search(r"\d den\b", text) for text in said["dashboard"]))
+
+    def test_the_pages_of_your_own_lists_have_each_in_its_own(self) -> None:
+        said = self.pages("XK", "MK")
+        for page in ("watchlist", "review", "settings"):
+            text = "\n".join(said[page])
+            for whose in ("\u20ac\\d", r"\d den\b", "Skopje", "Foleja"):
+                self.assertRegex(text, whose, page)
+        self.assertNotIn("7,800 den", said["ram"])       # a category is one country's
+
+    def one_each(self):
+        """The watchlist, with 100 euros and 100 denars in it."""
+        self.db.conn.execute("UPDATE products SET watched=0")
+        found = [self.product(shop, 950, f"Of {shop}", "gpu") for shop in ("foleja", SKOPJE)]
+        for shop, pid in zip(("foleja", SKOPJE), found):
+            self.db.insert_prices([(pid, iso(NOW), 100.0, shop, True)])
+            self.db.set_watched(pid, True)
+        window = self.show("XK", "MK")
+        window.show_view("watchlist")
+        return window.stack.currentWidget(), found
+
+    def test_the_same_number_in_two_currencies(self) -> None:
+        view, _ = self.one_each()
+        self.assertEqual(sorted(view.model.texts(4)), ["100 den", "\u20ac100.00"])
+        self.assertEqual(sorted(view.model.text(s, 4) for s in view.model.rows),
+                         ["100 den", "\u20ac100.00"])
+        # Neither is the cheaper one.
+        self.assertIn("cheapest available: \u20ac100.00 \u00b7 Foleja and 100 den \u00b7 Skopje",
+                      view.summary.text())
+
+    def test_a_chart_has_one_currency(self) -> None:
+        view, (here, there) = self.one_each()
+        order = [s.id for s in view.model.rows]
+        for rows, money in (([order.index(here)], "\u20ac5.00"), ([order.index(there)], "5 den")):
+            view._select_rows(rows)
+            self.assertEqual(view.chart._money(5.0), money)
+            self.assertNotIn("one currency", view.empty_note.text())
+        with mock.patch.object(view, "_selected_ids", return_value=[here, there]):
+            view._on_selection()
+        self.assertEqual((list(view.chart._series), view.chart._money(5.0)),
+                         (["Of foleja"], "\u20ac5.00"))
+        self.assertIn("Only products from Kosovo", view.empty_note.text())
+
+    def test_an_alert_is_set_and_told_in_its_own(self) -> None:
+        view, (_, there) = self.one_each()
+        view._select_rows([[s.id for s in view.model.rows].index(there)])
+        said = []
+        view.alert_created.connect(said.append)
+        with mock.patch("nandtrack.ui.category.ask_number", return_value=(5.0, True)) as asked:
+            view._create_alert()
+        self.assertIn("from 100 den:", asked.call_args.args[2])
+        self.assertIn("from 100 den", said[0])
+
+    def test_an_alert_that_fires(self) -> None:
+        window = self.show("XK", "MK")
+        with mock.patch.object(window, "flash") as flash:
+            window._check_alerts()
+        said = " | ".join(call.args[0] for call in flash.call_args_list)
+        self.assertRegex(said, r"at \u20ac130\.00 \| .* at 7,800 den")
+
+    def test_only_alerts_of_what_is_shown(self) -> None:
+        window = self.show("XK")
+        with mock.patch.object(window, "flash") as flash:
+            window._check_alerts()
+        self.assertEqual(flash.call_count, 1)
+
+    def test_the_dashboard_of_the_other(self) -> None:
+        ids = [self.product("bitola", n, f"Card {n}", "gpu") for n in range(12)]
+        for days in (8, 0):
+            self.crawl("bitola", NOW - timedelta(days=days), dict.fromkeys(ids, 9000.0))
+        board = self.show("MK").stack.currentWidget()
+        self.assertEqual(board.index_title.text(),
+                         "Every category\u2019s price index across North Macedonia")
+        board._show_back = True
+        board._fill_movers()
+        said = "\n".join(_all_items(board.movers))
+        self.assertRegex(said, r"Old price [\d,]+ den")
+        self.assertNotIn("\u20ac", said)
+
+    def test_only_shops_of_what_is_shown_are_crawled_and_named(self) -> None:
+        from nandtrack.ui.add_product import AddProductDialog
+        self.assertTrue(self.settings.tracks(SKOPJE))
+        self.assertEqual(self.settings.tracked_shops(), ["gjirafa50", "foleja"])
+        self.assertEqual(self.settings.shops_label(), "Gjirafa50 and Foleja")
+        self.assertNotIn("Skopje", "".join(_all_items(AddProductDialog(self.db, self.settings))))
+        with mock.patch.object(countries, "shown", lambda: ("MK",)):
+            self.assertEqual(self.settings.tracked_shops(), [SKOPJE])
+            self.assertEqual(self.settings.shops_label(), "Skopje")
+            self.settings.track(SKOPJE, False)
+            self.assertEqual(self.settings.shops_label(), "Bitola")     # the first there is
 
 
 class EverythingGoesTests(ElsewhereDb):

@@ -390,8 +390,8 @@ class Dashboard(QWidget):
 
     # -- data -------------------------------------------------------------
     def refresh(self) -> None:
-        money = self.settings.money
         country = countries.on_pages()
+        money = self.settings.money_for(country)
         products = analytics.product_stats(self.db, country)     # read once, for every figure
         cats = analytics.category_stats(self.db, country, products)
         for stat in cats:
@@ -401,7 +401,8 @@ class Dashboard(QWidget):
         self._indexed = [s.key for s in self._shops() if any(s.key in c.by_shop for c in cats)]
         several = len(self._indexed) > 1
         self.index_title.setText("Every category\u2019s price index"
-                                 + (" across Kosovo" if several else ""))
+                                 + (f" across {countries.get(country).name}"
+                                    if several else ""))
         self.shop_row.setVisible(several)
         for key, btn in self._shop_buttons.items():
             btn.setVisible(several and key in self._indexed)
@@ -533,7 +534,8 @@ class Dashboard(QWidget):
         return QIcon(pixmap)
 
     def _fill_bill(self) -> None:
-        bill = analytics.memory_bill(self.db, countries.on_pages())
+        country = countries.on_pages()
+        bill = analytics.memory_bill(self.db, country)
         self._bill_change = bill.month if bill.total is not None else None
         parts = " + ".join(line.part for line in bill.lines)
         if bill.total is None:
@@ -543,7 +545,7 @@ class Dashboard(QWidget):
             self.basket.setToolTip("The cheapest in-stock match for each part, from the "
                                    "latest complete crawl.")
             return
-        money = self.settings.money
+        money = self.settings.money_for(country)
         self.basket.set(money(bill.total, 0),
                         parts if bill.month is None else
                         f"{format_change(bill.month, 1)} in 30 days \u00b7 {parts}",
@@ -655,7 +657,8 @@ class Dashboard(QWidget):
                  f"{stat.name}\n{CATEGORIES[stat.category]['label']} \u00b7 "
                  f"{at_shop(stat.brand, stat.shop)} \u00b7 {stat.interface}\n"
                  f"{was}Double-click to open the chart",
-                 self.settings.money(stat.current), change) for stat, change, was in chosen]
+                 self.settings.money_for(stat.country)(stat.current), change)
+                for stat, change, was in chosen]
         if (title, rows) == self._shown:
             return
         self._shown = (title, rows)
@@ -687,7 +690,8 @@ class Dashboard(QWidget):
     def _was(self, item) -> str:
         """The tooltip's line on what a product cost before it was gone."""
         seen, back = (f"{when.astimezone():%d %b %Y}" for when in (item.old_seen, item.back))
-        return (f"Old price {self.settings.money(item.old_price)}, last seen {seen} "
+        money = self.settings.money_for(item.stat.country)
+        return (f"Old price {money(item.old_price)}, last seen {seen} "
                 f"\u00b7 back in stock {back}\n")
 
     def _show_back_line(self) -> None:
