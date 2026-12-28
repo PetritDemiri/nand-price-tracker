@@ -57,6 +57,10 @@ if os.name == "nt" and not any("qnetworklistmanager" in name.lower() for name, *
 if not any(name.replace("\\", "/") == "rules/decisions.json" for name, *_ in a.datas):
     raise SystemExit("nandtrack.spec: rules/decisions.json was not collected")
 
+# Without this file no price has a country or a currency, and nothing opens.
+if not any(name.replace("\\", "/") == "rules/countries.json" for name, *_ in a.datas):
+    raise SystemExit("nandtrack.spec: rules/countries.json was not collected")
+
 # Without these the ticks and arrows are missing, and nothing else would say so.
 missing = ({f"art/{path.name}" for path in Path(SPECPATH, "nandtrack", "art").glob("*")}
            - {name.replace("\\", "/") for name, *_ in a.datas})

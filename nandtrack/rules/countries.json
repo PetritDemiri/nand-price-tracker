@@ -1,0 +1,27 @@
+{
+  "_notes": [
+    "The countries the app knows, and how money is written in each. A shop says in its",
+    "own rules file which one it is in, in which currency its prices are, and how it",
+    "writes a number. A new country is an entry here and the rules files of its shops.",
+    "",
+    "first: the country every version up to 2.8.1 took all prices to be from. Older",
+    "  versions must not see another country's products: see db.py. Never change it.",
+    "before, after: what stands beside an amount. symbol_in_settings: 'before' is only",
+    "  what it starts as; the symbol chosen in Settings goes in its place.",
+    "limit: a price this high was misread. About the same value in every currency.",
+    "numbers: '1,234.56' or '1.234,56': the mark between thousands, and before the cents.",
+    "min_matched: products two crawls must have in common before the index moves by them.",
+    "",
+    "Prices are stored as the shop gave them, without their currency: it is the shop's.",
+    "So a shop's currency can never change, or its history would mean something else."
+  ],
+  "first": "XK",
+  "currencies": {
+    "EUR": {"before": "€", "symbol_in_settings": true, "decimals": 2, "limit": 100000},
+    "MKD": {"after": " den", "decimals": 0, "limit": 6000000}
+  },
+  "countries": {
+    "XK": {"name": "Kosovo", "currency": "EUR", "numbers": "1,234.56", "min_matched": 10},
+    "MK": {"name": "North Macedonia", "currency": "MKD", "numbers": "1.234,56", "min_matched": 10}
+  }
+}

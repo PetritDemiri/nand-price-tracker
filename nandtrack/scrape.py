@@ -31,6 +31,11 @@ Nothing is skipped quietly. Every rule that matches nothing, or matches
 something it cannot read, becomes a ParseFailure and a log record naming the
 retailer, the page, the field and the selector.
 
+Every file also says which `country` the shop is in (rules/countries.json), in which
+`currency` its prices are, and how it writes `numbers`: "21.119" is twenty-one in
+one country and twenty-one thousand in another. One field can say its own `numbers`,
+as a page can show "21.119" and hold "21119.00" in its data.
+
 A tile's stock is "unknown" unless the listing rules have a `stock` field and
 the tile shows it. Where a shop's tiles don't (Gjirafa50), the crawler learns
 stock from the shop's in-stock filter instead.
@@ -48,6 +53,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.parse import urljoin, urlparse
 
+from . import countries
 from .paths import data_dir, resource
 
 log = logging.getLogger("nandtrack.scrape")
@@ -187,6 +193,8 @@ def _validate_fields(fields: Any, where: str, allow_self: bool) -> None:
             if odd:
                 raise RulesError(f"{at}: stock must be one of {sorted(STOCK_FLAGS)}, "
                                  f"not {sorted(odd)}")
+        if spec.get("numbers", next(iter(countries.NUMBERS))) not in countries.NUMBERS:
+            raise RulesError(f"{at}: 'numbers' must be one of {sorted(countries.NUMBERS)}")
         if spec.get("missing", "fail") not in _MISSING:
             raise RulesError(f"{at}: 'missing' must be one of {sorted(_MISSING)}")
         if spec.get("regex"):
@@ -204,6 +212,19 @@ def _validate_fields(fields: Any, where: str, allow_self: bool) -> None:
                 raise RulesError(f"{at}: 'on_fail' must be one of {sorted(_ON_FAIL)}")
 
 
+def _misplaced(rules: Dict) -> str:
+    """What is wrong with the country and currency a rules file gives, or "". A country's
+    figures can't mix two currencies, so its shops all have its own."""
+    code = rules.get("country")
+    if code not in countries.every():
+        return f"'country' must be one of {sorted(countries.every())}, not {code!r}"
+    currency = countries.get(code).currency.code
+    if rules.get("currency") != currency:
+        return (f"'currency' must be {currency}, the one of {countries.get(code).name}, "
+                f"not {rules.get('currency')!r}")
+    return ""
+
+
 def validate(rules: Dict) -> None:
     if not isinstance(rules, dict):
         raise RulesError("rules must be a JSON object")
@@ -211,6 +232,11 @@ def validate(rules: Dict) -> None:
         raise RulesError(f"schema {rules.get('schema')!r} is not supported (expected {SCHEMA})")
     if not rules.get("retailer"):
         raise RulesError("'retailer' is missing")
+    problem = _misplaced(rules)
+    if problem:
+        raise RulesError(problem)
+    if rules.get("numbers") not in countries.NUMBERS:
+        raise RulesError(f"'numbers' must be one of {sorted(countries.NUMBERS)}")
     if "product" in rules:
         _validate_fields(rules["product"].get("fields"), "product", allow_self=False)
     if "listing" in rules:
@@ -264,6 +290,9 @@ def load_rules(retailer: str) -> Dict:
     `classify` is the shared classify.json plus the shop's own `classify_extra`;
     an override may patch `classify` as if it were in the shop's file.
 
+    The country and the currency are never overridden: the prices on file have no other
+    mark of what they are in.
+
     A broken override is reported and ignored rather than allowed to take the
     retailer offline; the shipped rules are used instead.
     """
@@ -281,7 +310,12 @@ def load_rules(retailer: str) -> Dict:
     if not override.exists():
         return base
     try:
-        merged = _merge(base, _read_json(override))
+        patch = _read_json(override)
+        for fixed in ("country", "currency"):
+            if patch.pop(fixed, base[fixed]) != base[fixed]:
+                log.error("%s: a shop's %s can't be changed; %s says otherwise and is not "
+                          "followed in that", retailer, fixed, override)
+        merged = _merge(base, patch)
         validate(merged)
     except (OSError, ValueError, RulesError) as exc:
         log.error("%s: ignoring rules override %s - %s. Using the shipped rules.",
@@ -298,12 +332,14 @@ class Shop:
     name: str                    # 'Gjirafa50': what the app calls it
     crawls: str = field(default="", compare=False)        # what its crawls cost, in words
     first_crawl: str = field(default="", compare=False)   # ... and the first one
+    country: str = field(default="", compare=False)       # its code: see countries.py
 
 
-def shops() -> List[Shop]:
+def shops(*country: str) -> List[Shop]:
     """The shops the app can crawl - every shipped rules file with a `discovery`
-    section - in the order they are crawled and shown."""
-    return list(_shops_in(bundled_rules_dir()))
+    section - in the order they are crawled and shown. Those of the given
+    countries, or of all."""
+    return [s for s in _shops_in(bundled_rules_dir()) if not country or s.country in country]
 
 
 @lru_cache(maxsize=None)
@@ -316,10 +352,32 @@ def _shops_in(folder: Path) -> Tuple[Shop, ...]:
             continue
         if data.get("retailer") and "discovery" in data:
             key = str(data["retailer"])
+            problem = _misplaced(data)
+            if problem:
+                log.error("%s is left out: %s", path.name, problem)
+                continue
             found.append((data.get("order", 100), key, Shop(
                 key, str(data.get("display_name") or key), str(data.get("crawls", "")),
-                str(data.get("first_crawl", "")))))
+                str(data.get("first_crawl", "")), data["country"])))
     return tuple(shop for _, _, shop in sorted(found, key=lambda f: f[:2]))
+
+
+@lru_cache(maxsize=None)
+def _countries_in(folder: Path) -> Dict[str, str]:
+    found = {}
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            data = _read_json(path)
+        except (OSError, ValueError):
+            continue
+        if data.get("retailer") and not _misplaced(data):
+            found[str(data["retailer"])] = data["country"]
+    return found
+
+
+def shop_countries() -> Dict[str, str]:
+    """shop -> its country, for every shop whose pages the app can read."""
+    return _countries_in(bundled_rules_dir())
 
 
 def shop_name(key: Optional[str]) -> str:
