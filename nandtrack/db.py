@@ -869,6 +869,9 @@ class Database:
                 log.warning("%s is already tied to %s id %s; not re-linking it to %s",
                             me["sku"], me["shop"], me["shop_id"], shop_id)
                 return None
+            if countries.of_shop(shop) not in (None, countries.of_product(me)):
+                log.warning("%s is from another country than %s; not tied to it", me["sku"], shop)
+                return None              # its prices so far are in another currency
             other = conn.execute("SELECT * FROM products WHERE shop=? AND shop_id=? AND id!=?",
                                  (shop, shop_id, product_id)).fetchone()
             merged = None

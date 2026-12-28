@@ -29,6 +29,7 @@ from nandtrack import (alerts, analytics, classify, countries, db as db_module, 
 from nandtrack.catalog import CATEGORIES, CATEGORY_ORDER  # noqa: E402
 from nandtrack.config import Settings  # noqa: E402
 from nandtrack.db import COUNTRIES_BACKUP_SUFFIX, Database, iso  # noqa: E402
+from nandtrack.sources import HttpSource  # noqa: E402
 from tests.test_ui_views import QApplication, WindowTest  # noqa: E402
 
 SHIPPED = scrape.bundled_rules_dir()
@@ -724,6 +725,123 @@ class PagesTests(TwoCountries, WindowTest):
             self.assertEqual(self.settings.shops_label(), "Skopje")
             self.settings.track(SKOPJE, False)
             self.assertEqual(self.settings.shops_label(), "Bitola")     # the first there is
+
+
+class OwnProductTests(ElsewhereDb):
+    """Products you add yourself, and their pages."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.here, self.there = (self.own(f"own-{c}", c) for c in ("XK", "MK"))
+
+    def own(self, sku: str, country: str) -> int:
+        self.db.upsert_product(dict(UpgradeTests.OWN, sku=sku, name=sku, country=country))
+        return self.rows("SELECT id FROM products WHERE sku=?", sku)[0][0]
+
+    def read(self, page: str, rules: dict) -> list:
+        """[(sku, price)] from a round over both, every page saying the same."""
+        source = HttpSource(use_config=True)
+        source.config = {"products": rules}
+        products = [dict(r) | {"country": c} for c in ("XK", "MK") for r in self.db.products(c)]
+        answer = mock.Mock(text=page, content=page.encode("utf-8"))
+        with mock.patch("requests.get", return_value=answer) as get:
+            quotes = source.fetch(products)
+        self.asked = get.call_count
+        skus = {r["id"]: r["sku"] for r in products}
+        return [(skus[q[0]], q[2]) for q in quotes]
+
+    def test_each_country_has_its_highest_price(self) -> None:
+        """589,980 is no price in euros, but one in denars."""
+        page = {"url": "https://shop.example/x", "selector": "b"}
+        both = {"own-XK": page, "own-MK": page}
+        with self.assertLogs("nandtrack.sources", "ERROR"):
+            self.assertEqual(self.read("<b>589980</b>", both), [("own-MK", 589980.0)])
+        with self.assertLogs("nandtrack.sources", "ERROR"):
+            self.assertEqual(self.read("<b>7000000</b>", both), [])
+        self.assertEqual(self.read("<b>1.299,00</b>", both),
+                         [("own-XK", 1299.0), ("own-MK", 1299.0)])
+
+    def test_a_shop_elsewhere_is_not_read_for_it(self) -> None:
+        for sku, adapter, name in (("own-XK", SKOPJE, "North Macedonia"),
+                                   ("own-MK", "foleja", "Kosovo")):
+            rule = {"url": f"https://{adapter}.example/x", "adapter": adapter}
+            with self.assertLogs("nandtrack.sources", "ERROR") as said:
+                self.assertEqual(self.read("", {sku: rule}), [])
+            self.assertEqual(self.asked, 0)
+            self.assertIn(f"{adapter} is in {name}", said.output[0])
+
+    def test_nor_tied_to_it(self) -> None:
+        listed = self.product(SKOPJE, 7)
+        before = self.rows("SELECT * FROM products ORDER BY id")
+        with self.assertLogs("nandtrack.db", "WARNING"):
+            self.assertIsNone(self.db.link_shop_id(self.here, SKOPJE, "7"))
+        self.assertEqual(self.rows("SELECT * FROM products ORDER BY id"), before)
+        self.assertEqual(self.db.link_shop_id(self.there, SKOPJE, "7"), listed)
+        self.assertEqual(self.rows("SELECT shop, active FROM products WHERE id=?", self.there),
+                         [(SKOPJE, 2)])
+
+    def test_it_counts_in_its_own_country(self) -> None:
+        for country, pid in (("XK", self.here), ("MK", self.there)):
+            self.assertEqual([p["id"] for p in self.db.products(country)], [pid])
+
+    def test_a_round_knows_each_ones_country(self) -> None:
+        from nandtrack import fetcher
+        given = []
+
+        class Source:
+            name, error, offline = "x", "", False
+
+            def fetch(self, products):
+                given.extend((p["sku"], p["country"]) for p in products)
+                return []
+        worker = fetcher.FetchWorker(str(self.path), 3600, True)
+        worker._db = Database(str(self.path))
+        self.addCleanup(worker._db.close)
+        with mock.patch.object(fetcher, "build_sources", lambda *a, **k: [Source()]):
+            worker.poll()
+        self.assertEqual(given, [("own-XK", "XK"), ("own-MK", "MK")])
+
+
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class AddProductTests(WindowTest, ElsewhereDb):
+    def setUp(self) -> None:
+        WindowTest.setUp(self)
+        self.db.close()
+        ElsewhereDb.setUp(self)
+
+    def dialog(self, name: str, page: str = ""):
+        from nandtrack.ui.add_product import AddProductDialog
+        dialog = AddProductDialog(self.db, self.settings)
+        self.addCleanup(dialog.deleteLater)
+        dialog.name.setText(name)
+        dialog.url.setText(page)
+        return dialog
+
+    def added(self, name: str, page: str = "") -> list:
+        dialog = self.dialog(name, page)
+        with mock.patch("nandtrack.ui.add_product.write_rule"):
+            dialog._accept()
+        return self.rows("SELECT country, active FROM products WHERE name=?", name)
+
+    def test_it_is_from_the_country_shown(self) -> None:
+        self.assertEqual(self.added("One"), [("XK", 1)])
+        self.assertEqual(self.added("Two", "https://shop.example/x"), [("XK", 1)])
+        with mock.patch.object(countries, "shown", lambda: ("MK",)):
+            self.assertEqual(self.added("Three"), [("MK", 2)])
+
+    def test_or_from_its_shops(self) -> None:
+        with mock.patch.object(countries, "shown", lambda: ("XK", "MK")):
+            self.assertEqual(self.added("One", f"https://{SKOPJE}.example/x"), [("MK", 2)])
+            self.assertEqual(self.added("Two", "https://www.foleja.com/x"), [("XK", 1)])
+
+    def test_a_shop_that_is_not_shown_is_said(self) -> None:
+        """Added, it would be gone from sight at once."""
+        dialog = self.dialog("One", f"https://{SKOPJE}.example/x")
+        self.assertFalse(dialog._ok.isEnabled())
+        self.assertIn("a shop in North Macedonia", dialog.preview.text())
+        self.assertEqual(self.added("One", f"https://{SKOPJE}.example/x"), [])
+        dialog.live_group.setChecked(False)          # no page after all
+        self.assertTrue(dialog._ok.isEnabled())
 
 
 class EverythingGoesTests(ElsewhereDb):

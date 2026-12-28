@@ -290,14 +290,14 @@ class FetchWorker(QObject):
                 if self._cancel.is_set():
                     return
                 self._connection_back()              # and on with the round it held up
-            rows = [r for country in countries.every()        # shown or not: pages are read
+            rows = [(country, r) for country in countries.every()     # shown or not
                     for r in self._db.products(country, include_delisted=True)]
             products = [
                 {"id": int(r["id"]), "sku": r["sku"], "category": r["category"],
                  "name": r["name"], "url": r["url"], "shop": r["shop"],
                  "shop_id": r["shop_id"], "watched": bool(r["watched"]),
-                 "last_seen": r["last_seen"]}
-                for r in rows
+                 "last_seen": r["last_seen"], "country": country}
+                for country, r in rows
             ]
             previous: Dict[int, float] = {
                 pid: price for pid, (_, price) in self._db.latest_map().items()

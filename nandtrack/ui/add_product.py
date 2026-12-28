@@ -94,6 +94,8 @@ class AddProductDialog(FittingDialog):
         self.url.setPlaceholderText("https://shop.example/samsung-9100-pro-2tb")
         self.selector = QLineEdit()
         self.selector.setPlaceholderText("span.price")
+        self.url.textChanged.connect(lambda _: self._update_preview())
+        self.live_group.toggled.connect(lambda _: self._update_preview())
         live_form.addRow("Product page", self.url)
         live_form.addRow("Price element", self.selector)
         known = " or ".join(s.name for s in scrape.shops(*countries.shown()))
@@ -151,7 +153,14 @@ class AddProductDialog(FittingDialog):
             "form_factor": self.form_factor.currentText().strip(),
             "interface": self.interface.text().strip(),
             "custom": 1,
+            "country": self._country(),
         }
+
+    def _country(self) -> str:
+        """Where it is sold: where the shop is whose page it is, if the app knows that."""
+        page = self.url.text().strip() if self.live_group.isChecked() else ""
+        shop = scrape.adapter_for_url(page) if page else None
+        return countries.of_shop(shop) or countries.on_pages()
 
     def _update_preview(self) -> None:
         values = self._values()
@@ -160,6 +169,9 @@ class AddProductDialog(FittingDialog):
             problem = "Give it a name first."
         elif self.db.sku_exists(values["sku"]):
             problem = f"The short id \u201c{values['sku']}\u201d is already taken. Change it."
+        elif values["country"] not in countries.shown():
+            problem = ("That page is from a shop in "
+                       f"{countries.get(values['country']).name}, which the app doesn't show.")
         self._ok.setEnabled(not problem)
         if problem:
             self.preview.setText(problem)
@@ -172,7 +184,8 @@ class AddProductDialog(FittingDialog):
 
     def _accept(self) -> None:
         values = self._values()
-        if not values["name"] or self.db.sku_exists(values["sku"]):
+        if not values["name"] or self.db.sku_exists(values["sku"]) \
+                or values["country"] not in countries.shown():
             return
         self.db.upsert_product(values)
         row = self.db.conn.execute(

@@ -30,7 +30,8 @@ sources.json looks like:
 
 An entry with "adapter" is read by the named rules file in nandtrack/rules/
 (see scrape.py) instead of a single selector: name, price, old price, stock and
-canonical URL, each rule checked, and every rule that fails logged.
+canonical URL, each rule checked, and every rule that fails logged. The shop has to be in
+the country the product was added for: its prices are in that one's currency.
 
 Which pages a round reads:
 
@@ -87,6 +88,11 @@ def _delay_range(config: Dict) -> Tuple[float, float]:
         return 0.0, 0.0
     low = max(0.0, low)
     return low, max(low, high)
+
+
+def _country(p: dict) -> str:
+    """Whose currency a product's prices are in."""
+    return p.get("country") or countries.first()
 
 
 class PriceSource:
@@ -165,7 +171,8 @@ class HttpSource(PriceSource):
             return False
         return True
 
-    def _extract(self, html: str, rule: dict) -> Optional[float]:
+    def _extract(self, html: str, rule: dict, limit: float) -> Optional[float]:
+        """The price on a page of yours, below `limit`: higher, and it was misread."""
         chunk = html
         selector = rule.get("selector")
         if selector:
@@ -184,11 +191,7 @@ class HttpSource(PriceSource):
             if not match:
                 return None
             chunk = match.group(match.lastindex or 0)
-        return _to_float(chunk, self._limit())
-
-    def _limit(self) -> float:
-        """A price this high was misread."""
-        return countries.get(countries.first()).currency.limit
+        return _to_float(chunk, limit)
 
     def _adapter_rules(self, adapter: str) -> Dict:
         if adapter not in self._rules:
@@ -260,6 +263,10 @@ class HttpSource(PriceSource):
             if adapter:
                 try:
                     adapter_rules = self._adapter_rules(adapter)
+                    if adapter_rules["country"] != _country(p):
+                        raise scrape.RulesError(
+                            f"{adapter} is in {countries.get(adapter_rules['country']).name}, "
+                            f"and this product is from {countries.get(_country(p)).name}")
                 except scrape.RulesError as exc:
                     log.error("%s: not read - %s", sku, exc)
                     failures += 1
@@ -330,7 +337,8 @@ class HttpSource(PriceSource):
             return (p["id"], stamp, page.price, adapter_rules["retailer"],
                     STOCK_FLAGS.get(page.stock), page.old_price), True
 
-        price = self._extract(response.text, rule)
+        price = self._extract(response.text, rule,
+                              countries.get(_country(p)).currency.limit)
         if price is None:
             log.error("%s: no price recorded from %s - selector %r / regex %r "
                       "matched nothing readable", sku, url,
