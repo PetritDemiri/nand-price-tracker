@@ -85,6 +85,16 @@ class Settings:
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in raw.items() if k in known})
 
+    @staticmethod
+    def saved_theme() -> str:
+        """The theme in the settings file, or "" if it can't be told. For a message about a
+        start that failed, perhaps over that very file: so load() is not asked."""
+        try:
+            theme = json.loads(config_path().read_text(encoding="utf-8"))["theme"]
+        except Exception:                     # noqa: BLE001  (whatever is in there)
+            return ""
+        return theme if theme in ("dark", "light") else ""
+
     def save(self) -> None:
         try:
             config_path().write_text(

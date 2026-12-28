@@ -1075,9 +1075,60 @@ class ReadoutTests(ViewTest):
             for box in self.sweep(chart):
                 self.assertFalse(box.intersects(chart._key.geometry()))
 
-    def test_in_a_low_chart_it_is_whole_over_the_names(self) -> None:
+    def test_it_covers_half_of_the_plot_at_most(self) -> None:
+        for size in ((460, 215), (460, 300), (460, 440), (700, 215), (1100, 215), (1100, 600)):
+            for lines in (1, 3, 10):
+                with self.subTest(size=size, lines=lines):
+                    chart = self.chart(*size, lines)
+                    area = chart.plot.getPlotItem().vb.sceneBoundingRect()
+                    for box in self.sweep(chart):
+                        covered = box.width() * min(box.height(), area.height())
+                        self.assertLessEqual(covered, 0.52 * area.width() * area.height())
+                    said = chart.readout.textItem.toPlainText().splitlines()[1:]
+                    if said[-1].startswith("+"):
+                        self.assertEqual(said[-1], f"+{lines - len(said) + 1} more")
+                        self.assertEqual((size[0] < 1100, lines), (True, 10), "there was room")
+                    else:
+                        self.assertEqual(len(said), lines)
+
+    def test_with_too_many_lines_it_has_those_nearest_to_the_pointer(self) -> None:
+        from PySide6.QtCore import QPointF
+        from nandtrack.ui.charts import Series
+        for how in ("price", "percent", "log"):
+            chart = self.chart(460, 300, 10)
+            if how == "percent":                        # each from its own first price
+                chart.set_series([Series(f"Gigabyte GeForce RTX 507{i} EAGLE OC, 12GB", [
+                    (NOW + timedelta(days=d), 700.0 * (1 + 0.04 * i * d / 9)) for d in range(10)])
+                    for i in range(10)])
+                chart.set_mode("percent")
+            elif how == "log":
+                chart.set_series([Series(f"Gigabyte GeForce RTX 507{i} EAGLE OC, 12GB", [
+                    (NOW + timedelta(days=d), 30.0 * 1.7 ** i) for d in range(10)])
+                    for i in range(10)])
+                chart.set_log(True)
+            QApplication.processEvents()
+            view, seen = chart.plot.getPlotItem().vb, set()
+            area, x = view.sceneBoundingRect(), (NOW + timedelta(days=9)).timestamp()
+            height = {i: view.mapViewToScene(QPointF(0, chart._curves[name].getData()[1][-1])).y()
+                      for i, name in enumerate(chart._series)}
+            across = view.mapViewToScene(QPointF(x, 0)).x()
+            for k in range(1, 20):
+                with self.subTest(how=how, k=k):
+                    at = area.top() + area.height() * k / 20
+                    chart._on_move(QPointF(across, at))
+                    said = chart.readout.textItem.toPlainText().splitlines()[1:]
+                    rows = [int(re.search(r"507(\d)", line)[1]) for line in said[:-1]]
+                    self.assertEqual(said[-1], f"+{10 - len(rows)} more")
+                    self.assertEqual(rows, sorted(rows), "in their usual order")
+                    self.assertLessEqual(max(abs(height[i] - at) for i in rows),
+                                         min(abs(height[i] - at) for i in range(10)
+                                             if i not in rows) + 0.01)
+                    seen.add(tuple(rows))
+            self.assertGreater(len(seen), 3)
+
+    def test_a_low_and_wide_chart_has_it_whole_over_the_names(self) -> None:
         from PySide6.QtCore import QEvent, QRectF
-        chart = self.chart(460, 215, 10)
+        chart = self.chart(1100, 215, 10)
         for box in self.sweep(chart):
             self.assertTrue(QRectF(chart.rect()).contains(box), box)
         self.assertTrue(chart.tall_readout.isVisible())
@@ -1666,8 +1717,39 @@ class LongNameTests(WindowTest):
         self.main.setMinimumSize(100, 100)
         self.at(1095, 536)
         self.pick(*self.with_more(8))
-        self.assertGreater(self.plot().height(), 90)            # its buttons stay in sight too
+        self.assertGreaterEqual(self.plot().height(), 180)
         self.assertLessEqual(self.view.minimumSizeHint().width(), self.view.width())
+
+    def test_the_plot_is_never_low_and_the_page_scrolls_instead(self) -> None:
+        from PySide6.QtCore import QPoint, QRect
+        from PySide6.QtWidgets import QPushButton
+        self.main.setMinimumSize(100, 100)
+        ids, area = self.with_more(8), self.view.scroll
+        buttons = [b for b in self.view._chart_panel.findChildren(QPushButton)
+                   if b.text() in ("Save chart", "Export data")]
+        self.assertEqual(len(buttons), 2)
+        for size in ((1360, 860), (1040, 640), (1095, 536), (1040, 400)):
+            self.at(*size)
+            across = None
+            for count in (1, 3, 10, 1):                  # and back
+                with self.subTest(size=size, count=count):
+                    self.pick(*ids[:count])
+                    self.assertGreaterEqual(self.plot().height(), 180)
+                    self.assertGreaterEqual(self.view.chart._key.height(), 20 * min(count, 3))
+                    bar = area.verticalScrollBar()
+                    if size == (1360, 860):
+                        self.assertEqual(bar.maximum(), 0)
+                    elif count == 10:
+                        self.assertGreater(bar.maximum(), 0)
+                    self.assertEqual(area.horizontalScrollBar().maximum(), 0)
+                    # Beside its bar the page is as wide as without.
+                    across = across or self.view._panels.width()
+                    self.assertEqual(self.view._panels.width(), across)
+                    bar.setValue(bar.maximum())
+                    for button in buttons:
+                        self.assertTrue(area.viewport().rect().contains(
+                            QRect(button.mapTo(area.viewport(), QPoint()), button.size())))
+                    bar.setValue(0)
 
     def test_the_names_never_hold_the_chart_wide(self) -> None:
         self.at(1900, 860)
@@ -4742,6 +4824,71 @@ class StartFailureTests(ViewTest):
         self.assertTrue(any("could not start" in line and "boom" in line for line in said.output))
         self.assertIn("could not start", box.call_args[0][2])
         one.release.assert_called_once()
+
+    def shown(self, saved, windows: str = "", **broken) -> tuple:
+        """The message of a start that fails: (its first line, what it is drawn on)."""
+        from nandtrack import app as start
+        from nandtrack.paths import config_path
+        kept = config_path().read_bytes() if config_path().exists() else None
+        self.addCleanup(lambda: config_path().write_bytes(kept) if kept is not None
+                        else config_path().unlink(missing_ok=True))
+        config_path().unlink(missing_ok=True)
+        if saved is not None:
+            config_path().write_text(saved, encoding="utf-8")
+        boxes, verdict = [], broken.pop("verdict", "run")
+
+        def look(box) -> int:
+            box.show()
+            self.app.processEvents()
+            boxes.append((box.text().splitlines()[0],
+                          box.grab().toImage().pixelColor(3, 3).name()))
+            box.hide()
+            return 1
+        one = mock.Mock(path="there", **{"start.return_value": verdict})
+        hints = mock.Mock(**{"colorScheme.return_value": getattr(
+            Qt.ColorScheme, windows or "Unknown")})
+        with mock.patch.object(start, "SingleInstance", return_value=one), \
+             mock.patch.object(start.MessageBox, "exec", look), \
+             mock.patch.object(start.QGuiApplication, "styleHints", return_value=hints), \
+             mock.patch.object(sys, "argv", ["run.py"]), \
+             mock.patch.multiple(start, **{"Database": mock.Mock(), **broken}), self.assertLogs("nandtrack", "INFO"):
+            self.assertEqual(start.main(), 1)
+        self.assertEqual(len(boxes), 1)
+        return boxes[0]
+
+    def test_its_message_is_in_the_theme_you_chose(self) -> None:
+        from nandtrack.ui.theme import palette
+        database = {"Database": mock.Mock(side_effect=OSError("no"))}
+        window = {"MainWindow": mock.Mock(side_effect=RuntimeError("no"))}
+        for theme, windows in (("dark", "Light"), ("light", "Dark")):
+            for said, how in (("The price database could not be opened.", database),
+                              ("NANDTrack could not start, so it is not collecting prices.", window),
+                              ("NANDTrack is already running on this data folder but is not "
+                               "answering.", {"verdict": "stuck"})):
+                with self.subTest(theme=theme, said=said):
+                    self.assertEqual(self.shown(json.dumps({"theme": theme}), windows, **how),
+                                     (said, palette(theme)["bg"].lower()))
+
+    def test_without_settings_it_is_dark_or_light_as_windows_is(self) -> None:
+        from nandtrack.ui.theme import palette
+        for saved in (None, "{not json", "[1]", "{}", '{"theme": 3}', '{"theme": "blue"}'):
+            for windows, theme in (("Dark", "dark"), ("Light", "light"), ("Unknown", "light")):
+                with self.subTest(saved=saved, windows=windows):
+                    self.assertEqual(
+                        self.shown(saved, windows, Database=mock.Mock(side_effect=OSError("no")))[1],
+                        palette(theme)["bg"].lower())
+
+    def test_nothing_wrong_with_its_colours_stops_the_message(self) -> None:
+        bad = mock.Mock(side_effect=KeyError("ink"))
+        for name, how in (("no stylesheet", {"stylesheet": bad}),
+                          ("no text", {"stylesheet": mock.Mock(return_value=7)}),
+                          ("no sense", {"stylesheet": mock.Mock(return_value="QWidget {{{ ;")}),
+                          ("no style", {"use_own_style": bad}),
+                          ("no icon", {"app_icon": bad}),
+                          ("no settings", {"Settings": bad})):
+            with self.subTest(name):
+                self.assertTrue(self.shown('{"theme": "dark"}', MainWindow=bad, **how)[0]
+                                .startswith("NANDTrack could not start"))
 
     def test_a_copy_that_leaves_it_to_another_says_so(self) -> None:
         from nandtrack import app as start

@@ -17,6 +17,7 @@ import sys
 import threading
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
 from . import APP_NAME, ORG_NAME, VERSION
@@ -28,7 +29,7 @@ from .ui.delete_data import delete_everything
 from .ui.dialogs import MessageBox
 from .ui.icon import app_icon
 from .ui.main_window import MainWindow
-from .ui.theme import use_own_style
+from .ui.theme import stylesheet, use_own_style
 
 log = logging.getLogger("nandtrack.app")
 
@@ -60,6 +61,18 @@ def log_uncaught_errors() -> None:
     threading.excepthook = lambda a: to_log(a.exc_type, a.exc_value, a.exc_traceback)
 
 
+def message_look() -> str:
+    """The stylesheet for a message with no window behind it: in the theme you chose, and if
+    the settings can't tell, dark or light as Windows is. "" if that fails: whatever is
+    wrong with the settings or the theme, the message still has to come."""
+    try:
+        dark = QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+        return stylesheet(Settings.saved_theme() or ("dark" if dark else "light"))
+    except Exception:                         # noqa: BLE001
+        log.exception("the message is shown without the app's colours")
+        return ""
+
+
 def main() -> int:
     from .logsetup import setup_logging
     folder = data_dir()
@@ -76,8 +89,11 @@ def main() -> int:
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
     app = QApplication.instance() or QApplication(sys.argv)
-    use_own_style(app)
-    app.setWindowIcon(app_icon())
+    try:
+        use_own_style(app)
+        app.setWindowIcon(app_icon())
+    except Exception:                         # noqa: BLE001
+        log.exception("the app starts without its own look")
     app.setQuitOnLastWindowClosed(False)      # the tray keeps it alive
 
     from . import autostart
@@ -98,7 +114,7 @@ def main() -> int:
             MessageBox.warning(None, APP_NAME, (
                 f"{APP_NAME} is already running on this data folder but is not answering.\n\n"
                 "Quit it from its notification-area icon, or end it in Task Manager, and "
-                f"start it again.\n\n{single.path}"))
+                f"start it again.\n\n{single.path}"), message_look())
         return 0 if verdict == "exit" else 1
     try:
         return _run(app, single, at_logon)
@@ -106,7 +122,7 @@ def main() -> int:
         log.critical("NANDTrack could not start", exc_info=True)
         MessageBox.critical(None, APP_NAME, (
             f"{APP_NAME} could not start, so it is not collecting prices.\n\n{exc}\n\n"
-            "The details are in nandtrack.log, in the data folder:\n" f"{folder}"))
+            "The details are in nandtrack.log, in the data folder:\n" f"{folder}"), message_look())
         return 1
     finally:
         single.release()
@@ -136,7 +152,7 @@ def _run(app: QApplication, single: SingleInstance, at_logon: bool) -> int:
     except Exception as exc:                  # noqa: BLE001
         log.critical("the price database could not be opened", exc_info=True)
         MessageBox.critical(None, APP_NAME,
-                             f"The price database could not be opened.\n\n{exc}")
+                             f"The price database could not be opened.\n\n{exc}", message_look())
         return 1
 
     # Before anything is drawn, too: it changes what is in the categories.

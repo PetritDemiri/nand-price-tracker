@@ -54,6 +54,8 @@ COMPARES = {5: "From the first price seen to the latest one, as the shop listed 
 _FIELDS = ("watched", "name", "shop", "capacity_gb", "current", "since_first", "week", "peak")
 NAME_MIN_WIDTH = 180
 PANELS_MIN_HEIGHT = 320                  # table and chart; in a lower window the page scrolls
+MARGIN = 20                              # beside the page; its scroll bar goes in there
+PLOT_MIN_HEIGHT = 180                    # ... also for this, under however many names
 NAME_GOOD_WIDTH = 260                    # nineteen names in twenty keep model, size and speed
 
 # The third filter: whatever splits a category best, read from the product.
@@ -122,20 +124,22 @@ class CategoryView(QWidget):
 
         self.scroll = scrolling_page(self)
         root = QVBoxLayout(self.scroll.widget())
-        root.setContentsMargins(20, 18, 20, 12)
+        root.setContentsMargins(20, 18, MARGIN, 12)
         root.setSpacing(12)
         root.addLayout(self._build_header())
         root.addWidget(self._build_filters())
 
-        splitter = QSplitter(Qt.Horizontal)
+        self._panels = splitter = QSplitter(Qt.Horizontal)
         splitter.addWidget(self._build_table())
-        splitter.addWidget(self._build_chart_panel())
+        self._chart_panel = self._build_chart_panel()
+        splitter.addWidget(self._chart_panel)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([640, 600])
         splitter.setMinimumHeight(PANELS_MIN_HEIGHT)
         root.addWidget(splitter, 1)
-        for resized in (self._filter_bar, self.scroll.viewport(), self.table.viewport()):
+        for resized in (self._filter_bar, self.scroll.viewport(), self.table.viewport(),
+                        self._chart_panel):
             resized.installEventFilter(self)
         self._loading = False
 
@@ -371,6 +375,7 @@ class CategoryView(QWidget):
         self.chart.set_money_formatter(self.settings.money)
         self.chart.set_mode(self.mode.currentData())
         self.chart.set_log(self.log_toggle.isChecked())
+        self.chart.keep_plot(PLOT_MIN_HEIGHT)
         self.log_toggle.toggled.connect(self._on_log)
         layout.addWidget(self.chart, 1)
 
@@ -541,9 +546,22 @@ class CategoryView(QWidget):
         if watched is self.table.viewport() and event.type() == QEvent.Resize:
             self._fit_name_column()
             self.nothing.setGeometry(self.table.viewport().geometry())
+        elif watched is self._chart_panel:
+            if event.type() in (QEvent.Resize, QEvent.LayoutRequest):
+                self._fit_panels()
         elif event.type() == QEvent.Resize:
+            if watched is self.scroll.viewport():       # the same width with its bar or without
+                margins = self.scroll.widget().layout().contentsMargins()
+                margins.setRight(MARGIN - (self.scroll.width() - watched.width()))
+                self.scroll.widget().layout().setContentsMargins(margins)
             self._fit_filters()
         return super().eventFilter(watched, event)
+
+    def _fit_panels(self) -> None:
+        """As high as the chart needs with the names it has now, and the page scrolls. The
+        splitter doesn't see it: how many rows they take depends on the panel's width."""
+        needed = self._chart_panel.layout().totalMinimumHeightForWidth(self._chart_panel.width())
+        self._panels.setMinimumHeight(max(PANELS_MIN_HEIGHT, needed))
 
     def _update_summary(self) -> None:
         listed = [s for s in self._stats if s.listed]

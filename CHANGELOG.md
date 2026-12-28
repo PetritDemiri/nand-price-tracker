@@ -23,6 +23,13 @@
   upwards where they open upwards, in 0.15 seconds. Clicks, keys and the mouse wheel work from
   the first moment, and closing is instant as before. With "Show animations in Windows" off,
   they open at once.
+- **A message that the app can't start is in your theme**, light or dark, instead of always
+  light. If the settings can't be read, it follows Windows.
+- **The chart on the category pages is never too low to read.** On a small screen the names of
+  many products left it as little as 90 pixels. The plot is now always at least 180 pixels
+  high, and the page scrolls instead. The box with the prices at the pointer covers half of
+  the plot at most: with too many products for that, it lists those nearest to the pointer and
+  says how many more there are. At the window's normal size nothing changes.
 
 ## v2.7.0
 

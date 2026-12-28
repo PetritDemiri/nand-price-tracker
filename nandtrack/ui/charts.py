@@ -68,8 +68,11 @@ MONTH_REACH_SECONDS = 16 * 86400
 # Draw a marker on every real price while there are few enough to see.
 MARKER_LIMIT = 250
 SHOP_DOTS = 45                    # ... on a shop's line: closer together they hide its pattern
-# Most lines in the readout: five categories, each with two shops' own lines.
-READOUT_LINES = 15
+# Most lines in the readout: five categories, each with two shops' own lines. And the most
+# of the plot it covers: with less room, it lists those nearest to the pointer.
+READOUT_LINES, READOUT_SHARE = 15, 0.5
+# Under the plot, for the dates.
+DATES_HEIGHT = 24
 # A name in the readout, in letters, beside its shop: never more, or the box would
 # cover the lines it reads; and never less, however long its price.
 READOUT_NAME_MOST, READOUT_NAME_LEAST = 34, 8
@@ -523,6 +526,10 @@ class PriceChart(QWidget):
         self.apply_theme(theme)
 
     # -- configuration ----------------------------------------------------
+    def keep_plot(self, height: int) -> None:
+        """Never let the plot itself, between its axes and under the names, be lower."""
+        self.plot.setMinimumHeight(height + DATES_HEIGHT)
+
     def set_money_formatter(self, fn) -> None:
         self._money = fn
 
@@ -899,6 +906,7 @@ class PriceChart(QWidget):
                      / QFontMetricsF(item.font()).horizontalAdvance("0"))
         names: List[Label] = []
         values: List[str] = []
+        away: List[float] = []                       # from the pointer, up or down
         stamp = month = ""
         for s in self._series.values():
             if not s.shown:
@@ -917,6 +925,10 @@ class PriceChart(QWidget):
                 at, value, prefix = s.bx[b], s.by[b], "~"        # the model, marked
             else:
                 continue
+            drawn = self._scaled([value], ref)[0]
+            if self._log_applied:
+                drawn = math.log10(drawn) if drawn > 0 else -math.inf
+            away.append(abs(drawn - point.y()))
             if self._mode == "percent" and ref:
                 shown = prefix + f"{(value - ref) / ref * 100.0:+.1f}%"
             else:
@@ -947,10 +959,7 @@ class PriceChart(QWidget):
                 READOUT_NAME_MOST, across - len(shown) - 2 - around)))
         lines = [f"{name}  {shown}" for name, shown in
                  zip(_in_letters(tuple(names), tuple(rooms)), values)]
-        stamp = stamp or month
-        text = stamp + "\n" + "\n".join(lines[:READOUT_LINES])
-        if len(lines) > READOUT_LINES:
-            text += f"\n+{len(lines) - READOUT_LINES} more"
+        text = self._that_fit([stamp or month], lines, away)
         self.readout.setText(text)
 
         # In pixels: the box keeps its size whatever the zoom.
@@ -968,6 +977,23 @@ class PriceChart(QWidget):
         self.readout.setVisible(not tall)
         self.tall_readout.setVisible(tall)
         self.hovered.emit(stamp)
+
+    def _that_fit(self, head: List[str], lines: List[str], away: List[float]) -> str:
+        """The readout's text: every line, or as many as cover no more than their share of
+        the plot. Those are the nearest to the pointer, in their usual order."""
+        item, area = self.readout.textItem, self.plot.getPlotItem().vb.sceneBoundingRect()
+        font, edges = QFontMetricsF(item.font()), 2 * item.document().documentMargin()
+        line = math.ceil(font.ascent()) + math.ceil(font.descent())
+        nearest = sorted(range(len(lines)), key=away.__getitem__)
+        for count in range(min(len(lines), READOUT_LINES), 0, -1):
+            left = len(lines) - count
+            said = head + [lines[i] for i in sorted(nearest[:count])] \
+                + ([f"+{left} more"] if left else [])
+            wide = max(map(len, said)) * font.horizontalAdvance("0") + edges
+            high = min(len(said) * line + edges, area.height())      # over it, it hides names
+            if wide * high <= READOUT_SHARE * area.width() * area.height():
+                break
+        return "\n".join(said)
 
     # -- export -----------------------------------------------------------
     def save_png(self, path: str) -> bool:

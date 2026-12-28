@@ -8,6 +8,7 @@ QMessageBox, which is as high as its text.
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from PySide6.QtCore import QEvent, QRect, Qt
@@ -15,6 +16,8 @@ from PySide6.QtWidgets import (QDialog, QFrame, QLabel, QMessageBox, QScrollArea
                                QWidget)
 
 from .place import fit, room
+
+log = logging.getLogger("nandtrack.dialogs")
 
 SCROLL_BAR = 10                             # as wide as in the pages (theme.py)
 
@@ -154,10 +157,15 @@ class MessageBox(QMessageBox):
         self._scrolls = True
         self.setFixedSize(self.width() + SCROLL_BAR, most)
 
-    # As QMessageBox's own, which would open one of Qt's.
+    # As QMessageBox's own, which would open one of Qt's. `sheet`: its look, where there is
+    # no window to have it from. A message without its colours is better than none.
     @classmethod
-    def _say(cls, icon, parent, title: str, text: str, buttons=QMessageBox.Ok):
+    def _say(cls, icon, parent, title: str, text: str, buttons=QMessageBox.Ok, sheet: str = ""):
         box = cls(icon, title, text, buttons, parent)
+        try:
+            box.setStyleSheet(sheet)
+        except Exception:                       # noqa: BLE001
+            log.exception("the message keeps Windows' colours")
         try:
             return QMessageBox.StandardButton(box.exec())
         finally:
@@ -173,9 +181,9 @@ class MessageBox(QMessageBox):
         return cls._say(QMessageBox.Information, parent, title, text)
 
     @classmethod
-    def warning(cls, parent, title: str, text: str):  # noqa: D102
-        return cls._say(QMessageBox.Warning, parent, title, text)
+    def warning(cls, parent, title: str, text: str, sheet: str = ""):  # noqa: D102
+        return cls._say(QMessageBox.Warning, parent, title, text, sheet=sheet)
 
     @classmethod
-    def critical(cls, parent, title: str, text: str):  # noqa: D102
-        return cls._say(QMessageBox.Critical, parent, title, text)
+    def critical(cls, parent, title: str, text: str, sheet: str = ""):  # noqa: D102
+        return cls._say(QMessageBox.Critical, parent, title, text, sheet=sheet)
