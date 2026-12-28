@@ -50,7 +50,7 @@ import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Pattern, Tuple, Union
 from urllib.parse import urljoin, urlparse
 
 from . import countries
@@ -85,18 +85,41 @@ Html = Union[str, bytes]
 
 _NUMBER = re.compile(r"(\d[\d\s.,]*)")
 _SPACED = re.compile(r"\d{1,3}(?:\s\d{3})+(?:[.,]\d+)?")        # 1 299,00
-_SPLIT = re.compile(r"\D*(\d{1,3}(?:[.,\s]\d{3})+|\d+)\s+(\d{2})\D*")
 
 
-def to_float(text: str) -> Optional[float]:
-    """Parse 1.299,00 / 1,299.00 / 1 299,00 / 1299 into a float.
+@lru_cache(maxsize=None)
+def _written(numbers: str) -> Tuple[Pattern, Pattern]:
+    """What fits a number format: a whole price, and one with its cents apart. Three
+    decimals never do: "21.119" is a price in thousands from the other format."""
+    thousands, point = map(re.escape, countries.NUMBERS[numbers])
+    whole = rf"(\d{{1,3}}(?:{thousands}\d{{3}})+|\d+)"
+    return (re.compile(rf"{whole}(?:{point}(\d{{1,2}}|\d{{4,}}))?"),
+            re.compile(rf"\D*{whole}\s+(\d{{2}})\D*"))
 
-    A space may only separate thousands: "80 00" (cents in an element of their
-    own) is refused rather than read as 8000."""
+
+def _digits(text: str) -> str:
+    return re.sub(r"\D", "", text)
+
+
+def to_float(text: str, limit: float, numbers: Optional[str] = None) -> Optional[float]:
+    """Parse a price: positive, and below `limit`, the currency's highest to believe.
+
+    `numbers` is how the shop writes one (countries.NUMBERS). What doesn't fit is
+    refused, never guessed at: "21.119" is 21,119 at one shop and nothing at another.
+
+    Without it, for a page of yours, 1.299,00 / 1,299.00 / 1 299,00 / 1299 are told
+    apart by their marks. A space may only separate thousands: "80 00" (cents in an
+    element of their own) is refused rather than read as 8000."""
     match = _NUMBER.search(text.replace("\xa0", " "))
     if not match:
         return None
     raw = match.group(1).strip(" \t\r\n.,")
+    if numbers:
+        match = _written(numbers)[0].fullmatch(raw)
+        if not match:
+            return None
+        value = float(f"{_digits(match.group(1))}.{match.group(2) or 0}")
+        return value if 0 < value < limit else None
     if re.search(r"\s", raw) and not _SPACED.fullmatch(raw):
         return None
     raw = re.sub(r"\s", "", raw)
@@ -110,17 +133,17 @@ def to_float(text: str) -> Optional[float]:
         value = float(raw)
     except ValueError:
         return None
-    return value if 0 < value < 100000 else None
+    return value if 0 < value < limit else None
 
 
-def split_price(text: str) -> Optional[float]:
+def split_price(text: str, limit: float, numbers: str) -> Optional[float]:
     """Parse "€ 80 00" or "€ 1,252 00": whole euros, then exactly two digits of
     cents. Anything else - no cents, a second price - is refused."""
-    match = _SPLIT.fullmatch(text.replace("\xa0", " "))
+    match = _written(numbers)[1].fullmatch(text.replace("\xa0", " "))
     if not match:
         return None
-    value = int(re.sub(r"\D", "", match.group(1))) + int(match.group(2)) / 100
-    return value if 0 < value < 100000 else None
+    value = int(_digits(match.group(1))) + int(match.group(2)) / 100
+    return value if 0 < value < limit else None
 
 
 # -- loading rules ---------------------------------------------------------
@@ -491,7 +514,7 @@ def _describe(spec: Dict) -> str:
     return text
 
 
-def _extract(root, spec: Dict, base: str) -> Tuple[Any, Optional[str], bool]:
+def _extract(root, spec: Dict, base: str, rules: Dict) -> Tuple[Any, Optional[str], bool]:
     """(value, reason it failed, whether any element matched)."""
     if spec.get("type") == "presence":
         for sel, value in spec["map"].items():
@@ -538,9 +561,10 @@ def _extract(root, spec: Dict, base: str) -> Tuple[Any, Optional[str], bool]:
         return None, "matched an empty value", True
     kind = spec.get("type", "text")
     if kind in ("price", "split_price"):
-        value = to_float(raw) if kind == "price" else split_price(raw)
+        numbers = spec.get("numbers") or rules["numbers"]
+        value = (to_float if kind == "price" else split_price)(raw, price_limit(rules), numbers)
         if value is None:
-            return None, f"no price in {_short(raw)!r}", True
+            return None, f"no price in {_short(raw)!r}, written like {numbers}", True
         return value, None, True
     if kind == "url":
         return urljoin(base, raw), None, True
@@ -552,8 +576,14 @@ def _extract(root, spec: Dict, base: str) -> Tuple[Any, Optional[str], bool]:
     return raw, None, True
 
 
-def _apply(root, fields: Dict[str, Dict], base: str, retailer: str, page: str,
+def price_limit(rules: Dict) -> float:
+    """A shop's price this high was misread."""
+    return countries.get(rules["country"]).currency.limit
+
+
+def _apply(root, fields: Dict[str, Dict], base: str, rules: Dict, page: str,
            item: str = "") -> Tuple[Dict[str, Any], List[ParseFailure]]:
+    retailer = rules["retailer"]
     values: Dict[str, Any] = {}
     failures: List[ParseFailure] = []
 
@@ -563,7 +593,7 @@ def _apply(root, fields: Dict[str, Dict], base: str, retailer: str, page: str,
         (log.error if severity == "fail" else log.warning)("parse failure: %s", failure)
 
     for name, spec in fields.items():
-        value, reason, matched = _extract(root, spec, base)
+        value, reason, matched = _extract(root, spec, base, rules)
         values[name] = value
         if value is not None:
             continue
@@ -607,11 +637,10 @@ def _soup(html: Html):
 
 def parse_product(html: Html, rules: Dict, page_url: str = "") -> ProductPage:
     """Read one product page. Check .ok before using .price."""
-    retailer = rules["retailer"]
     page = page_url or rules.get("base_url", "")
     values, failures = _apply(_soup(html), rules["product"]["fields"],
                               base=page or rules.get("base_url", ""),
-                              retailer=retailer, page=page)
+                              rules=rules, page=page)
     return ProductPage(
         page=page,
         name=values.get("name"),
@@ -649,10 +678,10 @@ def parse_listing(html: Html, rules: Dict, page_url: str = "") -> ListingPage:
     for number, node in enumerate(items, 1):
         label, ident = f"tile {number}", None
         if id_spec:
-            ident, _, _ = _extract(node, id_spec, base)
+            ident, _, _ = _extract(node, id_spec, base, rules)
             if ident:
                 label += f" (id {ident})"
-        values, failures = _apply(node, spec["fields"], base, retailer, page, item=label)
+        values, failures = _apply(node, spec["fields"], base, rules, page, item=label)
         result.failures.extend(failures)
         if any(f.severity == "fail" for f in failures):
             result.excluded += 1

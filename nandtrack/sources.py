@@ -59,7 +59,7 @@ import time
 from datetime import datetime, timezone
 from typing import Collection, Dict, List, Optional, Tuple
 
-from . import scrape
+from . import countries, scrape
 from .net import no_network
 from .paths import sources_path
 from .scrape import STOCK_FLAGS, to_float as _to_float
@@ -184,7 +184,11 @@ class HttpSource(PriceSource):
             if not match:
                 return None
             chunk = match.group(match.lastindex or 0)
-        return _to_float(chunk)
+        return _to_float(chunk, self._limit())
+
+    def _limit(self) -> float:
+        """A price this high was misread."""
+        return countries.get(countries.first()).currency.limit
 
     def _adapter_rules(self, adapter: str) -> Dict:
         if adapter not in self._rules:

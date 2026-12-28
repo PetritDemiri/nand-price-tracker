@@ -28,7 +28,8 @@ SKOPJE = "skopje"                       # the made-up shop
 def add_shop(folder: Path, key: str, name: str, country: str, currency: str, numbers: str,
              order: int = 50) -> None:
     """A shop like Foleja, elsewhere."""
-    rules = json.loads((SHIPPED / "foleja.json").read_text(encoding="utf-8"))
+    text = (SHIPPED / "foleja.json").read_text(encoding="utf-8")
+    rules = json.loads(text.replace("foleja\\\\.com", f"{key}\\\\.example"))
     rules.update(retailer=key, display_name=name, country=country, currency=currency,
                  numbers=numbers, order=order, domains=[f"{key}.example"],
                  base_url=f"https://www.{key}.example/")
@@ -138,6 +139,56 @@ class ShopCountryRulesTests(ElsewhereCase):
         self.assertEqual([rules[k] for k in ("country", "currency", "delay_seconds")],
                          ["XK", "EUR", 5])
         self.assertEqual(countries.of_shop("foleja"), "XK")
+
+
+class NumberTests(ElsewhereCase):
+    KOSOVO, SKOPJE = (100000, "1,234.56"), (6000000, "1.234,56")
+
+    def check(self, how, prices) -> None:
+        for text, value in prices.items():
+            self.assertEqual(scrape.to_float(text, *how), value, text)
+
+    def test_one_text_is_another_number_elsewhere(self) -> None:
+        self.check(self.SKOPJE, {"21.119 ден.": 21119.0, "21.119,50 ден": 21119.5,
+                                 "589.980 ден": 589980.0, "1.299.980": 1299980.0, "990": 990.0,
+                                 "20980,5": 20980.5, "21,119": None, "1,299.00": None,
+                                 "129980.0000": None, "21.11": None, "2.11.900": None})
+        self.check(self.KOSOVO, {"1,016.50 €": 1016.5, "10054.50": 10054.5, "1252": 1252.0,
+                                 "99,999.99 €": 99999.99, "21119.0000": 21119.0, "€ 80": 80.0,
+                                 "21.119": None, "1.299,00": None, "80,5": None, "1 299.00": None,
+                                 "1,29.00": None, "10,5000": None, "call us": None})
+
+    def test_the_limit_is_the_currencys(self) -> None:
+        self.check(self.KOSOVO, {"99,999.99": 99999.99, "100,000.00": None, "0.00": None})
+        self.check(self.SKOPJE, {"5.999.999": 5999999.0, "6.000.000": None})
+        self.assertEqual([scrape.price_limit(scrape.load_rules(s)) for s in ("foleja", SKOPJE)],
+                         [100000, 6000000])
+
+    def tile(self, price: str) -> str:
+        return ('<html><div class="card product-box"><span class="whole-original-price">'
+                f'<span class="currency-symbol"></span> {price}</span><a class="product-name" '
+                'href="https://www.skopje.example/KST-1/x">Memorie</a></div></html>')
+
+    def test_a_shops_pages_are_read_its_way(self) -> None:
+        page = scrape.parse_listing(self.tile("589.980 ден."), scrape.load_rules(SKOPJE))
+        self.assertEqual([t.price for t in page.tiles], [589980.0])
+
+    def test_what_does_not_fit_is_refused_aloud(self) -> None:
+        with self.assertLogs("nandtrack.scrape", "ERROR") as said:
+            page = scrape.parse_listing(self.tile("589,980 den"),
+                                        scrape.load_rules(SKOPJE))
+        self.assertEqual((page.tiles, page.excluded), ([], 1))
+        self.assertIn("written like 1.234,56", said.output[0])
+
+    def test_a_field_can_have_a_format_of_its_own(self) -> None:
+        """The price shown is 21.119; the one in the page's data 21119.00."""
+        rules = scrape.load_rules(SKOPJE)
+        self.assertEqual(scrape.parse_listing(self.tile("21119.00"), rules).excluded, 1)
+        rules["listing"]["fields"]["price"]["numbers"] = "1,234.56"
+        self.assertEqual(scrape.parse_listing(self.tile("21119.00"), rules).tiles[0].price, 21119)
+        rules["listing"]["fields"]["price"]["numbers"] = "whatever"
+        with self.assertRaisesRegex(scrape.RulesError, "numbers"):
+            scrape.validate(rules)
 
 
 if __name__ == "__main__":

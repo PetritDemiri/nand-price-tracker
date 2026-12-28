@@ -53,20 +53,23 @@ def read(*tiles: str) -> scrape.ListingPage:
 
 class PriceTests(unittest.TestCase):
     def test_split_prices(self) -> None:
-        for text, value in {"€ 80 00": 80.0, "€ 1,252 00": 1252.0, "€ 1.252 50": 1252.5,
-                            "€\xa01 252 99": 1252.99, "9 05": 9.05}.items():
-            self.assertEqual(scrape.split_price(text), value, text)
+        for text, value in {"€ 80 00": 80.0, "€ 1,252 00": 1252.0, "€\xa01,252 99": 1252.99,
+                            "9 05": 9.05}.items():
+            self.assertEqual(scrape.split_price(text, 100000, "1,234.56"), value, text)
+        self.assertEqual(scrape.split_price("€ 1.252 50", 100000, "1.234,56"), 1252.5)
 
     def test_a_price_not_split_as_expected_is_refused(self) -> None:
-        for text in ("€ 80", "€ 80.00", "€ 80 00 € 54 10", "€ 80 0", "€ 80 000", "€ 1,25 00", "€"):
-            self.assertIsNone(scrape.split_price(text), text)
+        for text in ("€ 80", "€ 80.00", "€ 80 00 € 54 10", "€ 80 0", "€ 80 000", "€ 1,25 00", "€",
+                     "€ 1.252 50", "€ 1 252 99", "€ 100,000 00", "€ 0 00"):
+            self.assertIsNone(scrape.split_price(text, 100000, "1,234.56"), text)
 
     def test_the_plain_price_type_never_reads_cents_as_hundreds(self) -> None:
         for text in ("€ 80 00", "80 00", "1,252 00", "1 252 00"):
-            self.assertIsNone(scrape.to_float(text), text)
+            self.assertIsNone(scrape.to_float(text, 100000), text)
+            self.assertIsNone(scrape.to_float(text, 100000, "1,234.56"), text)
         for text, value in {"1 299,00 €": 1299.0, "1\xa0299 €": 1299.0, "1.299,00": 1299.0,
                             "1,299.00": 1299.0, "249.50 €": 249.5, "80,- €": 80.0}.items():
-            self.assertEqual(scrape.to_float(text), value, text)
+            self.assertEqual(scrape.to_float(text, 100000), value, text)
 
     def test_a_mistyped_rule_excludes_the_tile_loudly(self) -> None:
         rules = copy.deepcopy(RULES)
