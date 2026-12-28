@@ -1,0 +1,149 @@
+{
+  "retailer": "anhoch",
+  "display_name": "Anhoch",
+  "crawls": "once a day every list (about 5 page loads, 15 seconds)",
+  "first_crawl": "about 5 page loads over 15 seconds",
+  "order": 3,
+  "country": "MK",
+  "currency": "MKD",
+  "numbers": "1.234,56",
+  "schema": 1,
+  "base_url": "https://www.anhoch.com/",
+  "headers": {"Accept": "application/json"},
+  "delay_seconds": [2.0, 3.0],
+
+  "_notes": [
+    "Extraction rules for anhoch.com (FleetCart), a shop in Skopje. Proven against 11 lists",
+    "saved 2026-12-28 (270 products). Change a rule as described in gjirafa50.json, with an",
+    "anhoch.json in %APPDATA%\\NANDTrack\\rules\\.",
+    "Its category pages load their products as data, from the address the feeds below give.",
+    "Without the header it answers with a page to look at instead.",
+    "Two number formats: 20.980,00 in what a visitor sees, 20980.0000 in the data. The price",
+    "is read from the data and must equal the one a visitor sees, or it is refused. So is one",
+    "in another currency.",
+    "selling_price is what a visitor pays: a special price if there is one. No product had one",
+    "on 2026-12-28, so the price before it is not read until one shows what it looks like.",
+    "Prices include VAT, says the shop's page.",
+    "There are no 'product' rules and no 'domains': its product pages are never read, as the",
+    "names say enough."
+  ],
+
+  "listing": {
+    "format": "json",
+    "item": "products.data",
+    "fields": {
+      "id": {
+        "select": "id",
+        "type": "text",
+        "missing": "fail",
+        "source": "the shop's own number; the address ends in its last four digits"
+      },
+      "name": {
+        "select": "name",
+        "type": "text",
+        "missing": "fail",
+        "source": "the product's name"
+      },
+      "url": {
+        "select": "slug",
+        "prefix": "/products/",
+        "regex": "^[^/]+$",
+        "type": "url",
+        "missing": "fail",
+        "source": "the end of the product's address"
+      },
+      "price": {
+        "select": "selling_price.amount",
+        "numbers": "1,234.56",
+        "type": "price",
+        "missing": "fail",
+        "check": {"equals": "shown", "on_fail": "fail"},
+        "source": "what a visitor pays, as a number"
+      },
+      "shown": {
+        "select": "selling_price.formatted",
+        "type": "price",
+        "missing": "fail",
+        "source": "the same as a visitor sees it"
+      },
+      "currency": {
+        "select": "selling_price.currency",
+        "type": "enum",
+        "map": {"MKD": "MKD"},
+        "missing": "fail",
+        "source": "a price in anything else is not one of this country's"
+      },
+      "stock": {
+        "select": "is_in_stock",
+        "type": "enum",
+        "map": {
+          "true": "in_stock",
+          "false": "out_of_stock"
+        },
+        "missing": "warn",
+        "source": "what the shop's page goes by; sold-out products stay in the lists"
+      }
+    }
+  },
+
+  "classify_extra": {
+    "_notes": [
+      "Added to classify.json for this shop only (2026-12-28). Its names lead with the type",
+      "in English: 'DIMM 16GB ...', 'SODIMM Notebook Memory ...', 'SSD M.2 ...'; graphics",
+      "cards with their maker: 'Gigabyte GeForce RTX ...'.",
+      "It names SATA for every SATA drive but Kingston's A400 and KC600."
+    ],
+    "categories": {
+      "ram": {
+        "says": ["^(c?u)?dimm\\b"]
+      },
+      "ram_sodimm": {
+        "says": ["^c?so[\\s-]?dimm\\b"]
+      },
+      "gpu": {
+        "says": ["^(asrock|asus|gainward|gigabyte|inno3d|msi|palit|pny|powercolor|sapphire|xfx|zotac)\\s+(geforce|radeon|arc)\\b"]
+      },
+      "nvme_ssd": {
+        "out_of_scope": {"an SSD cooler": "\\bssd\\s+cooler\\b"}
+      },
+      "sata_ssd": {
+        "out_of_scope": {"an SSD cooler": "\\bssd\\s+cooler\\b"}
+      }
+    },
+    "part_numbers": {
+      "known": [
+        {"brand": "Kingston", "number": "a400|kc600", "means": "SATA",
+         "because": "8 of 12 names of an A400 in the Kosovo shops say SATA, and 2 of 6 of a KC600; none says otherwise"}
+      ]
+    },
+    "ignore": {
+      "a measuring device": "\\bpower\\s+consu\\w*\\s+measuring\\b"
+    },
+    "brands": ["Netac"]
+  },
+
+  "discovery": {
+    "_notes": [
+      "Four lists, five pages of up to 50. Every crawl reads them all, so each counts",
+      "towards delisting, and delist_after 7 means gone for about a week, as at Foleja.",
+      "inStockOnly=2 is everything, 1 only what is in stock. SATA and NVMe drives share",
+      "one list."
+    ],
+    "page_param": "page",
+    "total_pages": "\"last_page\"\\s*:\\s*(\\d+)",
+    "max_pages": 20,
+    "feeds": [
+      {"name": "ram", "path": "products?categories%5B%5D=desktop-ram-memorii&sort=latest&perPage=50&inStockOnly=2"},
+      {"name": "laptop", "path": "products?categories%5B%5D=memorija-za-laptopi&sort=latest&perPage=50&inStockOnly=2"},
+      {"name": "gpu", "path": "products?categories%5B%5D=grafichki-karti&sort=latest&perPage=50&inStockOnly=2"},
+      {"name": "disk", "path": "products?categories%5B%5D=interni-ssd&sort=latest&perPage=50&inStockOnly=2"}
+    ],
+    "sane_share": 0.8,
+    "max_bad_tiles": 0.1,
+    "delist_after": 7,
+    "max_sold_out": 0.15,
+    "max_sold_out_category": 0.3,
+    "page_attempts": 3,
+    "abandon_after_hours": 6
+  }
+}

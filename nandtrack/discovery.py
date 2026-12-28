@@ -129,6 +129,7 @@ class Config:
     delay: Tuple[float, float]
     max_sold_out: Optional[float] = None             # None: absence says nothing of stock
     max_sold_out_category: float = 1.0
+    headers: Tuple[Tuple[str, str], ...] = ()        # sent with every request
 
     @property
     def passes(self) -> Dict[str, Tuple[str, ...]]:
@@ -185,6 +186,9 @@ def config(rules: Dict) -> Config:
         raise DiscoveryRulesError(f"discovery.total_pages: bad regex: {exc}") from None
     if d.get("total_pages_match", "first") not in ("first", "highest"):
         raise DiscoveryRulesError("discovery.total_pages_match: must be 'first' or 'highest'")
+    headers = rules.get("headers", {})
+    if not (isinstance(headers, dict) and all(isinstance(v, str) for v in headers.values())):
+        raise DiscoveryRulesError("headers: must be an object of name -> text")
     delay = rules.get("delay_seconds", 0)
     low, high = (delay if isinstance(delay, list) and len(delay) == 2 else (delay, delay))
     return Config(
@@ -206,6 +210,7 @@ def config(rules: Dict) -> Config:
         max_sold_out=(number("max_sold_out", 0.0, 1.0) if "max_sold_out" in d else None),
         max_sold_out_category=(number("max_sold_out_category", 0.0, 1.0)
                                if "max_sold_out_category" in d else 1.0),
+        headers=tuple(headers.items()),
     )
 
 
@@ -218,7 +223,7 @@ def page_url(cfg: Config, feed: Feed, page: int, in_stock: bool) -> str:
     if cfg.sort_param:
         params.append(cfg.sort_param)
     url = cfg.base_url.rstrip("/") + "/" + feed.path
-    return url + ("?" + urlencode(params) if params else "")
+    return url + (("&" if "?" in url else "?") + urlencode(params) if params else "")
 
 
 def read_total_pages(cfg: Config, html: bytes) -> Optional[int]:
@@ -264,10 +269,12 @@ class RunResult:
     report: Dict = field(default_factory=dict)
 
 
-def _default_get(timeout: float = 20.0) -> Callable[[str], bytes]:
+def _default_get(timeout: float = 20.0,
+                 headers: Sequence[Tuple[str, str]] = ()) -> Callable[[str], bytes]:
     import requests
     session = requests.Session()
     session.headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NANDTrack/1.0"
+    session.headers.update(headers)
 
     def get(url: str) -> bytes:
         response = session.get(url, timeout=timeout)
@@ -356,7 +363,7 @@ class Crawler:
         steps = self.steps(kind)
         deadline = self._clock() + budget_seconds if budget_seconds else None
         started = self._clock()
-        get = self._get or _default_get()
+        get = self._get or _default_get(headers=self.cfg.headers)
         stops = report.setdefault("stops", [])
         runs = report.get("runs")
         if report.get("requests"):                         # carried on, not new
@@ -901,7 +908,7 @@ def run_shops(db: Database, shops: Sequence[str], *, budget_seconds: Optional[fl
 
 
 # What a feed holds, in words, for progress lines; a feed not here shows its name.
-FEED_WORDS = {"ram": "memory", "gpu": "graphics cards", "disk": "drives"}
+FEED_WORDS = {"ram": "memory", "laptop": "laptop memory", "gpu": "graphics cards", "disk": "drives"}
 
 
 def progress(db: Database, crawler: "Crawler") -> str:

@@ -132,9 +132,9 @@ class CountryTests(ElsewhereCase):
 
     def test_a_shop_is_in_one(self) -> None:
         self.assertEqual({s.key: s.country for s in scrape.shops()},
-                         {"gjirafa50": "XK", "foleja": "XK", SKOPJE: "MK"})
+                         {"gjirafa50": "XK", "foleja": "XK", "anhoch": "MK", SKOPJE: "MK"})
         self.assertEqual([s.key for s in scrape.shops("XK")], ["gjirafa50", "foleja"])
-        self.assertEqual([s.key for s in scrape.shops("MK")], [SKOPJE])
+        self.assertEqual([s.key for s in scrape.shops("MK")], ["anhoch", SKOPJE])
         self.assertEqual([countries.of_shop(s) for s in (SKOPJE, "foleja", "gone", None, "")],
                          ["MK", "XK", None, None, None])
 
@@ -154,10 +154,11 @@ class CountryTests(ElsewhereCase):
 
 class ShopCountryRulesTests(ElsewhereCase):
     def test_every_shop_that_ships_says_it(self) -> None:
-        for shop in ("gjirafa50", "foleja"):
+        for shop, says in (("gjirafa50", ["XK", "EUR", "1,234.56"]),
+                           ("foleja", ["XK", "EUR", "1,234.56"]),
+                           ("anhoch", ["MK", "MKD", "1.234,56"])):
             rules = scrape.load_rules(shop)
-            self.assertEqual([rules[k] for k in ("country", "currency", "numbers")],
-                             ["XK", "EUR", "1,234.56"], shop)
+            self.assertEqual([rules[k] for k in ("country", "currency", "numbers")], says, shop)
 
     def test_a_currency_that_is_not_the_countrys_is_refused(self) -> None:
         self.edit(SKOPJE, currency="EUR")
@@ -729,7 +730,7 @@ class PagesTests(TwoCountries, WindowTest):
             self.assertEqual(self.settings.tracked_shops(), [SKOPJE])
             self.assertEqual(self.settings.shops_label(), "Skopje")
             self.settings.track(SKOPJE, False)
-            self.assertEqual(self.settings.shops_label(), "Bitola")     # the first there is
+            self.assertEqual(self.settings.shops_label(), "Anhoch")     # the first there is
 
 
 class OwnProductTests(ElsewhereDb):

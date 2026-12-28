@@ -97,7 +97,7 @@ class TileTests(unittest.TestCase):
 
 class RulesTests(unittest.TestCase):
     def test_the_shop_is_known_but_off(self) -> None:
-        self.assertEqual([s.name for s in scrape.shops()], ["Gjirafa50", "Foleja"])
+        self.assertEqual([s.name for s in scrape.shops("XK")], ["Gjirafa50", "Foleja"])
         self.assertEqual(Settings().tracked_shops(), [])
         self.assertEqual(Settings(discovery=True).tracked_shops(), ["gjirafa50"])
         self.assertEqual(scrape.adapter_for_url("https://www.foleja.com/YLL-1/x"), "foleja")

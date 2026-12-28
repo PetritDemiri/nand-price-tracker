@@ -496,6 +496,7 @@ nandtrack/
   scrape.py             rule-driven extraction: loads rules, logs every miss
   rules/gjirafa50.json  Gjirafa50 pages and listings (data, overridable)
   rules/foleja.json     Foleja's, with the few names only it uses
+  rules/anhoch.json     Anhoch's, whose lists come as data; not shown or offered yet
   rules/countries.json  the countries: currency, number format, highest price to believe
   rules/classify.json   what product names mean, the same for every shop (data, overridable)
   art/                  the arrows, the tick and the clear cross, per theme
@@ -573,6 +574,9 @@ figure, an index or a chart. The app shows Kosovo. Another country is data, not 
    "1.234,56"), and how many products the index needs in common to move.
 2. A rules file for each of its shops, saying `country`, `currency` and `numbers`. A price
    that doesn't fit the shop's numbers is refused and logged, never guessed at.
+
+The first shop elsewhere, Anhoch in Skopje, has its rules file. The app doesn't show it or
+offer it in Settings yet, and asks it for nothing.
 
 Prices are stored as the shop gave them, without a currency: it is the shop's, and so it can
 never be changed later. A shop's product is from its shop's country, and one you added

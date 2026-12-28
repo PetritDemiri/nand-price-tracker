@@ -495,7 +495,7 @@ class ShippedFileTests(unittest.TestCase):
         raw = json.loads(path.read_text(encoding="utf-8"))
         shipped = decisions.read(path)
         self.assertGreater(len(shipped), 500)
-        self.assertEqual(set(raw), {"about"} | {s.key for s in scrape.shops()})
+        self.assertEqual(set(raw), {"about"} | {s.key for s in scrape.shops(KOSOVO)})
         for shop, found in shipped.shops.items():
             for shop_id, d in found.items():
                 self.assertRegex(shop_id, r"^[\w.-]+$")

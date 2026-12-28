@@ -6,6 +6,10 @@ nandtrack/rules/ that ships inside the app; a file with the same name in
 by restyling a page can be fixed by editing a text file instead of waiting for a
 release.
 
+A shop's lists can also come as data: with "format": "json" in `listing`, `item` and
+`select` are paths into it ("products.data", "selling_price.amount"), true and false
+are the texts "true" and "false", and there are no attributes.
+
 A rules file has a "product" section (one product page -> one record) and a
 "listing" section (one category page -> one record per product tile). Each
 field rule says:
@@ -13,6 +17,7 @@ field rule says:
     select    CSS selector, or a list tried in order; omit it to read the
               element itself (listing tiles)
     attr      read this attribute instead of the element's text
+    prefix    url: put before what was read, as data may hold only the end of one
     regex     keep group 1 of this pattern (or the whole match without groups)
     type      text | price | split_price | url | enum | presence
               split_price: whole euros and cents in separate elements, so the
@@ -77,6 +82,7 @@ _TYPES = {"text", "price", "split_price", "url", "enum", "presence"}
 _MISSING = {"fail", "warn", "ok"}
 _CHECKS = {"equals", "greater_than"}
 _ON_FAIL = {"fail", "drop", "warn"}
+HTML, JSON = "html", "json"              # what a shop's lists come as
 
 Html = Union[str, bytes]
 
@@ -185,7 +191,7 @@ def _extend(base: Dict, extra: Dict) -> Dict:
     return out
 
 
-def _validate_fields(fields: Any, where: str, allow_self: bool) -> None:
+def _validate_fields(fields: Any, where: str, allow_self: bool, data: bool = False) -> None:
     if not isinstance(fields, dict) or not fields:
         raise RulesError(f"{where}: 'fields' must be a non-empty object")
     for name, spec in fields.items():
@@ -202,6 +208,12 @@ def _validate_fields(fields: Any, where: str, allow_self: bool) -> None:
             raise RulesError(f"{at}: 'select' must be a selector or a list of them")
         if spec.get("type", "text") not in _TYPES:
             raise RulesError(f"{at}: unknown type {spec.get('type')!r}")
+        if data and (select is None or "attr" in spec or spec.get("type") == "presence"):
+            raise RulesError(f"{at}: data has no elements, so it needs a 'select' and takes "
+                             "no 'attr' and no presence")
+        if "prefix" in spec and not (spec.get("type") == "url"
+                                     and isinstance(spec["prefix"], str)):
+            raise RulesError(f"{at}: 'prefix' is a text, and only for a url")
         if spec.get("type") == "enum" and not isinstance(spec.get("map"), dict):
             raise RulesError(f"{at}: an enum needs a 'map'")
         if spec.get("type") == "presence":
@@ -265,7 +277,10 @@ def validate(rules: Dict) -> None:
     if "listing" in rules:
         if not isinstance(rules["listing"].get("item"), str):
             raise RulesError("listing: 'item' must be a selector")
-        _validate_fields(rules["listing"].get("fields"), "listing", allow_self=True)
+        if rules["listing"].get("format", HTML) not in (HTML, JSON):
+            raise RulesError(f"listing: 'format' must be {HTML} or {JSON}")
+        _validate_fields(rules["listing"].get("fields"), "listing", allow_self=True,
+                         data=rules["listing"].get("format") == JSON)
     if "classify" in rules:
         from . import classify                    # pure; imports nothing of ours
         from .catalog import CATEGORIES
@@ -514,16 +529,24 @@ def _describe(spec: Dict) -> str:
     return text
 
 
-def _extract(root, spec: Dict, base: str, rules: Dict) -> Tuple[Any, Optional[str], bool]:
-    """(value, reason it failed, whether any element matched)."""
-    if spec.get("type") == "presence":
-        for sel, value in spec["map"].items():
-            try:
-                if root.select_one(sel) is not None:
-                    return value, None, True
-            except Exception as exc:                     # noqa: BLE001  (bad selector)
-                return None, f"selector {sel!r} is invalid: {exc}", False
-        return None, "matched nothing", False
+def _at(data: Any, path: str) -> Any:
+    """What stands at "selling_price.amount" in some data; None for nothing."""
+    for key in path.split("."):
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
+
+
+def _find(root, spec: Dict) -> Tuple[Optional[str], Optional[str], bool]:
+    """(text, reason there is none, whether anything matched)."""
+    if isinstance(root, dict):                           # an entry of a list that is data
+        found = next((v for v in (_at(root, s) for s in _selectors(spec)) if v is not None), None)
+        if found is None:
+            return None, "matched nothing", False
+        if isinstance(found, bool):
+            return str(found).lower(), None, True
+        if not isinstance(found, (str, int, float)):
+            return None, f"matched {_short(repr(found))}, not one value", True
+        return str(found).strip(), None, True
 
     node = root
     sels = _selectors(spec)
@@ -548,7 +571,23 @@ def _extract(root, spec: Dict, base: str, rules: Dict) -> Tuple[Any, Optional[st
             raw = " ".join(raw)
     else:
         raw = node.get_text(" ", strip=True)
-    raw = raw.strip()
+    return raw.strip(), None, True
+
+
+def _extract(root, spec: Dict, base: str, rules: Dict) -> Tuple[Any, Optional[str], bool]:
+    """(value, reason it failed, whether any element matched)."""
+    if spec.get("type") == "presence":
+        for sel, value in spec["map"].items():
+            try:
+                if root.select_one(sel) is not None:
+                    return value, None, True
+            except Exception as exc:                     # noqa: BLE001  (bad selector)
+                return None, f"selector {sel!r} is invalid: {exc}", False
+        return None, "matched nothing", False
+
+    raw, reason, matched = _find(root, spec)
+    if raw is None:
+        return None, reason, matched
 
     pattern = spec.get("regex")
     if pattern:
@@ -567,7 +606,7 @@ def _extract(root, spec: Dict, base: str, rules: Dict) -> Tuple[Any, Optional[st
             return None, f"no price in {_short(raw)!r}, written like {numbers}", True
         return value, None, True
     if kind == "url":
-        return urljoin(base, raw), None, True
+        return urljoin(base, spec.get("prefix", "") + raw), None, True
     if kind == "enum":
         mapped = spec["map"].get(raw)
         if mapped is None:
@@ -654,6 +693,19 @@ def parse_product(html: Html, rules: Dict, page_url: str = "") -> ProductPage:
     )
 
 
+def _items(html: Html, spec: Dict) -> Tuple[List, str]:
+    """(every product on a page, why there is none)."""
+    if spec.get("format") != JSON:
+        return _soup(html).select(spec["item"]), "matched no product tiles"
+    try:
+        found = _at(json.loads(html), spec["item"])
+    except ValueError as exc:                            # a page to look at, or half of it
+        return [], f"the list is not the data it should be: {exc}"
+    if not isinstance(found, list) or not all(isinstance(entry, dict) for entry in found):
+        return [], "matched no list of products"
+    return found, "matched no product tiles"
+
+
 def parse_listing(html: Html, rules: Dict, page_url: str = "") -> ListingPage:
     """Read every product tile on a category page.
 
@@ -666,10 +718,9 @@ def parse_listing(html: Html, rules: Dict, page_url: str = "") -> ListingPage:
     spec = rules["listing"]
     result = ListingPage(page=page)
 
-    items = _soup(html).select(spec["item"])
+    items, reason = _items(html, spec)
     if not items:
-        failure = ParseFailure(retailer, page, "item", spec["item"],
-                               "matched no product tiles", "fail")
+        failure = ParseFailure(retailer, page, "item", spec["item"], reason, "fail")
         result.failures.append(failure)
         log.error("parse failure: %s", failure)
         return result
