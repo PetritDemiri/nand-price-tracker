@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
+from . import countries
 from .paths import db_path, is_shut
 
 log = logging.getLogger("nandtrack.db")
@@ -30,6 +31,7 @@ SPLIT_BACKUP_SUFFIX = ".pre-split.bak"
 # once (after a backup) to this layout, and the shipped products are retired.
 DISCOVERY_BACKUP_SUFFIX = ".pre-discovery.bak"
 DECISIONS_BACKUP_SUFFIX = ".pre-decisions.bak"      # before shipped ones first moved anything
+COUNTRIES_BACKUP_SUFFIX = ".pre-countries.bak"      # before products had a country
 RETIRED_META_KEY = "builtins_retired"
 
 # Product status: `listed` - a shop lists it (or a product you added yourself);
@@ -69,7 +71,8 @@ CREATE TABLE IF NOT EXISTS {name} (
     baseline      REAL,                 -- retired products only; unused since v1.3
     surge_scale   REAL,
     watched       INTEGER NOT NULL DEFAULT 0,
-    active        INTEGER NOT NULL DEFAULT 1,
+    active        INTEGER NOT NULL DEFAULT 1,       -- 0: no. Yes is 1, and 2 for one from
+                                        -- another country than the first: countries.mark
     custom        INTEGER NOT NULL DEFAULT 0,
     shop          TEXT,                 -- the shop that lists it, e.g. gjirafa50
     shop_id       TEXT,                 -- that shop's own product id
@@ -84,6 +87,8 @@ CREATE TABLE IF NOT EXISTS {name} (
                                         -- waiting: sent to review, only you decide
     decided_by    TEXT,                 -- NULL: you | shipped: it came with the app
     decided_name  TEXT,                 -- the product's name when it was decided on
+    country       TEXT,                 -- of one you added yourself; the others are from
+                                        -- their shop's (countries.of_product)
     UNIQUE (shop, shop_id)
 );
 """
@@ -166,7 +171,8 @@ CREATE TABLE IF NOT EXISTS crawls (
     stamp     TEXT NOT NULL,            -- ISO-8601 UTC; the ts of its prices
     finished  TEXT,
     state     TEXT NOT NULL DEFAULT 'running',   -- running | done | abandoned
-    complete  INTEGER NOT NULL DEFAULT 0,        -- every feed read in full, and sane
+    complete  INTEGER NOT NULL DEFAULT 0,        -- every feed read in full, and sane:
+                                        -- not 0, but 1 or 2, as in products.active
     cursor    TEXT,                     -- JSON: where a running crawl resumes
     report    TEXT                      -- JSON: per feed and pass, what was found
 );
@@ -339,6 +345,8 @@ class Database:
             self.conn.executescript(SCHEMA)
             self._migrate()
             self.conn.commit()
+            self._has_country = "country" in {
+                r["name"] for r in self.conn.execute("PRAGMA table_info(products)")}
             self._derive()
 
     def _migrate(self) -> None:
@@ -372,6 +380,29 @@ class Database:
                 self.conn.execute("UPDATE products SET decided_name = name "
                                   "WHERE reviewed IN ('assigned', 'ignored')")
             self._drop_columns(columns)
+            if "country" not in columns:
+                self._add_country()
+
+    def _add_country(self) -> None:
+        """One-off: products can be from more than one country. Those you added yourself
+        so far are from the first; prices stay as they are. Backs up first; if that
+        fails nothing changes, the app does without the column, and the next start
+        tries again."""
+        if not self._backup_once(COUNTRIES_BACKUP_SUFFIX, "giving products a country"):
+            return
+        conn = self.conn
+        conn.commit()
+        try:
+            conn.execute("BEGIN IMMEDIATE")          # the column and what is in it, or neither
+            conn.execute("ALTER TABLE products ADD COLUMN country TEXT")
+            conn.execute("UPDATE products SET country=? WHERE custom=1", (countries.first(),))
+            conn.commit()
+        except sqlite3.Error as exc:
+            conn.rollback()
+            log.error("could not give products a country (%s); left as it was", exc)
+            return
+        log.info("products can have a country now; backup at %s%s",
+                 self.path, COUNTRIES_BACKUP_SUFFIX)
 
     def _derive(self) -> None:
         """Build the derived tables, unless they are here as defined above with
@@ -533,7 +564,8 @@ class Database:
             self._local.conn = None
 
     def tally(self) -> dict:
-        """How much of what only you have is in here, for the question before it goes."""
+        """How much of what only you have is in here, for the question before it goes:
+        from every country, shown or not, as all of it goes."""
         def one(sql: str):
             return self.conn.execute(sql).fetchone()[0]
         return {
@@ -542,13 +574,14 @@ class Database:
             "products": one("SELECT COUNT(*) FROM products"),
             "priced": one("SELECT COUNT(*) FROM price_summary"),
             "crawls": one("SELECT COUNT(*) FROM crawls WHERE state='done'"),
-            "watched": len(self.products(watched_only=True)),       # as the watchlist has it
-            "alerts": len(self.alerts(enabled_only=False)),         # as Settings lists them
+            "watched": one("SELECT COUNT(*) FROM products WHERE active != 0 AND watched = 1 "
+                           "AND category != 'unclassified'"),       # as watchlists have it
+            "alerts": one("SELECT COUNT(*) FROM alerts"),
             "reviewed": one("SELECT COUNT(*) FROM products "
                             "WHERE reviewed IN ('assigned', 'ignored') "
                             "AND decided_by IS NOT 'shipped' "
                             f"AND COALESCE(review_reason, '') NOT LIKE '{BY_RULE}%'"),
-            "added": one("SELECT COUNT(*) FROM products WHERE custom=1 AND active=1"),
+            "added": one("SELECT COUNT(*) FROM products WHERE custom=1 AND active != 0"),
         }
 
     # -- meta -------------------------------------------------------------
@@ -567,18 +600,24 @@ class Database:
 
     # -- products ---------------------------------------------------------
     def upsert_product(self, p: dict) -> int:
-        """Insert a product, or refresh its descriptive fields if the SKU exists."""
+        """Insert a product, or refresh its descriptive fields if the SKU exists. One from
+        elsewhere than the first country says so in `country`."""
         p = dict(p)
+        p["country"] = p.get("country") or countries.first()
+        p["active"] = countries.mark(countries.get(p["country"]).code)
+        if not self._has_country and p["active"] != 1:
+            raise ValueError("this database can't hold another country's products yet")
+        country, its = (", country", ", :country") if self._has_country else ("", "")
         p.setdefault("custom", 0)
         p.setdefault("baseline", None)
         p.setdefault("surge_scale", None)
         with self._write_lock:
             cur = self.conn.execute(
-                """INSERT INTO products
+                f"""INSERT INTO products
                    (sku,name,category,brand,capacity_gb,form_factor,interface,baseline,
-                    surge_scale,custom)
+                    surge_scale,custom,active{country})
                    VALUES(:sku,:name,:category,:brand,:capacity_gb,:form_factor,:interface,
-                          :baseline,:surge_scale,:custom)
+                          :baseline,:surge_scale,:custom,:active{its})
                    ON CONFLICT(sku) DO UPDATE SET
                        name=excluded.name, category=excluded.category, brand=excluded.brand,
                        capacity_gb=excluded.capacity_gb, form_factor=excluded.form_factor,
@@ -607,7 +646,7 @@ class Database:
         sql = ((f"SELECT {FIGURE_COLUMNS} FROM products "
                 "LEFT JOIN price_summary ON product_id = id" if with_prices
                 else "SELECT * FROM products")
-               + " WHERE active=1 AND category != 'unclassified'")
+               + " WHERE active != 0 AND category != 'unclassified'")
         if not (include_delisted or watched_only):
             sql += " AND status != 'delisted'"
         args: list = []
@@ -626,7 +665,7 @@ class Database:
         sql = """
             SELECT p.*, s.last_price AS price
             FROM products p LEFT JOIN price_summary s ON s.product_id = p.id
-            WHERE p.active = 1 AND p.category = 'unclassified' AND p.status = 'listed'
+            WHERE p.active != 0 AND p.category = 'unclassified' AND p.status = 'listed'
               AND """ + ("p.reviewed = 'ignored'" if ignored
                          else "(p.reviewed IS NULL OR p.reviewed = 'waiting')") + """
             ORDER BY p.review_reason, p.name
@@ -635,7 +674,7 @@ class Database:
 
     def review_count(self) -> int:
         return int(self.conn.execute(
-            "SELECT COUNT(*) c FROM products WHERE active=1 AND category='unclassified' "
+            "SELECT COUNT(*) c FROM products WHERE active != 0 AND category='unclassified' "
             "AND status='listed' AND (reviewed IS NULL OR reviewed='waiting')").fetchone()["c"])
 
     def assign_category(self, product_id: int, category: str, attrs: dict) -> None:
@@ -766,11 +805,12 @@ class Database:
                 """INSERT INTO products
                    (sku, name, category, brand, capacity_gb, form_factor, interface,
                     shop, shop_id, url, status, first_seen, last_seen, review_reason,
-                    reviewed, decided_by, decided_name)
+                    reviewed, decided_by, decided_name, active)
                    VALUES(:sku, :name, :category, :brand, :capacity_gb, :form_factor,
                           :interface, :shop, :shop_id, :url, 'listed', :seen, :seen,
-                          :review_reason, :reviewed, :decided_by, :decided_name)""",
-                {"reviewed": None, "decided_by": None, "decided_name": None, **p})
+                          :review_reason, :reviewed, :decided_by, :decided_name, :active)""",
+                {"reviewed": None, "decided_by": None, "decided_name": None, **p,
+                 "active": countries.mark(countries.of_shop(p["shop"]))})
             self.conn.commit()
         return int(cur.lastrowid)
 
@@ -932,9 +972,11 @@ class Database:
 
     def _close_crawl(self, crawl_id: int, state: str, complete: bool, finished: str,
                      report: str) -> None:
+        shop = self.conn.execute("SELECT shop FROM crawls WHERE id=?", (crawl_id,)).fetchone()
+        yes = countries.mark(countries.of_shop(shop["shop"])) if shop else 1
         self.conn.execute(
             "UPDATE crawls SET state=?, complete=?, finished=?, report=?, cursor=NULL "
-            "WHERE id=?", (state, 1 if complete else 0, finished, report, crawl_id))
+            "WHERE id=?", (state, yes if complete else 0, finished, report, crawl_id))
 
     def end_full_crawl(self, crawl_id: int, shop: str, stamp: str, delist_after: int,
                        complete: bool, finished: str, report: dict,
@@ -1124,7 +1166,7 @@ class Database:
     def complete_crawls(self) -> List[Tuple[str, str]]:
         """(shop, stamp) of every finished, complete crawl, oldest first."""
         return [(r["shop"], r["stamp"]) for r in self.conn.execute(
-            "SELECT shop, stamp FROM crawls WHERE state='done' AND complete=1 "
+            "SELECT shop, stamp FROM crawls WHERE state='done' AND complete != 0 "
             "ORDER BY stamp")]
 
     def crawl_prices(self, shop: str, stamp: str, categories: Sequence[str]) -> dict:

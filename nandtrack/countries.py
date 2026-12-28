@@ -138,7 +138,8 @@ def of_shop(shop: Optional[str]) -> Optional[str]:
 def of_product(row) -> Optional[str]:
     """The country a product is from, by its row (shop, country, active). None if
     that can't be told: it is from elsewhere, and its shop isn't known any more."""
-    return (of_shop(row["shop"]) or row["country"]
+    own = row["country"] if "country" in row.keys() else None       # see Database._add_country
+    return (of_shop(row["shop"]) or own
             or (None if row["active"] == ELSEWHERE else first()))
 
 

@@ -88,6 +88,7 @@ class OwnFilesTests(WipeTest):
         db = self.database()
         self.assertTrue(db._backup_once(wipe.SPLIT_BACKUP_SUFFIX, "a test"))
         self.assertTrue(db._backup_once(wipe.DISCOVERY_BACKUP_SUFFIX, "a test"))
+        self.assertTrue(db._backup_once(wipe.COUNTRIES_BACKUP_SUFFIX, "a test"))
         recheck.backup(db)
         Settings().save()
         write_rule("my-ram", "https://shop.example/x", "span.price")
@@ -107,13 +108,13 @@ class OwnFilesTests(WipeTest):
         made = self.names()
         self.assertGreaterEqual(made, {
             "prices.db", "prices.db-wal", "prices.db-shm", "prices.db.pre-split.bak",
-            "prices.db.pre-discovery.bak", "settings.json", "sources.json", "nandtrack.lock",
-            "nandtrack.log", "nandtrack.log.3", "rules/classify.json", "rules/foleja.json"})
+            "prices.db.pre-discovery.bak", "prices.db.pre-countries.bak", "settings.json",
+            "sources.json", "nandtrack.lock", "nandtrack.log", "nandtrack.log.3", "rules/classify.json", "rules/foleja.json"})
         found = wipe.look(self.folder)
         self.assertEqual(found.left, [])
         self.assertEqual({str(p.relative_to(self.folder)).replace("\\", "/")
                           for p, _ in found.own}, made - {"rules"})
-        self.assertEqual((found.count(wipe.BACKUP), found.count(wipe.DATABASE)), (3, 1))
+        self.assertEqual((found.count(wipe.BACKUP), found.count(wipe.DATABASE)), (4, 1))
         db.close()
         one.release()
         logsetup.stop_logging_to_file()

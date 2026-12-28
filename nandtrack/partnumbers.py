@@ -109,7 +109,7 @@ def of(db: Union[Database, sqlite3.Connection], classifier: classify.Classifier)
     conn = db if isinstance(db, sqlite3.Connection) else db.conn
     for pid, name, category, reviewed, reason in conn.execute(
             "SELECT id, name, category, reviewed, review_reason FROM products "
-            "WHERE active = 1 AND NOT custom").fetchall():
+            "WHERE active != 0 AND NOT custom").fetchall():
         # Waiting because it was sent to review is no decision.
         by_hand = reviewed in (ASSIGNED, IGNORED) and not (reason or "").startswith(BY_RULE)
         decided = (IGNORED if reviewed == IGNORED else category) if by_hand else None

@@ -293,7 +293,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         after, renamed, kept = collect(conn, before)
         waiting = conn.execute(
-            "SELECT COUNT(*) FROM products WHERE active=1 AND category='unclassified' AND "
+            "SELECT COUNT(*) FROM products WHERE active != 0 AND category='unclassified' AND "
             "status='listed' AND (reviewed IS NULL OR reviewed='waiting')").fetchone()[0]
     finally:
         conn.close()
