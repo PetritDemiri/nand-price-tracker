@@ -83,6 +83,7 @@
       "out_of_scope": {"an external drive or enclosure": "\\b(external|portable|usb|enclosure|box)\\b|i\\s+jasht[eë]m",
                        "a SAS, SCSI or IDE drive": "\\b(sas|scsi|u320|pata|ide)\\b|\\b(12|22[.,]5|24)\\s?g(b|bit)?(/s|ps)\\b",
                        "a drive caddy": "\\bcaddy\\b",
+                       "an SSD adapter": "\\badapter\\s+(card|cards|board)\\b|\\bssd\\s+adapt[eo]r\\b|\\bto\\s+m\\.?\\s?2\\b.*\\badapt[eo]r\\b",
                        "a datacentre drive": "\\bultrastar\\b|\\bdc\\s+sn\\d{3}\\b|\\b(exos|nytro)\\b|\\bkioxia\\b.*\\bc[dm]\\d{1,2}p?\\b|\\bkc[dm]\\d\\w{6,}|\\bmicron\\s+(5[1-4]\\d0|65[05]0|7[3-6][05]0|9[2-5][05]0)\\b|\\bsolidigm\\b(?!.*\\bp4[14]\\b)|\\bd[357]-[ps]\\d{4}\\b|\\bs4[56][12]0\\b|\\bpm(8[689]3|897|9[68]3|9a3|9d3)a?\\b|\\bpm1[67]\\d{2}[a-z]?\\b|\\bsm8[468]3a?\\b|\\bmz(7l3|ql2|1l2|wl[jor])\\w+|\\bdc\\d{3,4}[a-z]{0,2}\\b|\\bhpe\\b|\\bhewlett\\s+packard\\s+enterprise\\b|\\bdell\\b.*\\b(345-[a-z]{4}|poweredge)\\b|\\bthinksystem\\b|\\blenovo\\b.*\\b4xb7\\w+|\\bfujitsu\\b.*\\bpy-\\w+|\\bprimergy\\b|\\bsupermicro\\b|\\bhot[\\s-]?(plug|swap)\\b|\\b(read\\s+intensive|mixed\\s+use)\\b|^(?!.*\\b(nas|wd\\s+red|ironwolf|sn700|sa500)\\b).*\\bserver\\w*"}
     },
     "sata_ssd": {
@@ -94,6 +95,7 @@
       "out_of_scope": {"an external drive or enclosure": "\\b(external|portable|usb|enclosure|box)\\b|i\\s+jasht[eë]m",
                        "a SAS, SCSI or IDE drive": "\\b(sas|scsi|u320|pata|ide)\\b|\\b(12|22[.,]5|24)\\s?g(b|bit)?(/s|ps)\\b",
                        "a drive caddy": "\\bcaddy\\b",
+                       "an SSD adapter": "\\badapter\\s+(card|cards|board)\\b|\\bssd\\s+adapt[eo]r\\b|\\bto\\s+m\\.?\\s?2\\b.*\\badapt[eo]r\\b",
                        "a datacentre drive": "\\bultrastar\\b|\\bdc\\s+sn\\d{3}\\b|\\b(exos|nytro)\\b|\\bkioxia\\b.*\\bc[dm]\\d{1,2}p?\\b|\\bkc[dm]\\d\\w{6,}|\\bmicron\\s+(5[1-4]\\d0|65[05]0|7[3-6][05]0|9[2-5][05]0)\\b|\\bsolidigm\\b(?!.*\\bp4[14]\\b)|\\bd[357]-[ps]\\d{4}\\b|\\bs4[56][12]0\\b|\\bpm(8[689]3|897|9[68]3|9a3|9d3)a?\\b|\\bpm1[67]\\d{2}[a-z]?\\b|\\bsm8[468]3a?\\b|\\bmz(7l3|ql2|1l2|wl[jor])\\w+|\\bdc\\d{3,4}[a-z]{0,2}\\b|\\bhpe\\b|\\bhewlett\\s+packard\\s+enterprise\\b|\\bdell\\b.*\\b(345-[a-z]{4}|poweredge)\\b|\\bthinksystem\\b|\\blenovo\\b.*\\b4xb7\\w+|\\bfujitsu\\b.*\\bpy-\\w+|\\bprimergy\\b|\\bsupermicro\\b|\\bhot[\\s-]?(plug|swap)\\b|\\b(read\\s+intensive|mixed\\s+use)\\b|^(?!.*\\b(nas|wd\\s+red|ironwolf|sn700|sa500)\\b).*\\bserver\\w*"}
     }
   },

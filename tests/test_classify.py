@@ -68,12 +68,14 @@ PLACED = {
         "Kartelë grafike PowerColor R9700S AI PRO 32GB GDDR6, pasive",
     ],
     "nvme_ssd": [
+        "SSD Samsung 990 PRO 1TB me Heatsink - M.2 NVMe PCIe 4.0, deri 7450 MB/s, i përshtatshëm për PS5",
         "SSD Samsung 9100 PRO, 1TB, PCIe 5.0 NVMe M.2",
         "Disk Silicon Power P34A60 M.2, 512GB, PCI Express SLC NVMe",
         "Disk SSD HYNIX PC801, 512GB, PCIe 4.0",
         "Dysk SSD SanDisk Green SN3000 500GB M.2 2280 PCI-E x4 Gen4 NVMe (WDS500G4G0E)",
     ],
     "sata_ssd": [
+        "SSD Crucial MX500 500GB SATA 2.5\", 7mm (with 9.5mm adapter)",
         "Disk SSD Samsung 870 EVO 1TB, 2.5\", SATA 6 Gbps",
         # "Serial ATA" is SATA; TLC names flash, which a hard drive never has.
         "SSD SanDisk SDSS51100TAB-000G0, 1TB, 2.5\", Serial ATA III, 3D TLC NAND",
@@ -121,6 +123,11 @@ NOT_PLACED = {
     "Modul i memories Intel VROC": (IGNORED, "RAID key"),
     "Modul i memories SFP HP": (IGNORED, "RAID key"),
     "Caddy HDD SSD për laptop CoreParts KIT147, aksesor laptopi, i zi": (IGNORED, "caddy"),
+    # A card that takes an SSD is none, though its name has all a SATA SSD needs. An SSD that
+    # comes with an adapter, or suits something, is still one: see PLACED.
+    "Sata to M.2 SSD Adapter Card Gembird": (IGNORED, "an SSD adapter"),
+    "Adapter Card PCIe NVMe SSD Axagon PCEM2-N": (IGNORED, "adapter"),
+    "NVMe SSD adapter M.2 PCIe x4": (IGNORED, "an SSD adapter"),
     # Server drives and SSDs: interfaces the app doesn't track.
     "Disk i brendshëm HPE 600GB SAS, 15K rpm, SFF": (IGNORED, "hard drive"),
     "Disk i brendshëm HPE 518022-002, 146GB, 2.5\", SAS": (IGNORED, "SAS"),
