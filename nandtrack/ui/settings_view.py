@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QFormLayout, QFrame,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QHeaderView)
 
-from .. import discovery, marketdata, scrape
+from .. import countries, discovery, marketdata, scrape
 from ..config import CURRENCIES, FIRST_SHOP, INDEX_URL, is_web_address
 from ..paths import data_dir, sources_path
 from ..sources import HttpSource
@@ -199,7 +199,7 @@ class SettingsView(QWidget):
 
         self.shop_boxes: Dict[str, TickBox] = {}
         self.shop_status: Dict[str, QLabel] = {}
-        for shop in scrape.shops():
+        for shop in scrape.shops(*countries.shown()):
             tick = TickBox(f"Track what {shop.name} sells")
             tick.setChecked(self.settings.tracks(shop.key))
             tick.toggled.connect(self._save)
@@ -488,7 +488,8 @@ class SettingsView(QWidget):
         self._refresh_source_status()
 
     def refresh_alerts(self) -> None:
-        rules = self.db.alerts(enabled_only=False)
+        rules = [rule for country in countries.shown()
+                 for rule in self.db.alerts(country, enabled_only=False)]
         self.alerts_table.setRowCount(len(rules))
         for r, rule in enumerate(rules):
             self.alerts_table.setItem(r, 0, QTableWidgetItem(rule["name"]))

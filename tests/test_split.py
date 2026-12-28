@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import market, sources  # noqa: E402
 from nandtrack.db import Database  # noqa: E402
@@ -32,7 +32,7 @@ class NothingWritesTheModelTests(TempDb):
     def test_a_fresh_database_ships_no_products_and_no_prices(self) -> None:
         self.assertEqual(self.db.product_count(), 0)        # products are discovered
         self.assertEqual(price_rows(self.db), 0)
-        self.assertIsNone(self.db.last_ts())                # nothing observed yet
+        self.assertIsNone(self.db.last_ts(KOSOVO))                # nothing observed yet
 
     def test_there_is_no_fallback_source(self) -> None:
         self.assertEqual(sources.build_sources(False), [])

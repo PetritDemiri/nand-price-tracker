@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import analytics, sources  # noqa: E402
 from nandtrack.db import Database  # noqa: E402
@@ -244,7 +244,7 @@ class CheapestAvailableTests(TempDb):
         ])
 
     def test_out_of_stock_never_wins_but_unknown_stock_can(self) -> None:
-        stats = analytics.product_stats(self.db)
+        stats = analytics.product_stats(self.db, KOSOVO)
         by_id = {s.id: s for s in stats}
         self.assertIs(by_id[self.cheap_out].in_stock, False)
         self.assertIsNone(by_id[self.mid_unknown].in_stock)
@@ -253,7 +253,7 @@ class CheapestAvailableTests(TempDb):
         self.assertEqual(analytics.cheapest_available(stats).id, self.mid_unknown)
 
     def test_category_card(self) -> None:
-        card = next(c for c in analytics.category_stats(self.db) if c.key == "nvme_ssd")
+        card = next(c for c in analytics.category_stats(self.db, KOSOVO) if c.key == "nvme_ssd")
         self.assertEqual((card.lowest, card.lowest_name), (70.0, "MID-UNKNOWN"))
         self.assertEqual((card.listed, card.priced, card.in_stock), (4, 3, 1))
 
@@ -262,12 +262,12 @@ class CheapestAvailableTests(TempDb):
             (self.mid_unknown, "2026-12-15T01:00:00+00:00", 70.0, "shop", False),
             (self.dear_in, "2026-12-15T01:00:00+00:00", 90.0, "shop", False),
         ])
-        self.assertIsNone(analytics.cheapest_available(analytics.product_stats(self.db)))
-        card = next(c for c in analytics.category_stats(self.db) if c.key == "nvme_ssd")
+        self.assertIsNone(analytics.cheapest_available(analytics.product_stats(self.db, KOSOVO)))
+        card = next(c for c in analytics.category_stats(self.db, KOSOVO) if c.key == "nvme_ssd")
         self.assertEqual((card.lowest, card.lowest_name, card.in_stock), (None, "", 0))
 
     def test_category_with_no_real_prices(self) -> None:
-        card = next(c for c in analytics.category_stats(self.db) if c.key == "ram")
+        card = next(c for c in analytics.category_stats(self.db, KOSOVO) if c.key == "ram")
         self.assertEqual((card.listed, card.priced, card.lowest), (0, 0, None))
 
 

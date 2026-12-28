@@ -10,7 +10,7 @@ import copy
 import unittest
 from datetime import timedelta
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import classify, partnumbers, recheck, review, scrape  # noqa: E402
 from nandtrack.catalog import CATEGORIES  # noqa: E402
@@ -179,9 +179,9 @@ class SentToReviewTests(CrawlTest):
             self.assertEqual(self.state(), waiting)
         self.assertEqual(recheck.plan(self.db), {})
         self.assertEqual(self.state(), waiting)
-        self.assertIn(self.pid, [r["id"] for r in self.db.review_list()])
-        self.assertNotIn(self.pid, [r["id"] for r in self.db.review_list(ignored=True)])
-        self.assertNotIn(self.pid, [r["id"] for r in self.db.products()])
+        self.assertIn(self.pid, [r["id"] for r in self.db.review_list(KOSOVO)])
+        self.assertNotIn(self.pid, [r["id"] for r in self.db.review_list(KOSOVO, ignored=True)])
+        self.assertNotIn(self.pid, [r["id"] for r in self.db.products(KOSOVO)])
         row = self.product("901")
         self.assertEqual((row["capacity_gb"], row["form_factor"], row["interface"]), (None, "", ""))
 
@@ -200,20 +200,20 @@ class SentToReviewTests(CrawlTest):
         self.assertEqual(self.state()[1], "waiting")
 
     def test_you_can_still_decide_it(self) -> None:
-        others = self.db.review_count()
+        others = self.db.review_count(KOSOVO)
         self.db.send_to_review(self.pid, "sellers disagree")
-        self.assertEqual(self.db.review_count(), others + 1)
+        self.assertEqual(self.db.review_count(KOSOVO), others + 1)
         self.assertEqual(review.assign(self.db, [self.pid], "ram_sodimm"), 1)
         self.later(DAILY)
         self.assertEqual(self.state(), ("ram_sodimm", "assigned", None))
         self.assertEqual(self.product("901")["form_factor"], "SO-DIMM")
-        self.assertEqual(self.db.review_count(), others)
+        self.assertEqual(self.db.review_count(KOSOVO), others)
 
     def test_it_is_not_counted_as_a_decision(self) -> None:
         self.db.send_to_review(self.pid, "sellers disagree")
         self.assertEqual(self.db.tally()["reviewed"], 0)
         self.db.update_discovered(self.pid, {"name": "Memorie RAM Acme ZX8842K16, 16GB DDR4"})
-        result = partnumbers.of(self.db, C).classify("RAM Acme ZX8842K16, 16GB DDR4 DIMM")
+        result = partnumbers.of(self.db, C, KOSOVO).classify("RAM Acme ZX8842K16, 16GB DDR4 DIMM")
         self.assertEqual(result.category, "ram")
         review.ignore(self.db, [self.pid])
         self.assertEqual(self.db.tally()["reviewed"], 1)
@@ -223,7 +223,7 @@ class SentToReviewTests(CrawlTest):
         review.restore(self.db, [self.pid])
         self.later(DAILY)
         self.assertEqual(self.state()[:2], ("unclassified", "waiting"))
-        self.assertIn(self.pid, [r["id"] for r in self.db.review_list()])
+        self.assertIn(self.pid, [r["id"] for r in self.db.review_list(KOSOVO)])
 
     def test_what_a_crawl_could_not_place_is_still_placed_later(self) -> None:
         self.db.update_discovered(self.pid, {"category": "unclassified", "review_reason": "older rules"})

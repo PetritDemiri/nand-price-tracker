@@ -79,7 +79,7 @@ from functools import partial
 from typing import Callable, Collection, Dict, List, Optional, Pattern, Sequence, Tuple
 from urllib.parse import urlencode
 
-from . import classify, decisions, partnumbers, scrape
+from . import classify, countries, decisions, partnumbers, scrape
 from .catalog import CATEGORIES
 from .db import DELISTED, LISTED, SHIPPED, Database, iso, parse_iso, utcnow
 from .db import IGNORED as IGNORED_VERDICT
@@ -676,7 +676,8 @@ class Crawler:
                feed: Feed) -> Optional[int]:
         """The product a tile is, created or linked if need be; None if ignored."""
         if self._listings is None:
-            self._listings = partnumbers.of(self.db, self.classifier)
+            self._listings = partnumbers.of(
+                self.db, self.classifier, countries.of_shop(self.shop) or countries.first())
         existing = self.db.shop_product(self.shop, tile.id)
         # A decision that ships with the app comes before the rules. Your own comes before
         # both: _refresh changes nothing you decided.

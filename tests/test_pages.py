@@ -13,7 +13,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from tests import HOME  # noqa: F401  sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME, KOSOVO  # noqa: F401  sets NANDTRACK_HOME before nandtrack loads
 from tests.test_ui_views import NOW, QApplication, WindowTest
 
 if QApplication is not None:
@@ -228,7 +228,7 @@ class OnePictureTests(PagesTest):
             main = self.open(size)
             self.idle(main)
             shown = main._views["ram"]._selected_ids()
-            other = next(int(p["id"]) for p in self.db.products("ram") if int(p["id"]) not in shown)
+            other = next(int(p["id"]) for p in self.db.products(KOSOVO, "ram") if int(p["id"]) not in shown)
             film = Film(main)
             before = film.picture()
             main.dashboard.open_product.emit(other)
@@ -334,7 +334,7 @@ class NothingOldTests(PagesTest):
             stamp = iso(datetime.now(timezone.utc))
             crawl = crawler.start_crawl(shop, "daily", stamp, "{}")
             crawler.insert_prices([(int(p["id"]), stamp, 777.0, shop, True)
-                                   for p in crawler.products() if p["shop"] == shop])
+                                   for p in crawler.products(KOSOVO) if p["shop"] == shop])
             crawler.end_crawl(crawl, "done", True, stamp, "{}")
         main._on_catalog_changed()
         self.like_new(main)

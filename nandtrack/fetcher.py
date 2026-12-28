@@ -19,7 +19,7 @@ from typing import Dict, List, Optional
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 
-from . import discovery, net, scrape
+from . import countries, discovery, net, scrape
 from .db import Database
 from .netwatch import NetWatch
 from .sources import apply_page_reads, build_sources
@@ -290,7 +290,8 @@ class FetchWorker(QObject):
                 if self._cancel.is_set():
                     return
                 self._connection_back()              # and on with the round it held up
-            rows = self._db.products(include_delisted=True)
+            rows = [r for country in countries.every()        # shown or not: pages are read
+                    for r in self._db.products(country, include_delisted=True)]
             products = [
                 {"id": int(r["id"]), "sku": r["sku"], "category": r["category"],
                  "name": r["name"], "url": r["url"], "shop": r["shop"],

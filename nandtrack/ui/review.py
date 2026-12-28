@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import review, scrape
+from .. import countries, review, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from .widgets import DropDown, SortHeader, fit_columns, num_font, scrolling_page
 
@@ -154,11 +154,14 @@ class ReviewView(QWidget):
     def _set_aside_mode(self) -> bool:
         return self.which.currentData() == SET_ASIDE
 
+    def _listed(self, ignored: bool) -> List:
+        return [row for country in countries.shown()
+                for row in self.db.review_list(country, ignored=ignored)]
+
     def refresh(self) -> None:
-        self._rows = self.db.review_list(ignored=self._set_aside_mode())
-        waiting = self.db.review_count()
-        aside = len(self._rows) if self._set_aside_mode() else \
-            len(self.db.review_list(ignored=True))
+        self._rows = self._listed(self._set_aside_mode())
+        waiting = sum(map(self.db.review_count, countries.shown()))
+        aside = len(self._rows if self._set_aside_mode() else self._listed(True))
         self.summary.setText(f"{waiting:,} waiting · {aside:,} set aside")
         self.aside_btn.setText("Bring back" if self._set_aside_mode() else "Set aside")
         self.aside_btn.setToolTip("Back to the list waiting for review" if self._set_aside_mode()

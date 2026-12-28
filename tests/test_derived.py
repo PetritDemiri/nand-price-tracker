@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import analytics, classify, db as db_module, recheck, review  # noqa: E402
 from nandtrack.analytics import chain_index  # noqa: E402
@@ -117,7 +117,7 @@ class DerivedTest(unittest.TestCase):
     def check(self, after: str = "") -> None:
         self.assertEqual({r[0]: tuple(r)[1:] for r in self.db.conn.execute(
             "SELECT * FROM price_summary")}, true_summary(self.raw), f"summary after {after}")
-        self.assertEqual(analytics.all_shop_indexes(self.db), true_indexes(self.raw),
+        self.assertEqual(analytics.all_shop_indexes(self.db, KOSOVO), true_indexes(self.raw),
                          f"index after {after}")
 
 
@@ -415,7 +415,7 @@ class UpkeepTests(DerivedTest):
         self.check("a first look")
         with self.db.conn:
             self.db.conn.execute("UPDATE index_links SET value = value * 2")
-        self.assertNotEqual(analytics.all_shop_indexes(self.db), true_indexes(self.raw))
+        self.assertNotEqual(analytics.all_shop_indexes(self.db, KOSOVO), true_indexes(self.raw))
         with mock.patch.object(analytics, "INDEX_RULE", "2"):
             self.check("a change of rule")
 
@@ -443,7 +443,7 @@ class UpkeepTests(DerivedTest):
             self.db.insert_prices([(pid, iso(T0 + timedelta(days=days)), price, SHOPS[0], True)])
         for now, change in ((9, 200.0), (10.1, 50.0)):
             with mock.patch.object(analytics, "_now", lambda: T0 + timedelta(days=now)):
-                [stat] = analytics.product_stats(self.db)
+                [stat] = analytics.product_stats(self.db, KOSOVO)
             self.assertAlmostEqual(stat.week, change)
 
 
@@ -461,12 +461,12 @@ class CostTests(DerivedTest):
         return count[0] * 50
 
     def figures(self) -> None:
-        products = analytics.product_stats(self.db)
-        analytics.category_stats(self.db, products)
-        analytics.movers(self.db, products=products)
-        analytics.came_back(self.db, products)
-        analytics.memory_bill(self.db)
-        self.db.review_list()
+        products = analytics.product_stats(self.db, KOSOVO)
+        analytics.category_stats(self.db, KOSOVO, products)
+        analytics.movers(self.db, KOSOVO, products=products)
+        analytics.came_back(self.db, KOSOVO, products)
+        analytics.memory_bill(self.db, KOSOVO)
+        self.db.review_list(KOSOVO)
 
     def test_a_long_history_costs_little_more(self) -> None:
         ids = [self.product() for _ in range(60)]

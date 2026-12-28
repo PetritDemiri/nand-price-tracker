@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QDia
                                QStyleOptionViewItem,
                                QTableView, QVBoxLayout, QWidget, QFileDialog)
 
-from .. import analytics, classify, review, scrape
+from .. import analytics, classify, countries, review, scrape
 from ..analytics import ProductStat
 from ..catalog import CATEGORIES
 from ..paths import exports_dir
@@ -432,9 +432,12 @@ class CategoryView(QWidget):
         self._follow_settings()
         selected = self._selected_ids() if keep_selection else []
         gone = self.show_gone.isChecked()
-        self._stats = analytics.product_stats(
-            self.db, category=self.category, watched_only=(self.category is None),
-            include_delisted=gone)
+        # A category is one country's; the watchlist has what you starred in any shown.
+        self._stats = [stat for country in (countries.shown() if self.category is None
+                                            else (countries.on_pages(),))
+                       for stat in analytics.product_stats(
+                           self.db, country, category=self.category,
+                           watched_only=(self.category is None), include_delisted=gone)]
         self._custom_ids = {s.id for s in self._stats if s.custom}
         models = {s.id: classify.specs(s.name, "gpu").model
                   for s in self._stats if s.category == "gpu"}
@@ -633,6 +636,11 @@ class CategoryView(QWidget):
             self.alert_btn.setEnabled(False)
             return
         self.alert_btn.setEnabled(len(ids) == 1)
+        # One axis can't have two currencies: with products of two countries chosen, those
+        # from the first one's.
+        country_of = {s.id: s.country for s in self._stats}
+        mixed = len({country_of.get(pid) for pid in ids}) > 1
+        ids = [pid for pid in ids if country_of.get(pid) == country_of.get(ids[0])]
         series: List[Series] = []
         shop_of = {s.id: s.shop for s in self._stats}
         several = len({shop_of.get(pid) for pid in ids[:10]}) > 1
@@ -650,6 +658,9 @@ class CategoryView(QWidget):
 
         real = [p for s in series for p in s.points]
         notes = []
+        if mixed:
+            notes.append("Only products from "
+                         f"{countries.get(country_of[ids[0]]).name}: one chart, one currency")
         if len(ids) > 10:
             notes.append("Showing the first 10 selected products")
         if real:

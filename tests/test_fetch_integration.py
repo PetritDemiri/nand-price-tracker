@@ -11,7 +11,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import alerts, analytics, discovery  # noqa: E402
 from nandtrack.config import Settings  # noqa: E402
@@ -44,7 +44,7 @@ class Base(unittest.TestCase):
     def products(self):
         return [{"id": int(r["id"]), "sku": r["sku"], "url": r["url"], "shop": r["shop"],
                  "shop_id": r["shop_id"], "watched": bool(r["watched"]),
-                 "last_seen": r["last_seen"]} for r in self.db.products()]
+                 "last_seen": r["last_seen"]} for r in self.db.products(KOSOVO)]
 
 
 class PageSelectionTests(Base):
@@ -97,7 +97,7 @@ class ProductListTests(Base):
             self.db.update_discovered(pid, {"status": DELISTED})
 
     def ids(self, **kw):
-        return sorted(int(r["id"]) for r in self.db.products(**kw))
+        return sorted(int(r["id"]) for r in self.db.products(KOSOVO, **kw))
 
     def test_unclassified_and_delisted_are_out(self) -> None:
         self.assertEqual(self.ids(), [self.keep])
@@ -110,18 +110,18 @@ class ProductListTests(Base):
     def test_a_delisted_product_is_in_no_figure(self) -> None:
         self.db.insert_prices([(self.keep, iso(NOW), 100.0, "gjirafa50", True),
                                (self.starred_gone, iso(NOW), 10.0, "gjirafa50", True)])
-        gpu = next(c for c in analytics.category_stats(self.db) if c.key == "gpu")
+        gpu = next(c for c in analytics.category_stats(self.db, KOSOVO) if c.key == "gpu")
         self.assertEqual((gpu.listed, gpu.lowest), (1, 100.0))
-        [watched] = analytics.product_stats(self.db, watched_only=True)
+        [watched] = analytics.product_stats(self.db, KOSOVO, watched_only=True)
         self.assertFalse(watched.listed)
         self.assertFalse(watched.available)          # its last reading said in stock
 
     def test_its_alerts_pause_and_resume(self) -> None:
         self.db.insert_prices([(self.starred_gone, iso(NOW), 50.0, "gjirafa50", True)])
         self.db.add_alert(self.starred_gone, "both", 5.0, 100.0)          # -50 %: would fire
-        self.assertEqual(alerts.evaluate(self.db), [])
+        self.assertEqual(alerts.evaluate(self.db, KOSOVO), [])
         self.db.update_discovered(self.starred_gone, {"status": "listed"})
-        self.assertEqual([h.product_id for h in alerts.evaluate(self.db)], [self.starred_gone])
+        self.assertEqual([h.product_id for h in alerts.evaluate(self.db, KOSOVO)], [self.starred_gone])
 
 
 class RunDueTests(Base):
@@ -173,16 +173,16 @@ class ListedProductsInAnalyticsTests(Base):
                                (self.pid, iso(NOW), 650.0, "gjirafa50", True, 700.0)])
 
     def test_stats_are_real_only(self) -> None:
-        [stat] = analytics.product_stats(self.db, category="gpu")
+        [stat] = analytics.product_stats(self.db, KOSOVO, category="gpu")
         self.assertEqual((stat.current, stat.first), (650.0, 700.0))
         self.assertAlmostEqual(stat.since_first, -100 * 50 / 700)
         self.assertAlmostEqual(stat.week, -100 * 50 / 700)
 
     def test_category_card_movers_and_chart(self) -> None:
-        gpu = next(c for c in analytics.category_stats(self.db) if c.key == "gpu")
+        gpu = next(c for c in analytics.category_stats(self.db, KOSOVO) if c.key == "gpu")
         self.assertEqual((gpu.listed, gpu.in_stock, gpu.lowest), (1, 1, 650.0))
         self.assertEqual(gpu.index, [])                   # no complete crawls here
-        self.assertEqual([m[0].id for m in analytics.movers(self.db)], [self.pid])
+        self.assertEqual([m[0].id for m in analytics.movers(self.db, KOSOVO)], [self.pid])
         self.assertEqual(len(analytics.chart_layers(self.db, self.pid).observed), 2)
 
     def test_the_old_price_is_stored(self) -> None:
@@ -194,7 +194,7 @@ class ListedProductsInAnalyticsTests(Base):
         listed(self.db, "9", category="ram_sodimm", name="Ram laptopi 16GB DDR5 SODIMM")
         self.db.insert_prices([(self.db.shop_product("gjirafa50", "9")["id"], iso(NOW),
                                 45.0, "gjirafa50", True)])
-        cats = {c.key: c for c in analytics.category_stats(self.db)}
+        cats = {c.key: c for c in analytics.category_stats(self.db, KOSOVO)}
         self.assertEqual((cats["ram_sodimm"].listed, cats["ram"].listed), (1, 0))
 
 
@@ -259,7 +259,7 @@ class ShopSwitchTests(unittest.TestCase):
         from unittest import mock
         from nandtrack import scrape
         shops = [scrape.Shop("gjirafa50", "Gjirafa50"), scrape.Shop("other", "Other")]
-        patch = mock.patch.object(scrape, "shops", lambda: shops)
+        patch = mock.patch.object(scrape, "shops", lambda *countries: shops)
         patch.start()
         self.addCleanup(patch.stop)
 

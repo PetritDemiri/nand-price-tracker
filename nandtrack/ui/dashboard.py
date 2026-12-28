@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QFileDialog, QFrame, QG
                                QHBoxLayout, QHeaderView, QLabel, QPushButton,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import analytics, marketdata, scrape
+from .. import analytics, countries, marketdata, scrape
 from ..paths import exports_dir
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from .charts import PriceChart, Series
@@ -187,7 +187,7 @@ class Dashboard(QWidget):
         self._update_first_run()
 
     def _update_first_run(self) -> None:
-        crawled = any(self.db.crawls(s.key, state="done", limit=1) for s in scrape.shops())
+        crawled = any(self.db.crawls(s.key, state="done", limit=1) for s in self._shops())
         tracking = bool(self.settings.tracked_shops())
         dismissed = self.db.get_meta(FIRST_RUN_DISMISSED) == "1"
         if crawled or (dismissed and not tracking):
@@ -219,9 +219,15 @@ class Dashboard(QWidget):
         self.start_button.show()
         self.not_now.show()
 
+    @staticmethod
+    def _shops() -> list:
+        """The shops of the country this page shows."""
+        return scrape.shops(countries.on_pages())
+
     def _first_crawls(self) -> str:
         """What the first crawl costs at the shops switched on (the first, if none)."""
-        on = [s for s in scrape.shops() if self.settings.tracks(s.key)] or scrape.shops()[:1]
+        shops = scrape.shops(*countries.shown())
+        on = [s for s in shops if self.settings.tracks(s.key)] or shops[:1]
         return on[0].first_crawl if len(on) == 1 else _names(
             f"{s.name} {s.first_crawl}" for s in on)
 
@@ -258,7 +264,7 @@ class Dashboard(QWidget):
         shop_label.setObjectName("CardFoot")
         shop_row.addWidget(shop_label)
         self._shop_buttons: Dict[str, QPushButton] = {}
-        for shop in scrape.shops():
+        for shop in self._shops():
             btn = ToggleButton(shop.name)
             btn.setIconSize(QSize(34, 10))
             btn.setToolTip(f"{shop.name}'s own index in each category: a thin line in the "
@@ -385,13 +391,14 @@ class Dashboard(QWidget):
     # -- data -------------------------------------------------------------
     def refresh(self) -> None:
         money = self.settings.money
-        products = analytics.product_stats(self.db)      # read once, for every figure
-        cats = analytics.category_stats(self.db, products)
+        country = countries.on_pages()
+        products = analytics.product_stats(self.db, country)     # read once, for every figure
+        cats = analytics.category_stats(self.db, country, products)
         for stat in cats:
             self._cards[stat.key].update_stat(stat, money)
 
         self._cats = cats
-        self._indexed = [s.key for s in scrape.shops() if any(s.key in c.by_shop for c in cats)]
+        self._indexed = [s.key for s in self._shops() if any(s.key in c.by_shop for c in cats)]
         several = len(self._indexed) > 1
         self.index_title.setText("Every category\u2019s price index"
                                  + (" across Kosovo" if several else ""))
@@ -404,8 +411,8 @@ class Dashboard(QWidget):
         self._draw_index()
         self.export_btn.setEnabled(bool(self.index_rows()))
 
-        self._moved = analytics.movers(self.db, limit=10, products=products)
-        self._returns = analytics.came_back(self.db, products)
+        self._moved = analytics.movers(self.db, country, limit=10, products=products)
+        self._returns = analytics.came_back(self.db, country, products)
         self._show_back = self._show_back and bool(self._returns)
         self._fill_movers(self._place())
         self._sync_mover_page()                 # its product may have a page only now
@@ -414,7 +421,7 @@ class Dashboard(QWidget):
         self._update_first_run()
         self.arrange()                          # the shop buttons change what fits
 
-        last = self.db.last_ts()
+        last = self.db.last_ts(country)
         listed = sum(c.listed for c in cats)
         in_stock = sum(c.in_stock for c in cats)
         self.subtitle.setText(
@@ -466,7 +473,7 @@ class Dashboard(QWidget):
         for stat in getattr(self, "_cats", []):
             lines = [("all shops", stat.index)] + [
                 (scrape.shop_name(key), stat.by_shop[key])
-                for key in (s.key for s in scrape.shops()) if key in stat.by_shop]
+                for key in (s.key for s in self._shops()) if key in stat.by_shop]
             for index, points in lines:
                 rows += [[stat.label, index, p.when.astimezone(timezone.utc).isoformat(),
                           round(p.value, 4)] for p in points]
@@ -526,7 +533,7 @@ class Dashboard(QWidget):
         return QIcon(pixmap)
 
     def _fill_bill(self) -> None:
-        bill = analytics.memory_bill(self.db)
+        bill = analytics.memory_bill(self.db, countries.on_pages())
         self._bill_change = bill.month if bill.total is not None else None
         parts = " + ".join(line.part for line in bill.lines)
         if bill.total is None:
@@ -728,7 +735,8 @@ class Dashboard(QWidget):
             self.movers.scrollToItem(self.movers.item(top, 0), QTableWidget.PositionAtTop)
 
     def _fill_watch_note(self) -> None:
-        watched = self.db.products(watched_only=True)
+        watched = [p for country in countries.shown()
+                   for p in self.db.products(country, watched_only=True)]
         if watched:
             first = [w["name"] for w in watched[:3]]
             # The same product at two shops: the shop tells which is which.

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-from . import countries
+from . import countries, scrape
 from .paths import db_path, is_shut
 
 log = logging.getLogger("nandtrack.db")
@@ -313,6 +313,20 @@ def parse_iso(text: str) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def whose(has_country: bool, p: str = "") -> str:
+    """SQL for the country a row of `products` (named `p`, with its dot) is from, as
+    countries.of_product tells it: its shop's, else its own, else the first; '' if it is
+    from elsewhere and its shop isn't known any more. A CASE, and no condition on
+    `shop`: SQLite would look those up by index, and ties come out in another order."""
+    def text(value: str) -> str:
+        return "'" + value.replace("'", "''") + "'"
+    shops = " ".join(f"WHEN {text(shop)} THEN {text(country)}"
+                     for shop, country in scrape.shop_countries().items())
+    own = (f"COALESCE({p + 'country' if has_country else 'NULL'}, CASE {p}active "
+           f"WHEN {countries.ELSEWHERE} THEN '' ELSE {text(countries.first())} END)")
+    return f"(CASE {p}shop {shops} ELSE {own} END)"
+
+
 class Database:
     """Thread-affine connections; every worker thread gets its own handle."""
 
@@ -335,6 +349,10 @@ class Database:
             conn.execute("PRAGMA foreign_keys=ON")
             self._local.conn = conn
         return conn
+
+    def _from(self, country: str, p: str = "") -> str:
+        """The condition that a row of `products` is from this country."""
+        return f"{whose(self._has_country, p)} = '{countries.get(country).code}'"
 
     def changes(self) -> Tuple[int, int]:
         """Different after any write: by another connection, by this one."""
@@ -634,10 +652,10 @@ class Database:
             return int(row["id"])
         return 0
 
-    def products(self, category: Optional[str] = None, watched_only: bool = False,
-                 include_delisted: bool = False, with_prices: bool = False
-                 ) -> List[sqlite3.Row]:
-        """Products to show and count: active, placed in one of the app's
+    def products(self, country: str, category: Optional[str] = None,
+                 watched_only: bool = False, include_delisted: bool = False,
+                 with_prices: bool = False) -> List[sqlite3.Row]:
+        """A country's products to show and count: active, placed in one of the app's
         categories (an unclassified one awaits review and is in no figure), and
         still listed. Delisted ones come too when asked for, and always on the
         watchlist, where a starred product stays after the shop drops it.
@@ -646,7 +664,7 @@ class Database:
         sql = ((f"SELECT {FIGURE_COLUMNS} FROM products "
                 "LEFT JOIN price_summary ON product_id = id" if with_prices
                 else "SELECT * FROM products")
-               + " WHERE active != 0 AND category != 'unclassified'")
+               + " WHERE active != 0 AND category != 'unclassified' AND " + self._from(country))
         if not (include_delisted or watched_only):
             sql += " AND status != 'delisted'"
         args: list = []
@@ -659,23 +677,24 @@ class Database:
         return list(self.conn.execute(sql, args))
 
     # -- review -----------------------------------------------------------
-    def review_list(self, ignored: bool = False) -> List[sqlite3.Row]:
-        """Products the rules could not place: those waiting for you, or those
+    def review_list(self, country: str, ignored: bool = False) -> List[sqlite3.Row]:
+        """A country's products the rules could not place: those waiting for you, or those
         you set aside. Only ones a shop still lists; each with its latest price."""
         sql = """
             SELECT p.*, s.last_price AS price
             FROM products p LEFT JOIN price_summary s ON s.product_id = p.id
             WHERE p.active != 0 AND p.category = 'unclassified' AND p.status = 'listed'
-              AND """ + ("p.reviewed = 'ignored'" if ignored
+              AND """ + self._from(country, "p.") + " AND " + ("p.reviewed = 'ignored'" if ignored
                          else "(p.reviewed IS NULL OR p.reviewed = 'waiting')") + """
             ORDER BY p.review_reason, p.name
         """
         return list(self.conn.execute(sql))
 
-    def review_count(self) -> int:
+    def review_count(self, country: str) -> int:
         return int(self.conn.execute(
             "SELECT COUNT(*) c FROM products WHERE active != 0 AND category='unclassified' "
-            "AND status='listed' AND (reviewed IS NULL OR reviewed='waiting')").fetchone()["c"])
+            "AND status='listed' AND (reviewed IS NULL OR reviewed='waiting') "
+            f"AND {self._from(country)}").fetchone()["c"])
 
     def assign_category(self, product_id: int, category: str, attrs: dict) -> None:
         """Your verdict: this product is in `category`. attrs: capacity_gb,
@@ -1140,9 +1159,10 @@ class Database:
         return {pid: (price, None if stock is None else bool(stock))
                 for pid, price, stock, _ in self.conn.execute(sql, (oldest, newest))}
 
-    def last_ts(self) -> Optional[datetime]:
-        """When a source last reported anything; None if nothing ever has."""
-        row = self.conn.execute("SELECT MAX(ts) m FROM prices").fetchone()
+    def last_ts(self, country: str) -> Optional[datetime]:
+        """When a source last reported a price in this country; None if none ever has."""
+        row = self.conn.execute("SELECT MAX(last_ts) m FROM price_summary JOIN products "
+                                f"ON id = product_id WHERE {self._from(country)}").fetchone()
         return parse_iso(row["m"]) if row and row["m"] else None
 
     # -- external index feed ----------------------------------------------
@@ -1163,11 +1183,15 @@ class Database:
             (category, feed))]
 
     # -- what complete crawls recorded --------------------------------------
-    def complete_crawls(self) -> List[Tuple[str, str]]:
-        """(shop, stamp) of every finished, complete crawl, oldest first."""
-        return [(r["shop"], r["stamp"]) for r in self.conn.execute(
-            "SELECT shop, stamp FROM crawls WHERE state='done' AND complete != 0 "
-            "ORDER BY stamp")]
+    def complete_crawls(self, country: str) -> List[Tuple[str, str]]:
+        """(shop, stamp) of every finished, complete crawl of this country's shops,
+        oldest first."""
+        country, first = countries.get(country).code, countries.first()
+        return [(shop, stamp) for shop, stamp, complete in self.conn.execute(
+            "SELECT shop, stamp, complete FROM crawls WHERE state='done' AND complete != 0 "
+            "ORDER BY stamp")
+            # A shop the app doesn't know any more: told by its mark, as in whose().
+            if (countries.of_shop(shop) or (first if complete == 1 else None)) == country]
 
     def crawl_prices(self, shop: str, stamp: str, categories: Sequence[str]) -> dict:
         """category -> {product_id: price} for what one crawl of a shop found in stock.
@@ -1262,11 +1286,12 @@ class Database:
                 raise
 
     # -- alerts -----------------------------------------------------------
-    def alerts(self, enabled_only: bool = True) -> List[sqlite3.Row]:
+    def alerts(self, country: str, enabled_only: bool = True) -> List[sqlite3.Row]:
+        """On products from this country."""
         sql = ("SELECT a.*, p.name, p.sku, p.category, p.status FROM alerts a "
-               "JOIN products p ON p.id=a.product_id")
+               f"JOIN products p ON p.id=a.product_id WHERE {self._from(country, 'p.')}")
         if enabled_only:
-            sql += " WHERE a.enabled=1"
+            sql += " AND a.enabled=1"
         return list(self.conn.execute(sql))
 
     def add_alert(self, product_id: int, direction: str, threshold: float,

@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Dict, List
 from urllib.parse import urlsplit
 
-from . import scrape
+from . import countries, scrape
 from .paths import config_path
 
 FIRST_SHOP = "gjirafa50"                # the shop `Settings.discovery` switches
@@ -124,12 +124,12 @@ class Settings:
             self.shops[shop] = on
 
     def tracked_shops(self) -> List[str]:
-        """Keys of the shops switched on, in crawling order."""
-        return [s.key for s in scrape.shops() if self.tracks(s.key)]
+        """Keys of the shops switched on, in crawling order: of the countries shown."""
+        return [s.key for s in scrape.shops(*countries.shown()) if self.tracks(s.key)]
 
     def shops_label(self) -> str:
         """The shops switched on, by name; the first shop's while none is."""
-        names = [s.name for s in scrape.shops() if self.tracks(s.key)]
+        names = [s.name for s in scrape.shops(*countries.shown()) if self.tracks(s.key)]
         if not names:
             return scrape.shop_name(FIRST_SHOP)
         return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]

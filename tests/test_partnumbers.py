@@ -10,7 +10,7 @@ import copy
 import re
 import unittest
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import classify, partnumbers, recheck, review, scrape  # noqa: E402
 from nandtrack.catalog import CATEGORIES  # noqa: E402
@@ -299,17 +299,17 @@ class CrawlAndRecheckTests(CrawlTest):
         one = self.add("3", "Memorie RAM Crucial BASIC CB8GU3200, 8GB, DDR4, SO DIMM", "unclassified")
         two = "Memorie RAM Crucial CB8GU3200, 4GB DDR4, 3200MHz"
         review.assign(self.db, [one], "ram")
-        result = partnumbers.of(self.db, C).classify(two)
+        result = partnumbers.of(self.db, C, KOSOVO).classify(two)
         self.assertEqual((result.status, result.conflict), (UNCLASSIFIED, True))
 
     def test_what_the_rules_set_aside_is_not_your_decision(self) -> None:
         self.add("1", "Memorie RAM Acme ZX8842K16, 16GB DDR4", "unclassified", reviewed="ignored",
                  review_reason="set aside by the rules: server memory")
         name = "RAM Acme ZX8842K16, 16GB DDR4 DIMM"
-        self.assertEqual(partnumbers.of(self.db, C).classify(name).category, "ram")
+        self.assertEqual(partnumbers.of(self.db, C, KOSOVO).classify(name).category, "ram")
         self.add("2", "Memorie RAM Acme ZX8842K16, 16GB DDR4", "unclassified", reviewed="ignored",
                  review_reason="set aside by you")
-        self.assertEqual(partnumbers.of(self.db, C).classify(name).status, UNCLASSIFIED)
+        self.assertEqual(partnumbers.of(self.db, C, KOSOVO).classify(name).status, UNCLASSIFIED)
 
 
 if __name__ == "__main__":

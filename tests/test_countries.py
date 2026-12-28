@@ -21,9 +21,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
-from nandtrack import analytics, countries, db as db_module, scrape  # noqa: E402
+from nandtrack import (alerts, analytics, classify, countries, db as db_module,  # noqa: E402
+                       decisions, discovery, partnumbers, recheck, scrape)
+from nandtrack.catalog import CATEGORIES  # noqa: E402
 from nandtrack.db import COUNTRIES_BACKUP_SUFFIX, Database, iso  # noqa: E402
 
 SHIPPED = scrape.bundled_rules_dir()
@@ -85,10 +87,11 @@ class ElsewhereDb(ElsewhereCase):
             "capacity_gb": 16, "form_factor": "DIMM", "interface": "DDR5", "review_reason": None,
             "seen": iso(NOW), **more})
 
-    def crawl(self, shop: str, when: datetime, prices: dict) -> None:
-        """One complete crawl: product -> its price, all in stock."""
+    def crawl(self, shop: str, when: datetime, prices: dict, sold_out: frozenset = frozenset()
+              ) -> None:
+        """One complete crawl: product -> its price, in stock unless it says otherwise."""
         crawl = self.db.start_crawl(shop, "weekly", iso(when), "{}")
-        self.db.insert_prices([(pid, iso(when), price, shop, True)
+        self.db.insert_prices([(pid, iso(when), price, shop, pid not in sold_out)
                                for pid, price in prices.items()])
         self.db.end_crawl(crawl, "done", True, iso(when), "{}")
 
@@ -319,8 +322,8 @@ class UpgradeTests(ElsewhereDb):
 
     def works(self) -> None:
         self.db.upsert_product(dict(self.OWN, sku="another"))
-        self.assertEqual(len(self.db.products()), 4)
-        self.assertEqual(self.db.review_count(), 0)
+        self.assertEqual(len(self.db.products(KOSOVO)), 4)
+        self.assertEqual(self.db.review_count(KOSOVO), 0)
 
     def test_a_power_cut_between_the_column_and_what_is_in_it(self) -> None:
         """The process ends there and then, as nothing else would: neither is kept."""
@@ -367,6 +370,159 @@ class OlderVersionTests(ElsewhereDb):
         crawl = self.db.start_crawl(SKOPJE, "daily", iso(NOW), "{}")
         self.db.end_crawl(crawl, "done", False, iso(NOW), "{}")
         self.assertEqual(self.rows("SELECT complete FROM crawls WHERE id=?", crawl), [(0,)])
+
+
+class TwoCountriesTests(ElsewhereDb):
+    """The same shop twice: once in Kosovo, and once more in North Macedonia, with the same
+    names and part numbers and prices that would win everywhere, or lose."""
+
+    KIT = "Memorie Desktop RAM Kingston Fury 32GB (2x16GB) DDR5 6000MHz nr{n}"
+    DRIVE = "SSD Samsung 990 PRO 2TB M.2 NVMe PCIe 4.0 nr{n}"
+    CARD = "Kartele grafike ASUS GeForce RTX 5070 12GB GDDR7 nr{n}"
+
+    def fill(self, shop: str, times: float) -> None:
+        """Twelve products a category; three crawls, 40 and 8 days ago and now."""
+        made = {}
+        for c, (category, name) in enumerate((("ram", self.KIT), ("nvme_ssd", self.DRIVE),
+                                              ("gpu", self.CARD))):
+            for n in range(12):
+                made[self.product(shop, c * 100 + n, name.format(n=n), category)] = \
+                    (100.0 * (c + 1) + n) * times
+        gone = frozenset(pid for i, pid in enumerate(made) if i % 12 == 0)
+        late = timedelta(minutes=0 if shop == SKOPJE else 5)      # the other's is the newest
+        for days, change in ((40, 1.0), (8, 1.1), (0, 1.3)):
+            self.crawl(shop, NOW - timedelta(days=days) - late,
+                       {pid: price * change for pid, price in made.items()},
+                       sold_out=gone if days == 8 else frozenset())
+        self.db.set_watched(min(made), True)
+        self.db.add_alert(min(made), "both", 5, 1.0 * times)
+        self.product(shop, 900, "Memorie 8GB", category="unclassified")
+
+    def figures(self, country: str) -> dict:
+        """Everything a page can say of one country."""
+        return {
+            "products": analytics.product_stats(self.db, country),
+            "cards": analytics.category_stats(self.db, country),
+            "indexes": analytics.all_shop_indexes(self.db, country),
+            "moved": analytics.movers(self.db, country, limit=99),
+            "back": analytics.came_back(self.db, country),
+            "bill": analytics.memory_bill(self.db, country),
+            "watched": [tuple(r) for r in self.db.products(country, watched_only=True)],
+            "review": [tuple(r) for r in self.db.review_list(country)],
+            "waiting": self.db.review_count(country),
+            "alerts": [tuple(r) for r in self.db.alerts(country)],
+            "crawls": self.db.complete_crawls(country),
+            "last": self.db.last_ts(country)}
+
+    def test_one_is_the_same_with_and_without_the_other(self) -> None:
+        self.fill("foleja", 1.0)
+        alone = self.figures("XK")
+        for times in (0.01, 60.0):                   # cheaper than everything, and dearer
+            self.fill(SKOPJE, times)
+            now = self.figures("XK")
+            for what in alone:
+                self.assertEqual(now[what], alone[what], what)
+            self.db.conn.execute("DELETE FROM products WHERE shop=?", (SKOPJE,))
+            self.db.conn.execute("DELETE FROM crawls WHERE shop=?", (SKOPJE,))
+            self.db.conn.commit()
+
+    def test_the_other_has_figures_of_its_own(self) -> None:
+        self.fill("foleja", 1.0)
+        self.fill(SKOPJE, 60.0)
+        kosovo, there = self.figures("XK"), self.figures("MK")
+        self.assertEqual(len(there["products"]), 36)
+        self.assertEqual({(s.shop, s.country) for s in there["products"]}, {(SKOPJE, "MK")})
+        self.assertAlmostEqual(there["bill"].total, 60 * kosovo["bill"].total)
+        self.assertGreater(kosovo["bill"].total, 0)
+        points = analytics.real_index(self.db, "MK", "ram")
+        self.assertEqual(list(there["indexes"]["ram"]), [SKOPJE])
+        self.assertAlmostEqual(points[-1].value, 130.0)
+        self.assertEqual([len(there[k]) for k in ("watched", "review", "alerts")], [1, 1, 1])
+        self.assertEqual((there["waiting"], len(there["back"])), (1, 3))
+
+    def test_every_figure_asks_whose(self) -> None:
+        """Forgetting the country is an error, not a figure of all of them."""
+        for ask in (analytics.product_stats, analytics.category_stats, analytics.movers,
+                    analytics.came_back, analytics.memory_bill, analytics.all_shop_indexes,
+                    alerts.evaluate):
+            with self.assertRaises(TypeError, msg=ask.__name__):
+                ask(self.db)
+        for ask in (self.db.products, self.db.review_list, self.db.review_count,
+                    self.db.last_ts, self.db.alerts, self.db.complete_crawls):
+            with self.assertRaises(TypeError, msg=ask.__name__):
+                ask()
+            with self.assertRaises((ValueError, KeyError), msg=ask.__name__):
+                ask("ram")                           # as some were called before
+        with self.assertRaises(TypeError):
+            partnumbers.of(self.db, None)
+
+    def test_an_alert_fires_in_its_own_country(self) -> None:
+        self.fill("foleja", 1.0)
+        self.fill(SKOPJE, 60.0)
+        before = [a["reference"] for a in self.db.alerts("MK")]
+        [hit] = alerts.evaluate(self.db, "XK")
+        self.assertEqual((hit.country, hit.price), ("XK", 130.0))
+        # The other's is untouched: moved along unseen, it would never fire.
+        self.assertEqual([a["reference"] for a in self.db.alerts("MK")], before)
+        [hit] = alerts.evaluate(self.db, "MK")
+        self.assertEqual((hit.country, hit.price), ("MK", 7800.0))
+
+    LAPTOP = "Memorie SO-DIMM Acme ZX8842K16 16GB DDR4 3200MHz"
+    BARE = "Memorie Acme ZX8842K16 16GB DDR4 3200MHz"
+
+    def test_a_part_number_says_nothing_elsewhere(self) -> None:
+        """Kosovo's listing doesn't say what it is; Skopje's of that number does."""
+        self.product(SKOPJE, 1, self.LAPTOP, "ram_sodimm")
+        rules = classify.build(scrape.load_rules("foleja"), set(CATEGORIES))
+        for db in (self.db, self.db.conn):
+            self.assertEqual(partnumbers.of(db, rules, "MK").classify(self.BARE).category,
+                             "ram_sodimm")
+            self.assertEqual(partnumbers.of(db, rules, "XK").classify(self.BARE).status,
+                             classify.UNCLASSIFIED)
+
+    def test_nor_in_a_crawl_a_recheck_or_the_shipped_decisions(self) -> None:
+        self.product(SKOPJE, 1, self.LAPTOP, "ram_sodimm")
+        for shop, category in ((SKOPJE, "ram_sodimm"), ("foleja", "unclassified")):
+            crawler = discovery.Crawler(self.db, scrape.load_rules(shop))
+            tile = scrape.ListingTile(id="7", name=self.BARE, url="https://x.example/7",
+                                      price=50.0)
+            pid = crawler._place(tile, discovery._new_entry("all"), iso(NOW), crawler.cfg.feeds[0])
+            self.assertEqual(self.db.product(pid)["category"], category, shop)
+        # Filed as something else, each: the number says otherwise in one country only.
+        self.db.conn.execute("UPDATE products SET category='ram' WHERE shop_id='7'")
+        self.db.conn.commit()
+        self.assertEqual({shop: sorted(recheck.plan(self.db, shop)) for shop in
+                          (SKOPJE, "foleja")}, {SKOPJE: [("ram", "ram_sodimm")], "foleja": []})
+        where = decisions._by_part_number(self.db.conn)
+        for shop, category in ((SKOPJE, "ram_sodimm"), ("foleja", None)):
+            row = dict(self.db.shop_product(shop, "7"), category="ram_sodimm")
+            self.assertEqual(where(row), category, shop)
+
+    def test_a_shop_the_app_no_longer_knows(self) -> None:
+        """One from elsewhere is nobody's: not Kosovo's, whose euros it hasn't."""
+        self.fill("foleja", 1.0)
+        alone = self.figures("XK")
+        self.fill(SKOPJE, 0.01)
+        with mock.patch.object(scrape, "bundled_rules_dir", lambda: SHIPPED):
+            now = self.figures("XK")
+            for what in alone:
+                self.assertEqual(now[what], alone[what], what)
+            self.assertEqual(self.figures("MK")["products"], [])
+
+    def test_a_country_can_ask_for_fewer_products(self) -> None:
+        self.assertEqual(analytics.index_rule(), analytics.INDEX_RULE)
+        few = {self.product(SKOPJE, n): 100.0 for n in range(6)}
+        for days in (1, 0):
+            self.crawl(SKOPJE, NOW - timedelta(days=days), few)
+        self.assertNotIn(6, [p.matched for p in analytics.real_index(self.db, "MK", "ram")])
+        other = Path(tempfile.mkdtemp(dir=_HOME)) / "rules"
+        shutil.copytree(scrape.bundled_rules_dir(), other)
+        table = json.loads((other / countries.FILE).read_text(encoding="utf-8"))
+        table["countries"]["MK"]["min_matched"] = 5
+        (other / countries.FILE).write_text(json.dumps(table), encoding="utf-8")
+        with mock.patch.object(scrape, "bundled_rules_dir", lambda: other):
+            self.assertEqual(analytics.index_rule(), analytics.INDEX_RULE + ", 5 in MK")
+            self.assertIn(6, [p.matched for p in analytics.real_index(self.db, "MK", "ram")])
 
 
 class EverythingGoesTests(ElsewhereDb):

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import discovery, review, scrape, sources  # noqa: E402
 from nandtrack.db import DELISTED, LISTED, Database  # noqa: E402
@@ -798,7 +798,7 @@ class SoldOutTests(CrawlTest):
 
         def points():
             return {k: {s: [(p.when, p.value, p.matched) for p in v] for s, v in d.items()}
-                    for k, d in analytics.all_shop_indexes(self.db).items()}
+                    for k, d in analytics.all_shop_indexes(self.db, KOSOVO).items()}
         self.daily()
         before = points()
         self.assertTrue(before["ram"]["gjirafa50"])
@@ -896,7 +896,7 @@ class IdentityTests(CrawlTest):
         self.assertTrue(row["watched"], "the star carries over")
         self.assertIsNone(self.db.product(int(crawled["id"])))
         self.assertEqual(len(self.rows("nvme-9100pro-1tb")), 2, "the crawl's price moved over")
-        self.assertEqual([a["product_id"] for a in self.db.alerts()], [pid])
+        self.assertEqual([a["product_id"] for a in self.db.alerts(KOSOVO)], [pid])
         self.crawl_again_next_day()
         self.assertEqual(self.product("300")["id"], pid)
 
@@ -964,23 +964,23 @@ class ReviewTests(CrawlTest):
         self.crawl(WEEKLY)
         unknown = int(self.product("290")["id"])           # "Kartelë grafike e panjohur"
         self.assertEqual(review.assign(self.db, [unknown], "gpu"), 1)
-        self.assertEqual(self.db.review_count(), 1)          # the Bluetooth module is left
+        self.assertEqual(self.db.review_count(KOSOVO), 1)          # the Bluetooth module is left
         self.next_day()
         row = self.product("290")
         self.assertEqual((row["category"], row["reviewed"], row["review_reason"]),
                          ("gpu", "assigned", None))
         self.assertEqual(row["capacity_gb"], 8)              # read from its name
-        self.assertIn(unknown, [int(r["id"]) for r in self.db.products(category="gpu")])
+        self.assertIn(unknown, [int(r["id"]) for r in self.db.products(KOSOVO, category="gpu")])
 
     def test_set_aside_is_kept_and_can_be_undone(self) -> None:
         self.crawl(WEEKLY)
         module = int(self.product("190")["id"])
         review.ignore(self.db, [module])
-        self.assertEqual([int(r["id"]) for r in self.db.review_list(ignored=True)], [module])
+        self.assertEqual([int(r["id"]) for r in self.db.review_list(KOSOVO, ignored=True)], [module])
         self.next_day()
         self.assertEqual(self.product("190")["reviewed"], "ignored")
         review.restore(self.db, [module])
-        self.assertIn(module, [int(r["id"]) for r in self.db.review_list()])
+        self.assertIn(module, [int(r["id"]) for r in self.db.review_list(KOSOVO)])
 
     def test_one_the_rules_now_ignore_leaves_the_review_list(self) -> None:
         # Kept as unclassified by older rules; today's rules know it's a memory card.
@@ -993,7 +993,7 @@ class ReviewTests(CrawlTest):
         row = self.product("191")
         self.assertEqual(row["reviewed"], "ignored")
         self.assertEqual(row["review_reason"], "set aside by the rules: a memory card")
-        self.assertNotIn(int(row["id"]), [int(r["id"]) for r in self.db.review_list()])
+        self.assertNotIn(int(row["id"]), [int(r["id"]) for r in self.db.review_list(KOSOVO)])
 
     def test_unknown_categories_are_refused(self) -> None:
         self.crawl(WEEKLY)

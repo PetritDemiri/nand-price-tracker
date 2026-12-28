@@ -14,7 +14,7 @@ from typing import Optional
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QWidget
 
-from .. import scrape
+from .. import countries, scrape
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..db import Database
 from ..sources import write_rule
@@ -97,7 +97,7 @@ class AddProductDialog(FittingDialog):
         live_form.addRow("Product page", self.url)
         live_form.addRow("Price element", self.selector)
         live_hint = QLabel("Saved into sources.json. Leave the price element empty for a "
-                           f"{' or '.join(s.name for s in scrape.shops())} page: the app knows "
+                           f"{' or '.join(s.name for s in scrape.shops(*countries.shown()))} page: the app knows "
                            "how to read those. Turn on live "
                            "sources in Settings for it to be read.")
         live_hint.setObjectName("CardFoot")

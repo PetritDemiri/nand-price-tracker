@@ -42,6 +42,8 @@ except ValueError:                                   # started from another driv
 if os.environ.get("QT_QPA_PLATFORM", "offscreen") == "offscreen":     # build-windows.yml sets it
     os.environ["QT_QPA_PLATFORM"] = "offscreen" + (_SCREEN and f":configfile={_SCREEN}")
 
+KOSOVO = "XK"                  # the country the made-up shops are in, unless a test says
+
 PREFIX = "nandtrack-test-"
 # Exactly what tempfile.mkdtemp(prefix=PREFIX) makes: the prefix, then 8 of its
 # characters. %TEMP% is shared with every other program.

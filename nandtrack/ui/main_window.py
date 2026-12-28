@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFrame, QHBo
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout,
                                QWidget)
 
-from .. import APP_NAME, APP_TAGLINE, VERSION, alerts, decisions, discovery, scrape
+from .. import (APP_NAME, APP_TAGLINE, VERSION, alerts, countries, decisions, discovery,
+                scrape)
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from ..config import Settings
 from ..db import SHIPPED_NOTICE_META_KEY, Database, parse_iso
@@ -68,7 +69,7 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self._views: Dict[str, QWidget] = {}
         self._buttons: Dict[str, QPushButton] = {}
-        self._last_poll: Optional[datetime] = db.last_ts()
+        self._last_poll: Optional[datetime] = self._last_price()
         self._read = self._last_poll     # the latest price the page on screen can know of
         self._quitting = False
         self.delete_data = False         # once closed: app.py then deletes everything
@@ -373,6 +374,10 @@ class MainWindow(QMainWindow):
         self.tray.setToolTip(f"{APP_NAME} - no internet connection since "
                              f"{moment(self._offline_since)}")
 
+    def _last_price(self) -> Optional[datetime]:
+        """When a shop of any country shown last reported a price."""
+        return max(filter(None, map(self.db.last_ts, countries.shown())), default=None)
+
     def _price_age(self) -> str:
         """How old the prices on screen are: when each shop's latest crawl read them."""
         now, read = datetime.now(timezone.utc), {}
@@ -381,7 +386,7 @@ class MainWindow(QMainWindow):
             if stamp:
                 read[scrape.shop_name(shop)] = parse_iso(stamp)
         if not read:
-            last = self.db.last_ts()
+            last = self._last_price()
             if last is None:
                 return "No prices have been read yet."
             read[""] = last
@@ -475,7 +480,7 @@ class MainWindow(QMainWindow):
         self.pages.touched()                     # the figures it changed
 
     def _update_review_count(self) -> None:
-        waiting = self.db.review_count()
+        waiting = sum(map(self.db.review_count, countries.shown()))
         button = self._buttons.get("review")
         if button:
             button.setText(f"To review ({waiting:,})" if waiting else "To review")
@@ -496,7 +501,7 @@ class MainWindow(QMainWindow):
         self._source_label = source_label
         self._set_status("error" if error else "ok", error)
         self.settings_view.refresh_index_status()    # a failed fetch shows there
-        read, self._read = self._read, self.db.last_ts()
+        read, self._read = self._read, self._last_price()
         if movements or read != self._read:          # the same price again is news too
             self.refresh_all()
         if movements:
@@ -506,7 +511,8 @@ class MainWindow(QMainWindow):
         self._check_alerts()
 
     def _check_alerts(self) -> None:
-        for hit in alerts.evaluate(self.db):
+        for hit in [hit for country in countries.shown()
+                    for hit in alerts.evaluate(self.db, country)]:
             message = hit.body(self.settings.money)
             self.flash(message)
             if self.settings.notifications and QSystemTrayIcon.supportsMessages():

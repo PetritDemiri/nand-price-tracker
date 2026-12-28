@@ -6,6 +6,8 @@ DDR5" and leaves out that it is a laptop module. The part number is the same, so
 what one listing says holds for the other: SO-DIMM, DIMM, ECC or registered, read as if
 its own name had said it (classify.classify's `also`).
 
+Both have to be from the same country.
+
 Only what a name states counts, never where a listing was filed: a category can be
 an assumption, and an assumption is no evidence. When listings of one part number
 contradict each other, or a product that was decided on, nobody is right by default and
@@ -21,8 +23,8 @@ import re
 import sqlite3
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
-from . import classify
-from .db import ASSIGNED, BY_RULE, IGNORED, Database
+from . import classify, countries
+from .db import ASSIGNED, BY_RULE, IGNORED, Database, whose
 
 # A run of letters and digits with the marks part numbers have inside: KCP432SD8/32,
 # F5-6000J3238F16GX2-FX5. A "+" after it is a NAS model (RS2423RP+), which many modules name.
@@ -52,7 +54,7 @@ class _Listing(NamedTuple):
 
 
 class Listings:
-    """Every memory listing by part number, from all shops."""
+    """Every memory listing by part number, from all shops of one country."""
 
     def __init__(self, classifier: classify.Classifier) -> None:
         self.classifier = classifier
@@ -102,14 +104,19 @@ def _conflict(reason: str) -> classify.Classification:
     return classify.Classification(classify.UNCLASSIFIED, reason=reason, conflict=True)
 
 
-def of(db: Union[Database, sqlite3.Connection], classifier: classify.Classifier) -> Listings:
-    """The memory listings in a database. Products you typed in yourself are left
+def of(db: Union[Database, sqlite3.Connection], classifier: classify.Classifier,
+       country: str) -> Listings:
+    """The memory listings of a country in a database. What a shop elsewhere writes, or
+    what you decided about it, changes nothing here: it could move a product, and with it
+    the figures of a country it has no part in. Products you typed in yourself are left
     out: their names are yours, not a shop's."""
     listings = Listings(classifier)
     conn = db if isinstance(db, sqlite3.Connection) else db.conn
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(products)")}
     for pid, name, category, reviewed, reason in conn.execute(
             "SELECT id, name, category, reviewed, review_reason FROM products "
-            "WHERE active != 0 AND NOT custom").fetchall():
+            f"WHERE active != 0 AND NOT custom AND {whose('country' in columns)} = ?",
+            (countries.get(country).code,)).fetchall():
         # Waiting because it was sent to review is no decision.
         by_hand = reviewed in (ASSIGNED, IGNORED) and not (reason or "").startswith(BY_RULE)
         decided = (IGNORED if reviewed == IGNORED else category) if by_hand else None

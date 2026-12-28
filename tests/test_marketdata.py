@@ -18,7 +18,7 @@ from unittest import mock
 
 import requests
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 from nandtrack import analytics, config, market, marketdata
 from nandtrack.config import INDEX_URL, Settings
 from nandtrack.db import Database
@@ -173,7 +173,7 @@ class RefreshTests(DatabaseTest):
 
     def test_with_no_copy_there_are_no_dashes_and_the_reason_shows(self) -> None:
         self.refresh(side_effect=requests.Timeout())
-        stat = analytics.category_stats(self.db)[0]
+        stat = analytics.category_stats(self.db, KOSOVO)[0]
         self.assertEqual(stat.context_source, "")
         self.assertEqual(stat.context, [])
         self.assertRegex(marketdata.status(self.db, self.settings),
@@ -538,7 +538,7 @@ class MonthlyChartTests(QtTest):
     def test_losing_its_series_does_not_switch_a_category_to_the_other(self) -> None:
         self.listings("ram_sodimm", DDR4=3)
         self.refresh(return_value=answer(FILE.replace("DDR4 (Keepa)", "DDR4")))
-        stats = {c.key: c.context_source for c in analytics.category_stats(self.db)}
+        stats = {c.key: c.context_source for c in analytics.category_stats(self.db, KOSOVO)}
         self.assertEqual((stats["ram"], stats["ram_sodimm"]), ("DDR5", ""))
 
     def test_a_series_the_file_lost_is_not_credited_to_it(self) -> None:

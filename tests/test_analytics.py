@@ -15,7 +15,7 @@ from itertools import product as every
 from pathlib import Path
 from unittest import mock
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import alerts, analytics, market  # noqa: E402
 from nandtrack.analytics import IndexPoint, chain_index, index_change  # noqa: E402
@@ -50,7 +50,7 @@ class TempDb(unittest.TestCase):
             "seen": iso(T0), "review_reason": None})
 
     def stat(self, pid: int) -> analytics.ProductStat:
-        return next(s for s in analytics.product_stats(self.db) if s.id == pid)
+        return next(s for s in analytics.product_stats(self.db, KOSOVO) if s.id == pid)
 
     def crawl(self, when: datetime, prices: dict, complete: bool = True,
               in_stock: bool = True, shop: str = "gjirafa50") -> None:
@@ -101,7 +101,7 @@ class MoversTests(TempDb):
             self.db.insert_prices([(pid, ago(8), 100.0, "gjirafa50", then),
                                    (pid, ago(1), 250.0, "gjirafa50", now)])
             with self.subTest(then=then, now=now):
-                self.assertEqual([m[0].id for m in analytics.movers(self.db) if m[0].id == pid],
+                self.assertEqual([m[0].id for m in analytics.movers(self.db, KOSOVO) if m[0].id == pid],
                                  [pid] if then and now else [])
                 stat = self.stat(pid)                # the category tables' "7 days" as well
                 self.assertEqual(stat.week, 150.0 if then and now else None)
@@ -112,11 +112,11 @@ class MoversTests(TempDb):
         pid = self.product("a")
         self.db.insert_prices([(pid, ago(8), 100.0, "gjirafa50", True),
                                (pid, ago(1), 250.0, "gjirafa50", True)])
-        self.assertEqual(len(analytics.movers(self.db)), 1)
+        self.assertEqual(len(analytics.movers(self.db, KOSOVO)), 1)
         self.assertEqual(self.stat(pid).week, 150.0)
         crawl = self.db.start_crawl("gjirafa50", "daily", ago(0), "{}")
         self.db.end_crawl(crawl, "done", True, ago(0), "{}", [pid])
-        self.assertEqual(analytics.movers(self.db), [])
+        self.assertEqual(analytics.movers(self.db, KOSOVO), [])
         self.assertIsNone(self.stat(pid).week)
 
     def test_the_reading_a_week_ago_is_the_one_judged(self) -> None:
@@ -124,7 +124,7 @@ class MoversTests(TempDb):
         self.db.insert_prices([(pid, ago(10), 100.0, "gjirafa50", True),
                                (pid, ago(8), 100.0, "gjirafa50", False),
                                (pid, ago(1), 250.0, "gjirafa50", True)])
-        self.assertEqual(analytics.movers(self.db), [])
+        self.assertEqual(analytics.movers(self.db, KOSOVO), [])
         self.assertIsNone(self.stat(pid).week)
 
     def test_only_real_moves_largest_first(self) -> None:
@@ -134,7 +134,7 @@ class MoversTests(TempDb):
             (big, ago(8), 100.0, "shop", True), (big, ago(1), 80.0, "shop", True),
             (still, ago(8), 100.0, "shop", True), (still, ago(1), 100.0, "shop", True),
         ])
-        moved = analytics.movers(self.db)
+        moved = analytics.movers(self.db, KOSOVO)
         self.assertEqual([(m[0].id, round(m[1], 1)) for m in moved],
                          [(big, -20.0), (small, 1.0)])
 
@@ -154,7 +154,7 @@ class CameBackTests(TempDb):
         return pid
 
     def back(self) -> list:
-        return [(r.stat.id, round(r.change, 1)) for r in analytics.came_back(self.db)]
+        return [(r.stat.id, round(r.change, 1)) for r in analytics.came_back(self.db, KOSOVO)]
 
     def test_gone_two_days_and_back(self) -> None:
         said = self.read(self.product("said"), (9, 100.0, True), (5, 100.0, False),
@@ -163,7 +163,7 @@ class CameBackTests(TempDb):
         self.sell_out(ago(5), unseen)
         self.read(unseen, (2, 80.0, True))
         self.assertEqual(self.back(), [(said, 30.0), (unseen, -20.0)])
-        self.assertEqual(analytics.movers(self.db), [(self.stat(said), 30.0),
+        self.assertEqual(analytics.movers(self.db, KOSOVO), [(self.stat(said), 30.0),
                                                      (self.stat(unseen), -20.0)])
 
     def test_two_days_are_counted_to_the_nearest(self) -> None:
@@ -186,7 +186,7 @@ class CameBackTests(TempDb):
         self.assertEqual(self.back(), [])                  # then for days, now for one
         pid = self.read(self.product("b"), (20, 100.0, True), (6, 100.0, False),
                         (5, 100.0, None), (4, 105.0, False), (3, 120.0, True), (1, 130.0, True))
-        found, = analytics.came_back(self.db)
+        found, = analytics.came_back(self.db, KOSOVO)
         self.assertEqual((found.stat.id, found.old_price, round(found.change, 1)),
                          (pid, 105.0, 23.8))
         self.assertAlmostEqual((analytics._now() - found.back) / timedelta(days=1), 3, 2)
@@ -220,7 +220,7 @@ class CameBackTests(TempDb):
         self.db.conn.commit()
         self.assertEqual(self.back(), [])
         self.assertEqual(analytics.came_back(
-            self.db, analytics.product_stats(self.db, include_delisted=True)), [])
+            self.db, KOSOVO, analytics.product_stats(self.db, KOSOVO, include_delisted=True)), [])
 
     def test_first_found_out_of_stock_is_not_new(self) -> None:
         pid = self.read(self.product("a"), (9, 100.0, False), (1, 150.0, True))
@@ -245,9 +245,9 @@ class CameBackTests(TempDb):
         self.assertIsNone(analytics.average_change([]))
         for name, price in (("a", 200.0), ("b", 50.0)):
             self.read(self.product(name), (9, 100.0, False), (1, price, True))
-        self.assertAlmostEqual(analytics.average_change(analytics.came_back(self.db)), 0.0)
+        self.assertAlmostEqual(analytics.average_change(analytics.came_back(self.db, KOSOVO)), 0.0)
         self.read(self.product("c"), (9, 100.0, False), (1, 270.0, True))
-        self.assertAlmostEqual(analytics.average_change(analytics.came_back(self.db)),
+        self.assertAlmostEqual(analytics.average_change(analytics.came_back(self.db, KOSOVO)),
                                (2.7 ** (1 / 3) - 1) * 100)
 
 
@@ -407,7 +407,7 @@ class RealIndexTests(TempDb):
     def test_complete_crawls_make_the_index(self) -> None:
         self.crawl(day(0), self.prices())
         self.crawl(day(1), self.prices(1.02))
-        points = analytics.real_index(self.db, "nvme_ssd")
+        points = analytics.real_index(self.db, KOSOVO, "nvme_ssd")
         self.assertEqual([p.when for p in points], [day(0), day(1)])
         self.assertAlmostEqual(points[-1].value, 102.0)
 
@@ -418,7 +418,7 @@ class RealIndexTests(TempDb):
         self.db.insert_prices([(self.ids[0], iso(day(1) + timedelta(hours=2)), 1.0,
                                 "gjirafa50", True)])
         self.crawl(day(2), self.prices(1.01))
-        points = analytics.real_index(self.db, "nvme_ssd")
+        points = analytics.real_index(self.db, KOSOVO, "nvme_ssd")
         self.assertEqual([p.when for p in points], [day(0), day(2)])
         self.assertAlmostEqual(points[-1].value, 101.0)
 
@@ -433,14 +433,14 @@ class RealIndexTests(TempDb):
                     self.crawl(day(n), self.prices(factor))
                     self.db.insert_prices([(pid, iso(day(n)), 100.0 * (1 + n), "gjirafa50", stock)
                                            for pid in more])
-                points = analytics.real_index(self.db, "nvme_ssd")
+                points = analytics.real_index(self.db, KOSOVO, "nvme_ssd")
                 self.assertEqual([p.matched for p in points], [12, 12])
                 self.assertAlmostEqual(points[-1].value, 105.0)
 
     def test_nothing_in_stock_makes_no_index(self) -> None:
         for n in range(2):
             self.crawl(day(n), self.prices(1 + n), in_stock=False)
-        self.assertEqual(analytics.real_index(self.db, "nvme_ssd"), [])
+        self.assertEqual(analytics.real_index(self.db, KOSOVO, "nvme_ssd"), [])
 
     def test_back_in_stock_it_is_compared_with_its_last_price_in_stock(self) -> None:
         """Not with what its page said meanwhile."""
@@ -452,7 +452,7 @@ class RealIndexTests(TempDb):
         self.db.insert_prices([(away, iso(day(1)), 10.0, "gjirafa50", False)])
         self.crawl(day(2), rest(1.0))
         self.crawl(day(3), {**rest(1.0), away: 200.0})
-        points = analytics.real_index(self.db, "nvme_ssd")
+        points = analytics.real_index(self.db, KOSOVO, "nvme_ssd")
         self.assertEqual([p.matched for p in points], [12, 11, 11, 12])
         self.assertAlmostEqual(points[-1].value, 100.0 * 2 ** (1 / 12))
 
@@ -460,15 +460,15 @@ class RealIndexTests(TempDb):
         gpus = [self.product(f"g{i}", category="gpu") for i in range(12)]
         self.crawl(day(0), {**self.prices(), **{g: 500.0 for g in gpus}})
         self.crawl(day(1), {**self.prices(), **{g: 1000.0 for g in gpus}})
-        self.assertAlmostEqual(analytics.real_index(self.db, "nvme_ssd")[-1].value, 100.0)
-        self.assertAlmostEqual(analytics.real_index(self.db, "gpu")[-1].value, 200.0)
+        self.assertAlmostEqual(analytics.real_index(self.db, KOSOVO, "nvme_ssd")[-1].value, 100.0)
+        self.assertAlmostEqual(analytics.real_index(self.db, KOSOVO, "gpu")[-1].value, 200.0)
 
     def test_category_card(self) -> None:
         self.crawl(day(0), self.prices())
         self.crawl(day(8), self.prices(1.04))
         self.db.insert_prices([(self.ids[0], iso(day(8) + timedelta(hours=1)), 99.0,
                                 "gjirafa50", False)])           # cheapest, but out of stock
-        card = next(c for c in analytics.category_stats(self.db) if c.key == "nvme_ssd")
+        card = next(c for c in analytics.category_stats(self.db, KOSOVO) if c.key == "nvme_ssd")
         self.assertEqual((card.listed, card.priced, card.in_stock), (12, 12, 11))
         self.assertEqual(card.lowest, 101.0 * 1.04)
         self.assertAlmostEqual(card.since_start, 4.0)
@@ -477,7 +477,7 @@ class RealIndexTests(TempDb):
         self.assertFalse(hasattr(card, "average"))
 
     def test_an_empty_category(self) -> None:
-        card = next(c for c in analytics.category_stats(self.db) if c.key == "ram")
+        card = next(c for c in analytics.category_stats(self.db, KOSOVO) if c.key == "ram")
         self.assertEqual((card.listed, card.priced, card.in_stock, card.lowest),
                          (0, 0, 0, None))
         self.assertEqual((card.index, card.week, card.since_start, card.started),
@@ -558,15 +558,15 @@ class TwoShopTests(TempDb):
     def test_interleaved_crawls_chain_shop_by_shop(self) -> None:
         self.both(day(0), 1, 1)
         self.both(day(1), 1.21, 1)
-        by_shop = analytics.shop_indexes(self.db, "nvme_ssd")
+        by_shop = analytics.shop_indexes(self.db, KOSOVO, "nvme_ssd")
         self.assertEqual({s: round(p[-1].value, 9) for s, p in by_shop.items()},
                          {"gjirafa50": 121.0, "other": 100.0})
-        self.assertAlmostEqual(analytics.real_index(self.db, "nvme_ssd")[-1].value, 110.0)
+        self.assertAlmostEqual(analytics.real_index(self.db, KOSOVO, "nvme_ssd")[-1].value, 110.0)
 
     def test_crawls_sharing_a_stamp_do_not_mix(self) -> None:
         self.both(day(0), 1, 1, apart=timedelta(0))
         self.both(day(1), 1.21, 1, apart=timedelta(0))
-        self.assertEqual([p.matched for p in analytics.shop_indexes(self.db, "nvme_ssd")["other"]],
+        self.assertEqual([p.matched for p in analytics.shop_indexes(self.db, KOSOVO, "nvme_ssd")["other"]],
                          [12, 12])
 
     def test_the_bill_takes_the_cheapest_at_any_shop(self) -> None:
@@ -576,11 +576,11 @@ class TwoShopTests(TempDb):
         theirs = self.product("m", "nvme_ssd", "SSD Kingston NV3 2TB M.2 NVMe", shop="other")
         self.crawl(day(0), {theirs: 150.0}, shop="other")
         self.crawl(day(0) + timedelta(minutes=5), {kit: 300.0, gpu: 700.0, mine: 200.0})
-        bill = analytics.memory_bill(self.db)
+        bill = analytics.memory_bill(self.db, KOSOVO)
         self.assertEqual((bill.total, bill.lines[1].product_id), (1150.0, theirs))
         # A shop's prices are not used once they are over a week behind the other's.
         self.crawl(day(9), {kit: 300.0, gpu: 700.0, mine: 200.0})
-        self.assertEqual(analytics.memory_bill(self.db).total, 1200.0)
+        self.assertEqual(analytics.memory_bill(self.db, KOSOVO).total, 1200.0)
 
 
 class MemoryBillTests(TempDb):
@@ -603,7 +603,7 @@ class MemoryBillTests(TempDb):
         # The cheap kit goes out of stock: the dearer one is what you could buy.
         self.db.insert_prices([(self.kit_cheap, iso(day(31)), 280.0, "gjirafa50", False)])
         self.crawl(day(31), {self.kit_dear: 330.0, self.nvme: 210.0, self.gpu: 690.0})
-        bill = analytics.memory_bill(self.db)
+        bill = analytics.memory_bill(self.db, KOSOVO)
         self.assertEqual([(l.part, l.product_id, l.price) for l in bill.lines],
                          [("32 GB DDR5 kit", self.kit_dear, 330.0),
                           ("2 TB NVMe", self.nvme, 210.0),
@@ -618,19 +618,19 @@ class MemoryBillTests(TempDb):
             self.crawl(day(i), {self.kit_cheap: 300.0, self.nvme: 200.0, self.nvme_1tb: 100.0,
                                 self.gpu: 700.0, drive: 190.0})
             with self.subTest(size=size):
-                line = analytics.memory_bill(self.db).lines[1]
+                line = analytics.memory_bill(self.db, KOSOVO).lines[1]
                 self.assertEqual((line.product_id, line.price), (drive, 190.0))
 
     def test_a_part_with_no_match_in_stock_leaves_the_bill_empty(self) -> None:
         self.crawl(day(0), {self.kit_cheap: 300.0, self.nvme: 200.0})
-        bill = analytics.memory_bill(self.db)
+        bill = analytics.memory_bill(self.db, KOSOVO)
         self.assertEqual((bill.total, bill.month, bill.when), (None, None, None))
         self.assertEqual([l.part for l in bill.lines],
                          ["32 GB DDR5 kit", "2 TB NVMe", "RTX 5070"])
 
     def test_no_change_without_a_bill_a_month_earlier(self) -> None:
         self.crawl(day(0), {self.kit_cheap: 300.0, self.nvme: 200.0, self.gpu: 700.0})
-        bill = analytics.memory_bill(self.db)
+        bill = analytics.memory_bill(self.db, KOSOVO)
         self.assertEqual((bill.total, bill.month), (1200.0, None))
 
 
@@ -651,7 +651,7 @@ class AlertTests(TempDb):
         self.db.insert_prices([(real, ago(1), 200.0, "shop", True)])
         self.db.add_alert(unpriced, "both", 0.5, 1.0)
         self.db.add_alert(real, "both", 5.0, 100.0)                    # 200 vs 100: +100 %
-        self.assertEqual([h.product_id for h in alerts.evaluate(self.db)], [real])
+        self.assertEqual([h.product_id for h in alerts.evaluate(self.db, KOSOVO)], [real])
 
 
 if __name__ == "__main__":

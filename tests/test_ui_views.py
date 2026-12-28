@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
@@ -168,7 +168,7 @@ class AlertThresholdTests(ViewTest):
                         side_effect=lambda *a: (a[3], True)) as dialog:     # accept as offered
             view.alert_btn.click()
         self.assertEqual(dialog.call_count, 1)
-        self.assertEqual([(a["product_id"], a["threshold"]) for a in self.db.alerts()],
+        self.assertEqual([(a["product_id"], a["threshold"]) for a in self.db.alerts(KOSOVO)],
                          [(pid, 12.0)])
 
 
@@ -315,7 +315,7 @@ class ReviewViewTests(ViewTest):
         self.assertEqual(self.view.aside_btn.text(), "Bring back")
         self.select(self.camera)
         self.view.aside_btn.click()
-        self.assertEqual(self.db.review_count(), 2)
+        self.assertEqual(self.db.review_count(KOSOVO), 2)
 
 
 class CategoryFilterTests(ViewTest):
@@ -439,7 +439,7 @@ class MoveTests(ViewTest):
         row = self.db.product(self.module)
         self.assertEqual((row["category"], row["reviewed"]), ("unclassified", "ignored"))
         self.assertIn("was in Desktop RAM", row["review_reason"])
-        self.assertEqual(self.db.review_count(), 0)              # not back in the queue
+        self.assertEqual(self.db.review_count(KOSOVO), 0)              # not back in the queue
 
     def test_a_set_aside_can_be_put_in_a_category_from_review(self) -> None:
         self.view.select_product(self.module)
@@ -3002,7 +3002,7 @@ class SmallWindowTests(WindowTest):
         for shop in ("gjirafa50", "foleja"):
             crawl = self.db.start_crawl(shop, "daily", stamp, "{}")
             self.db.insert_prices([(int(p["id"]), stamp, 790.0, shop, True)
-                                   for p in self.db.products() if p["shop"] == shop])
+                                   for p in self.db.products(KOSOVO) if p["shop"] == shop])
             self.db.end_crawl(crawl, "done", True, stamp, "{}")
         window = self.window()
         window.show_view("dashboard")
@@ -3229,7 +3229,7 @@ class StillChartTests(WindowTest):
         stamp = iso(NOW + timedelta(days=5))
         crawl = self.db.start_crawl("foleja", "daily", stamp, "{}")
         self.db.insert_prices([(int(p["id"]), stamp, 815.0, "foleja", True)
-                               for p in self.db.products() if p["shop"] == "foleja"])
+                               for p in self.db.products(KOSOVO) if p["shop"] == "foleja"])
         self.db.end_crawl(crawl, "done", True, stamp, "{}")
         points = len(chart._series["Graphics cards"].xs)
         seen = self.frames(chart, look, board.refresh)
@@ -3686,7 +3686,7 @@ class KeyboardFocusTests(WindowTest):
         self.monthly_prices()
         for i in range(3):
             self.product(f"Produkt {i}", "unclassified", 10.0 + i, reason="unclear")
-        gpu = self.db.products(category="gpu")[0]["id"]
+        gpu = self.db.products(KOSOVO, category="gpu")[0]["id"]
         self.db.set_watched(gpu, True)
         self.db.add_alert(gpu, "both", 5.0, 100.0)
         self.main = self.window()

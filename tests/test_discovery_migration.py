@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import db as dbmod  # noqa: E402
 from nandtrack.catalog import RETIRED_SKUS  # noqa: E402
@@ -111,7 +111,7 @@ class RebuildTests(unittest.TestCase):
                           (3, "listed", 1), (4, "listed", 1)])     # yours never retire
         self.assertEqual(self.rows("SELECT product_id, enabled FROM alerts ORDER BY id"),
                          [(1, 0), (3, 1)])
-        self.assertEqual(sorted(r["id"] for r in self.db.products()), [3, 4])
+        self.assertEqual(sorted(r["id"] for r in self.db.products(KOSOVO)), [3, 4])
 
     def test_foreign_keys_still_enforced(self) -> None:
         with self.assertRaises(sqlite3.IntegrityError):

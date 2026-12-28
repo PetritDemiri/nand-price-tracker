@@ -26,6 +26,7 @@ class AlertHit:
     direction: str
     change_pct: float
     price: float
+    country: str                 # whose currency it is in
 
     def title(self) -> str:
         return "Price drop" if self.change_pct < 0 else "Price rise"
@@ -35,11 +36,12 @@ class AlertHit:
         return f"{self.name} is {arrow} {abs(self.change_pct):.1f}% at {money(self.price)}"
 
 
-def evaluate(db: Database) -> List[AlertHit]:
+def evaluate(db: Database, country: str) -> List[AlertHit]:
+    """The alerts on products from this country that fire now."""
     latest = db.latest_map()
     hits: List[AlertHit] = []
     now = datetime.now(timezone.utc).isoformat()
-    for rule in db.alerts(enabled_only=True):
+    for rule in db.alerts(country, enabled_only=True):
         if rule["status"] == DELISTED:
             continue
         pid = int(rule["product_id"])
@@ -60,7 +62,7 @@ def evaluate(db: Database) -> List[AlertHit]:
         if fired:
             hits.append(AlertHit(
                 alert_id=int(rule["id"]), product_id=pid, name=rule["name"],
-                direction=direction, change_pct=change, price=price,
+                direction=direction, change_pct=change, price=price, country=country,
             ))
             db.touch_alert(int(rule["id"]), price, now)
     return hits

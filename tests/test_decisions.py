@@ -16,7 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
-from tests import HOME as _HOME  # sets NANDTRACK_HOME before nandtrack loads
+from tests import HOME as _HOME, KOSOVO  # sets NANDTRACK_HOME before nandtrack loads
 
 from nandtrack import classify, decisions, partnumbers, recheck, review, scrape  # noqa: E402
 from nandtrack.catalog import CATEGORIES  # noqa: E402
@@ -78,7 +78,7 @@ class NewUserTests(ShippedTest):
     def test_a_shipped_decision_comes_before_the_rules(self) -> None:
         self.ship(p901=("ram_sodimm", UNSURE), p902=("ignored", SURE), p903=("ram", SERVER))
         self.list(p901=UNSURE, p902=SURE, p903=SERVER)
-        waiting = self.crawl(WEEKLY) and self.db.review_list()
+        waiting = self.crawl(WEEKLY) and self.db.review_list(KOSOVO)
         self.assertEqual((self.at("901"), self.at("902"), self.at("903")),
                          (IN_LAPTOP, ASIDE, ("ram", "assigned", "shipped")))
         self.assertNotIn("901", [r["shop_id"] for r in waiting])
@@ -86,7 +86,7 @@ class NewUserTests(ShippedTest):
         self.assertEqual(self.product("901")["capacity_gb"], 8)
         self.assertEqual(self.product("901")["brand"], "HP")
         self.assertEqual(len(self.rows("gjirafa50:902")), 1)        # priced all the same
-        self.assertIn("902", [r["shop_id"] for r in self.db.review_list(ignored=True)])
+        self.assertIn("902", [r["shop_id"] for r in self.db.review_list(KOSOVO, ignored=True)])
 
     def test_it_is_for_one_product_under_one_name_at_one_shop(self) -> None:
         self.ship(p901=("ram_sodimm", UNSURE + ", e zezë"), p902=("ignored", SURE))
@@ -117,7 +117,7 @@ class NewUserTests(ShippedTest):
         self.crawl(WEEKLY)
         self.assertEqual(self.at("902")[0], "unclassified")
         self.assertIn("ZX8842K16 was put in ram_sodimm", self.product("902")["review_reason"])
-        again = partnumbers.of(self.db, self.crawler().classifier)
+        again = partnumbers.of(self.db, self.crawler().classifier, KOSOVO)
         self.assertTrue(again.classify("RAM Acme ZX8842K16, 16GB DDR4 DIMM").conflict)
 
 

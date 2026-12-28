@@ -244,7 +244,8 @@ def _by_part_number(conn: sqlite3.Connection) -> Callable[[dict], Optional[str]]
     by_shop = {}
     for shop in scrape.shops():
         rules = classify.build(scrape.load_rules(shop.key), set(CATEGORIES))
-        by_shop[shop.key] = (partnumbers.of(conn, rules), replace(rules, part_numbers=[]))
+        by_shop[shop.key] = (partnumbers.of(conn, rules, shop.country),
+                             replace(rules, part_numbers=[]))
 
     def place(verdict: classify.Classification) -> Optional[str]:
         return IGNORED if verdict.status == classify.IGNORED else verdict.category

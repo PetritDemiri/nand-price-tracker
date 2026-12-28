@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from . import classify, partnumbers, scrape
+from . import classify, countries, partnumbers, scrape
 from .catalog import CATEGORIES
 from .db import Database
 from .paths import data_dir
@@ -56,7 +56,7 @@ def plan(db: Database, shop: str = "gjirafa50",
     contradicts the name, or that two listings describe differently, is: that
     is evidence against the category, and the move is back to review."""
     classifier = classifier or classify.build(scrape.load_rules(shop), set(CATEGORIES))
-    listings = partnumbers.of(db, classifier)
+    listings = partnumbers.of(db, classifier, countries.of_shop(shop) or countries.first())
     moves: Dict[Tuple[str, str], List[Move]] = defaultdict(list)
     rows = db.conn.execute(
         "SELECT id, name, category FROM products WHERE shop=? AND category != ? "
