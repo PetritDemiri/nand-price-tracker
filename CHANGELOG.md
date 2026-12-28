@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.8.1
+
+The monthly memory prices are credited to the right source. In short:
+
+- **The right name for the source.** The app and the README had it wrong: the monthly prices come
+  from Stanford's **DAM project**, short for Differentiated Access Memories, and are compiled by
+  David Shim.
+- **A shorter note under the dashboard's chart**, so that the page no longer scrolls on a
+  1920x1080 screen at 125 % scaling.
+
+In detail:
+
+- The note still says where the monthly prices come from, that they are in dollars, that diamonds
+  are a stand-in and that graphics cards have none. It names each category's share of listings
+  once, and no longer says when a split is almost even or which lines lie over each other.
+- Settings calls these prices **Monthly memory prices** instead of Market index: they are prices
+  by the month, not an index.
+- The reason SATA SSDs are drawn with NVMe prices was put wrongly, too: the file does have SATA hard
+  disks, but no SATA SSDs.
+- Nothing changes in your prices, your settings or what the chart draws.
+
 ## v2.8.0
 
 Everything on screen is now a real price, and the app is easier to look at. In short:
@@ -385,7 +406,7 @@ Start with Windows stays on, every start and every crawl pause leaves a line in 
 The market index follows real monthly memory prices, and the charts hold still.
 
 - **The market index reads Stanford's monthly memory prices**: the cheapest DDR5,
-  DDR4 and NVMe per GB on Amazon, from the Digital Assets Model. The dashboard's 3M, 1Y
+  DDR4 and NVMe per GB on Amazon, from Stanford's DAM project. The dashboard's 3M, 1Y
   and All views ring each month where memory and SSDs had the modelled curve;
   nothing is filled in between or carried on past the last month. Graphics cards
   aren't in the file and keep the model. As before it is context only, and off

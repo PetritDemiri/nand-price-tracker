@@ -60,21 +60,17 @@ def _dearer(change: float) -> str:
             else "about the same price")
 
 
-# Two generations closer than this, in shares of the listings, are an even split.
-NEARLY_EVEN = 0.10
-
-
-def _match(stat) -> str:
-    """The monthly prices a category is drawn with, and how many of its listings they fit."""
-    source, prices = stat.context_source, f"{stat.context_source} prices"
-    if source not in stat.shares:
-        return prices
-    share = stat.shares[source]
-    other, rest = max(((g, s) for g, s in stat.shares.items() if g != source),
-                      key=lambda pair: pair[1])
-    if share - rest < NEARLY_EVEN:
-        return f"{prices} (almost an even split: {share:.0%} {source}, {rest:.0%} {other})"
-    return f"{prices} ({share:.0%} of its listings)"
+def _drawn_as(stats) -> str:
+    """The monthly prices these categories are drawn with, and how many of their listings
+    they fit: "DDR5 for Desktop RAM (60% of its listings) and Laptop RAM (56%)"."""
+    by_source: Dict[str, list] = {}
+    said = False                             # what the share is of, once
+    for stat in stats:
+        share = stat.shares.get(stat.context_source)
+        of = "" if share is None else f" ({share:.0%}{'' if said else ' of its listings'})"
+        said = said or share is not None
+        by_source.setdefault(stat.context_source, []).append(stat.label + of)
+    return ", ".join(f"{source} for {_names(some)}" for source, some in by_source.items())
 
 
 class Dashboard(QWidget):
@@ -594,8 +590,9 @@ class Dashboard(QWidget):
         self._show_note()
 
     def _context_note(self, cats) -> str:
-        """Which series each category's dashed line comes from, how many of its
-        listings that series is, and which one only stands in."""
+        """Where the dashed lines come from, which prices each category is drawn with, how
+        many of its listings those are, and which only stand in. Short: at 125 % scaling
+        a line more makes the page scroll."""
         drawn = [c for c in cats if c.context]
         if not drawn:
             if self.settings.index_provider == "off":
@@ -605,22 +602,14 @@ class Dashboard(QWidget):
         last = max(c.context[-1][0] for c in drawn)
         own = [c for c in drawn if c.key not in marketdata.STAND_INS]
         stand_ins = [c for c in drawn if c.key in marketdata.STAND_INS]
-        note = ("Dashed lines are the cheapest price per GB on Amazon each month, in dollars, to "
-                f"{last:%b %Y}, from {marketdata.FEED_NAME}: 100 in the month the index starts or "
-                "the last one before it. They are context, not prices here.")
+        note = ("Dashed, as context: the cheapest price per GB on Amazon each month, in dollars, "
+                f"to {last:%b %Y}, from {marketdata.FEED_NAME}.")
         if own:
-            note += " Rings: " + " ".join(f"{c.label}, {_match(c)}." for c in own)
-        for source in dict.fromkeys(c.context_source for c in own):
-            same = [c.label for c in own if c.context_source == source]
-            if len(same) > 1:
-                note += f" {_names(same)} are drawn over each other."
+            note += f" Rings: {_drawn_as(own)}."
         if stand_ins:
-            note += " Diamonds, a stand-in: " + " ".join(
-                f"{c.label}, {c.context_source} prices, {marketdata.STAND_INS[c.key]}."
-                for c in stand_ins)
+            note += f" Diamonds, a stand-in: {_drawn_as(stand_ins)}."
         if len(drawn) < len(cats):
-            note += (" There are no monthly prices for "
-                     f"{_names(c.label for c in cats if not c.context)} yet.")
+            note += f" None for {_names(c.label for c in cats if not c.context)} yet."
         return note
 
     def _show_note(self) -> None:

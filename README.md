@@ -303,10 +303,11 @@ products stays without one. Until there is a change to show, the card says so in
 ### Monthly memory prices, as context
 
 The dashboard chart opens on **Real prices**: just the period the crawls
-cover. Settings → Market index can put monthly prices behind them, dashed and faded,
+cover. Settings → Monthly memory prices can put monthly prices behind them, dashed and faded,
 to show the shape of the shortage since September 2025: the cheapest new DDR5 and DDR4
-memory and the cheapest consumer NVMe drive per GB on Amazon, in US dollars, from
-[Stanford's Digital Assets Model](https://dam.stanford.edu/memory-prices.html). With them
+memory and the cheapest consumer NVMe drive per GB on Amazon, in US dollars. They are
+[compiled by David Shim](https://dam.stanford.edu/memory-prices.html) for Stanford's DAM project,
+short for Differentiated Access Memories, which researches the memory of future computers. With them
 come buttons for longer spans: 3M, 1Y and All. Without them there is a button only once it has
 more to show: 3M when the real prices go back more than three months, 1Y after more than a year.
 
@@ -319,10 +320,10 @@ more to show: 3M when the real prices go back more than three months, 1Y after m
   the real index starts, or in the last month before it.
 - **What follows what.** Each RAM category follows the DDR5 or the DDR4 series,
   whichever most of its listings are, and the note under the chart gives the share: "DDR5
-  prices (61% of its listings)". Within ten points of each other it says
-  the split is almost even. It is counted again with every crawl, so the series can
+  for Desktop RAM (61% of its listings)". If both follow the same one, their lines lie over
+  each other. It is counted again with every crawl, so the series can
   change. NVMe SSDs follow the NVMe series. SATA SSDs show it too, as a
-  **stand-in** drawn with diamonds instead of rings, as the file leaves SATA drives
+  **stand-in** drawn with diamonds instead of rings, as the file leaves SATA SSDs
   out. It has no graphics cards, so they have no dashed line yet.
 - **It is a lowest price, so it jumps** when one cheap listing comes or goes.
 - **When the file can't be had or has changed,** the chart keeps the last good

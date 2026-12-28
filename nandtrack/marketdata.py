@@ -1,9 +1,10 @@
 """Monthly memory prices from outside, as context behind the real index.
 
-Stanford's Digital Assets Model publishes one file with several categories in
-it: DRAM, NAND, hard disks and HBM, each in one or more named series and some
-in several units. A row belongs to a series, so this picks the series it needs
-by name, and finds the columns by name too: new ones are added at the end.
+Stanford's DAM project (Differentiated Access Memories) publishes them in one file,
+compiled by David Shim: dam.stanford.edu/memory-prices.html. It has several categories
+in it: DRAM, NAND, hard disks and HBM, each in one or more named series and some in
+several units. A row belongs to a series, so this picks the series it needs by name,
+and finds the columns by name too: new ones are added at the end.
 
 Only dollars per GB of DRAM and NAND are read. A row covers a whole calendar
 month and appears once that month is over, so a series is one point a month
@@ -31,7 +32,7 @@ from typing import Dict, List, Tuple
 from .market import BASELINE_DATE
 
 FEED = "stanford"                        # settings.index_provider, and the cache's key
-FEED_NAME = "Stanford's Digital Assets Model"
+FEED_NAME = "Stanford's DAM project"
 
 # The series read, by what each holds: (category, series) in the file. Not "DRAM
 # cheapest": it follows whatever generation is being cleared out, in most months
@@ -50,8 +51,9 @@ CHOICES: Dict[str, Tuple[str, ...]] = {
     "nvme_ssd": ("NVMe",),
     "sata_ssd": ("NVMe",),
 }
-# Drawn with a series that holds none of it, and why. The chart marks and says so.
-STAND_INS: Dict[str, str] = {"sata_ssd": "as the file has no SATA drives"}
+# Drawn with a series that holds none of it, as the file has no SATA SSDs. The chart marks
+# and says so.
+STAND_INS = ("sata_ssd",)
 METRIC, UNIT = "usd_per_gb", "USD/GB"
 COLUMNS = ("date", "category", "series", "metric", "value", "unit")
 

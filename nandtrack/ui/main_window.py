@@ -691,7 +691,7 @@ class MainWindow(QMainWindow):
 
     def _go_quiet(self) -> None:
         """Before all data is deleted: nothing that is still on its way - a timer, a
-        page the worker just read, the market index - may reach the database again."""
+        page the worker just read, the monthly prices - may reach the database again."""
         self.fetcher.blockSignals(True)
         self.settings_view.blockSignals(True)
         for timer in self.findChildren(QTimer):

@@ -1,4 +1,4 @@
-"""The market index: one series picked out of Stanford's file, drawn by the month.
+"""The monthly memory prices: one series picked out of Stanford's file, drawn by the month.
 
 Offline: the rows below are copied from the real file (1 December 2026), cut
 down. The Settings and chart tests need Qt and skip without it.
@@ -298,6 +298,15 @@ class SettingsPageTests(QtTest):
     def choose(self, page, provider: str) -> None:
         page.index_provider.setCurrentIndex(page.index_provider.findData(provider))
 
+    def test_settings_names_the_source(self) -> None:
+        from PySide6.QtWidgets import QGroupBox, QLabel
+        box, = [b for b in self.page().findChildren(QGroupBox)
+                if b.title() == "Monthly memory prices"]
+        said = " ".join(label.text() for label in box.findChildren(QLabel))
+        for words in ("from Stanford's DAM project.", "in dollars", "NVMe as a stand-in",
+                      "no graphics cards", "personal, non-commercial use"):
+            self.assertIn(words, said)
+
     def test_choosing_the_source_fetches_it_there_and_then(self) -> None:
         self.settings.index_provider = "off"
         page = self.page()
@@ -424,13 +433,11 @@ class MonthlyChartTests(QtTest):
         dash.refresh()
         self.assertNotIn("Graphics cards", dash.chart._series)     # nothing real either yet
         note = dash.legend_note.text()
-        for words in ("to Nov 2026, from Stanford", "in dollars",
-                      "Rings: Desktop RAM, DDR5 prices (60% of its listings). "
-                      "Laptop RAM, DDR4 prices (75% of its listings). "
-                      "NVMe SSDs, NVMe prices. Diamonds, a stand-in: SATA SSDs, NVMe prices, as "
-                      "the file has no SATA drives. There are no monthly prices for Graphics "
-                      "cards yet."):
-            self.assertIn(words, note)
+        self.assertTrue(note.endswith(
+            " Dashed, as context: the cheapest price per GB on Amazon each month, in dollars, to "
+            "Nov 2026, from Stanford's DAM project. Rings: DDR5 for Desktop RAM (60% of its "
+            "listings), DDR4 for Laptop RAM (75%), NVMe for NVMe SSDs. Diamonds, a stand-in: NVMe "
+            "for SATA SSDs. None for Graphics cards yet."), note)
         marks = {k[10:]: (c.opts["symbol"], c.opts["symbolSize"], c.zValue())
                  for k, c in dash.chart._curves.items() if k.startswith("__behind__")}
         self.assertEqual({label: mark[0] for label, mark in marks.items()},
@@ -512,21 +519,20 @@ class MonthlyChartTests(QtTest):
 
     def test_memory_follows_what_most_of_its_listings_are(self) -> None:
         note = self.caption(ram={"DDR5": 1, "DDR4": 4}, ram_sodimm={"DDR5": 4, "DDR4": 1})
-        self.assertIn("Desktop RAM, DDR4 prices (80% of its listings).", note)
-        self.assertIn("Laptop RAM, DDR5 prices (80% of its listings).", note)
+        self.assertIn("Rings: DDR4 for Desktop RAM (80% of its listings), "
+                      "DDR5 for Laptop RAM (80%), NVMe for NVMe SSDs.", note)
         self.assertAlmostEqual(self.drawn["ram"][0][1], 2.116 / 6.451 * 100)
         self.assertAlmostEqual(self.drawn["ram_sodimm"][0][1], 2.177 / 15.202 * 100)
 
-    def test_a_near_even_split_is_said(self) -> None:
+    def test_two_that_follow_the_same_are_named_together(self) -> None:
         note = self.caption(ram={"DDR5": 10, "DDR4": 11, "other": 1},
                             ram_sodimm={"DDR5": 9, "DDR4": 11})
-        self.assertIn("Desktop RAM, DDR4 prices (almost an even split: 50% DDR4, 45% DDR5).", note)
-        self.assertIn("Laptop RAM, DDR4 prices (55% of its listings).", note)
-        self.assertIn("Desktop RAM and Laptop RAM are drawn over each other.", note)
+        self.assertIn("Rings: DDR4 for Desktop RAM (50% of its listings) and Laptop RAM (55%), "
+                      "NVMe for NVMe SSDs.", note)
 
     def test_with_no_listings_no_share_is_claimed(self) -> None:
         note = self.caption()
-        self.assertIn("Desktop RAM, DDR5 prices. Laptop RAM, DDR5 prices.", note)
+        self.assertIn("Rings: DDR5 for Desktop RAM and Laptop RAM, NVMe for NVMe SSDs.", note)
         self.assertNotIn("%", note)
 
     def test_losing_its_series_does_not_switch_a_category_to_the_other(self) -> None:
@@ -541,8 +547,8 @@ class MonthlyChartTests(QtTest):
         self.addCleanup(dash.deleteLater)
         dash.refresh()
         note = dash.legend_note.text()
-        self.assertIn("Rings: NVMe SSDs, NVMe prices.", note)
-        self.assertIn("no monthly prices for Desktop RAM, Laptop RAM and Graphics cards yet.", note)
+        self.assertIn("Rings: NVMe for NVMe SSDs.", note)
+        self.assertIn("None for Desktop RAM, Laptop RAM and Graphics cards yet.", note)
         self.assertNotIn("DDR5", note)
 
 

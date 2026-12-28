@@ -312,7 +312,7 @@ class SettingsView(QWidget):
         return box
 
     def _index_group(self) -> QGroupBox:
-        box = QGroupBox("Market index")
+        box = QGroupBox("Monthly memory prices")
         layout = QVBoxLayout(box)
         layout.setSpacing(9)
 
@@ -421,7 +421,7 @@ class SettingsView(QWidget):
                 self._index_fetched.emit(url, fetched)
             except RuntimeError:                 # the window closed meanwhile
                 pass
-        threading.Thread(target=work, name="market-index", daemon=True).start()
+        threading.Thread(target=work, name="monthly-prices", daemon=True).start()
 
     def _on_index_fetched(self, url: str, fetched) -> None:
         self._fetching_index = False

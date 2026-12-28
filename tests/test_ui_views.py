@@ -2975,6 +2975,26 @@ class SmallWindowTests(WindowTest):
         self.assertLessEqual(chart._key.geometry().bottom(), chart.plot.geometry().top())
 
     def test_the_dashboard_does_not_scroll_for_a_few_pixels(self) -> None:
+        self.does_not_scroll()
+
+    def test_nor_with_the_note_on_the_monthly_prices(self) -> None:
+        for kind, parts in (("ram", "555558888"), ("ram_sodimm", "5558")):
+            for i, part in enumerate(parts):
+                self.product(f"Memorie {kind} {i}", kind, 90.0, interface="DDR5-5600" if part == "5"
+                             else "DDR4-3200")
+        self.monthly()
+        board = self.does_not_scroll()
+        for button in board._range_buttons.values():
+            button.click()
+            for _ in range(8):
+                self.app.processEvents()
+            self.assertEqual(board.scroll.verticalScrollBar().maximum(), 0, button.text())
+        for words in ("in dollars", "to Nov 2026", "from Stanford's DAM project",
+                      "DDR5 for Desktop RAM (56% of its listings) and Laptop RAM (75%)",
+                      "Diamonds, a stand-in: NVMe for SATA SSDs", "None for Graphics cards"):
+            self.assertIn(words, board.legend_note.text())
+
+    def does_not_scroll(self) -> Dashboard:
         """A 1920x1080 screen at 125 % leaves 785 pixels inside the window. Windows' letters
         make the page 6 higher there than it is here."""
         self.two_shops()
@@ -2996,6 +3016,7 @@ class SmallWindowTests(WindowTest):
         self.assertTrue(board.shop_row.isVisible() and board.legend_note.text())
         self.assertEqual({c.height() for c in board._cards.values()}, {187})
         self.assertEqual(board.scroll.verticalScrollBar().maximum(), 0)
+        return board
 
     def test_the_longest_entries_of_the_filters_fit_beside_their_arrows(self) -> None:
         from PySide6.QtWidgets import QStyle, QStyleOptionComboBox
@@ -3026,7 +3047,7 @@ class SmallWindowTests(WindowTest):
         self.named = 0
         self.check()
 
-    def test_the_caption_of_the_market_index_fits(self) -> None:
+    def test_the_note_on_the_monthly_prices_fits(self) -> None:
         self.monthly()
         self.named = 4                                   # no graphics cards in the file
         self.check((1040, 640), (1360, 860))
