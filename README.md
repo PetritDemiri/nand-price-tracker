@@ -491,6 +491,7 @@ rules are fixed. Nothing is made up to fill the gap.
 run.py                  launcher
 nandtrack/
   app.py                startup: open the database, show the window
+  parts.py              slow work in small parts, so the window keeps answering
   paths.py              where data lives (%APPDATA%\NANDTrack)
   config.py             settings, saved as JSON in %APPDATA%
   db.py                 SQLite: products, prices, crawls, alerts (WAL, one conn per thread)

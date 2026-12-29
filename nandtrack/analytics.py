@@ -27,6 +27,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 from . import classify, countries, market, marketdata
 from .catalog import CATEGORIES, CATEGORY_ORDER
 from .db import Database, parse_iso
+from .parts import Parts, whole
 
 log = logging.getLogger("nandtrack.analytics")
 
@@ -135,9 +136,17 @@ class ProductStat:
 def product_stats(db: Database, country: str, category: Optional[str] = None,
                   watched_only: bool = False,
                   include_delisted: bool = False) -> List[ProductStat]:
+    return whole(product_stats_in_parts(db, country, category, watched_only, include_delisted))
+
+
+def product_stats_in_parts(db: Database, country: str, category: Optional[str] = None,
+                           watched_only: bool = False,
+                           include_delisted: bool = False) -> Parts[List[ProductStat]]:
     rows = db.products(country, category=category, watched_only=watched_only,
                        include_delisted=include_delisted, with_prices=True)
+    yield
     week_then = db.price_between_map(*_window(7))
+    yield
     moments: Dict[str, datetime] = {}        # a crawl's products share its stamp
 
     def moment(ts: Optional[str]) -> Optional[datetime]:
@@ -148,6 +157,8 @@ def product_stats(db: Database, country: str, category: Optional[str] = None,
     stats: List[ProductStat] = []
     for (pid, sku, name, kind, brand, capacity_gb, form_factor, interface, watched, status,
          shop, custom, last_ts, current, first_ts, first, in_stock, stock_ts, low, high) in rows:
+        if len(stats) % 500 == 499:
+            yield
         then, was_in_stock = week_then.get(pid, (None, None))
         # As in the index, only from one price in stock to another. stock_ts: a price whose
         # stock isn't known, or that sold out since, is not in stock.
@@ -282,6 +293,22 @@ def all_shop_indexes(db: Database, country: str) -> Dict[str, Dict[str, List[Ind
             if points:
                 out[category][shop] = points
     return out
+
+
+def link_in_parts(db: Database, country: str) -> Parts[None]:
+    """Store the links all_shop_indexes would find missing, one shop's category at a time, so
+    that it has nothing left to do. Each is read and stored in one go, like there. If the
+    database can't be written to, it is left to all_shop_indexes, which can do without."""
+    least = countries.get(country).min_matched
+    for one in _unlinked(*_crawls_and_links(db, country)):
+        yield
+        try:
+            with db.index_update(index_rule()) as store:
+                crawls, links = _crawls_and_links(db, country)
+                if one in links:
+                    _extend(db, crawls, {one: links[one]}, store, least)
+        except sqlite3.OperationalError:
+            return
 
 
 def _crawls_and_links(db: Database, country: str
@@ -617,6 +644,10 @@ class Bill:
 
 
 def memory_bill(db: Database, country: str) -> Bill:
+    return whole(memory_bill_in_parts(db, country))
+
+
+def memory_bill_in_parts(db: Database, country: str) -> Parts[Bill]:
     """The cheapest in-stock match for each part at any shop in the country, as of the latest
     complete crawl (each other shop's latest by then, if no older than
     FOLLOWED_FOR), and what the same rule gave about 30 days earlier. Matches are by
@@ -627,13 +658,16 @@ def memory_bill(db: Database, country: str) -> Bill:
     shop_of: Dict[int, str] = {}
     for part in BILL:
         ids = []
-        for row in db.products(country, category=part.category):
+        for i, row in enumerate(db.products(country, category=part.category)):
+            if i % 50 == 0:                  # the first time, each name has to be read
+                yield
             if part.matches(classify.specs(row["name"], part.category)):
                 ids.append(int(row["id"]))
                 names[int(row["id"])] = row["name"]
                 shop_of[int(row["id"])] = row["shop"] or ""
         matching[part.label] = ids
     empty = Bill([BillLine(part.label, None, "", None) for part in BILL], None, None, None)
+    yield
     buyable = [db.last_in_stock(ids) if ids else None for ids in matching.values()]
     if None in buyable:
         return empty

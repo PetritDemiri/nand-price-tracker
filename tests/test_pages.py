@@ -17,7 +17,8 @@ from tests import HOME, KOSOVO  # noqa: F401  sets NANDTRACK_HOME before nandtra
 from tests.test_ui_views import NOW, QApplication, WindowTest
 
 if QApplication is not None:
-    from PySide6.QtCore import QEvent, QObject, Qt
+    from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
+    from PySide6.QtGui import QKeyEvent, QMouseEvent, QWheelEvent
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (QAbstractButton, QComboBox, QScrollArea, QWidget)
     from nandtrack.config import Settings
@@ -29,6 +30,13 @@ if QApplication is not None:
 
 SMALL, DEFAULT = (1040, 640), (1360, 860)
 NEVER = 10 ** 8
+
+
+def asked(page) -> str:
+    """The method that makes a page's figures, whether at once - refresh() goes through it
+    too - or in parts."""
+    return "refresh_in_parts" if hasattr(page, "refresh_in_parts") else "refresh"
+
 
 if QApplication is not None:
     class Film(QObject):
@@ -274,7 +282,7 @@ class NothingOldTests(PagesTest):
     def test_nothing_is_made_twice(self) -> None:
         main = self.everything_seen()
         for page in main._views.values():
-            page.refresh = mock.Mock(side_effect=AssertionError)
+            setattr(page, asked(page), mock.Mock(side_effect=AssertionError))
         for key in [*main._views] * 2:
             main.show_view(key)
             self.idle(main)
@@ -283,35 +291,38 @@ class NothingOldTests(PagesTest):
         main = self.open()
         self.idle(main)
         for page in main._views.values():
-            page.refresh = mock.Mock(side_effect=AssertionError)
+            setattr(page, asked(page), mock.Mock(side_effect=AssertionError))
         with mock.patch.object(pages, "settle", side_effect=AssertionError):
             for key in main._views:
                 main.show_view(key)
 
     def test_one_small_step_at_a_time(self) -> None:
-        with mock.patch.object(pages, "SOON_MS", NEVER):
+        with mock.patch.object(pages, "SOON_MS", NEVER), mock.patch.object(pages, "STEP_MS", 0):
             main = self.open()
             while main.pages.unstyled:
                 self.app.processEvents()
             made = []
             for key, page in main._views.items():
-                page.refresh = mock.Mock(side_effect=lambda k=key, do=page.refresh: (made.append(k), do()))
+                how = asked(page)
+                setattr(page, how, mock.Mock(side_effect=lambda k=key, do=getattr(page, how):
+                                             (made.append(k), do())[1]))
             steps = 0
             while main.pages._do_next():
                 steps += 1
-                self.assertLess(steps, 60)
+                self.assertLess(steps, 400)
                 self.assertLessEqual(len(made), steps)
                 if steps == 1:
-                    self.assertEqual(len(made), 1)
+                    self.assertEqual(made, ["ram"])
             self.assertEqual(sorted(made), sorted(set(main._views) - {"dashboard"}))
-            self.assertGreaterEqual(steps, 3 * len(made), "made, laid out and drawn in turns")
+            self.assertGreaterEqual(steps, 10 * len(made), "read, filled, laid out and drawn in turns")
 
     def test_the_window_has_a_turn_between_two_steps(self) -> None:
         with mock.patch.object(pages, "SOON_MS", NEVER), mock.patch.object(pages, "BETWEEN_MS", 7):
             main = self.open()
-            while main.pages.unstyled:
+            while main.pages.styling.isActive():
                 self.app.processEvents()
-            with mock.patch.object(main.pages, "_do_next", wraps=main.pages._do_next) as step:
+            with mock.patch.object(main.pages, "_do_next", wraps=main.pages._do_next) as step, \
+                    mock.patch.object(pages, "SOON_MS", 0):
                 main.pages._step()
             self.assertEqual(step.call_count, 1)
             self.assertEqual((main.pages.preparing.isActive(), main.pages.preparing.interval()),
@@ -320,11 +331,48 @@ class NothingOldTests(PagesTest):
     def test_it_waits_while_a_mouse_button_is_down(self) -> None:
         with mock.patch.object(pages, "SOON_MS", NEVER):
             main = self.open()
+            while main.pages.styling.isActive():
+                self.app.processEvents()
             with mock.patch.object(pages.QApplication, "mouseButtons",
                                    return_value=Qt.LeftButton), \
+                 mock.patch.object(pages, "SOON_MS", 0), \
                  mock.patch.object(pages.Pages, "_do_next", side_effect=AssertionError):
                 main.pages._step()
             self.assertTrue(main.pages.preparing.isActive())
+
+    def test_it_waits_while_you_type_scroll_or_click(self) -> None:
+        main = self.open()
+        self.idle(main)
+        while main.pages.styling.isActive():
+            self.app.processEvents()
+        window, at = main.windowHandle(), QPointF(5, 5)
+        with mock.patch.object(pages, "SOON_MS", 60_000), \
+                mock.patch.object(pages.QApplication, "mouseButtons", return_value=Qt.NoButton), \
+                mock.patch.object(main.pages, "_do_next", return_value=False) as step:
+            for event in (QKeyEvent(QEvent.Type.KeyPress, Qt.Key_Shift, Qt.ShiftModifier),
+                          QWheelEvent(at, at, QPoint(), QPoint(0, 120), Qt.NoButton,
+                                      Qt.NoModifier, Qt.NoScrollPhase, False),
+                          QMouseEvent(QEvent.Type.MouseButtonPress, at, at, Qt.LeftButton,
+                                      Qt.LeftButton, Qt.NoModifier),
+                          QMouseEvent(QEvent.Type.MouseButtonRelease, at, at, Qt.LeftButton,
+                                      Qt.NoButton, Qt.NoModifier)):
+                main.pages._last_input = time.monotonic() - 3600
+                main.pages._step()
+                self.assertEqual(step.call_count, 1, event.type())
+                step.reset_mock()
+                self.app.sendEvent(window, event)
+                main.pages._step()
+                step.assert_not_called()
+                self.assertTrue(main.pages.preparing.isActive())        # but it comes back
+
+    def test_it_waits_while_a_list_is_open(self) -> None:
+        main = self.open()
+        self.idle(main)
+        with mock.patch.object(pages.QApplication, "activePopupWidget", return_value=main), \
+                mock.patch.object(pages, "SOON_MS", 0), \
+                mock.patch.object(main.pages, "_do_next") as step:
+            main.pages._step()
+        step.assert_not_called()
 
     def test_after_a_crawl(self) -> None:
         main = self.everything_seen()
@@ -446,7 +494,7 @@ class NothingOldTests(PagesTest):
             price = 2.0 + len(self.db.export_rows([self.kit]))
             self.db.insert_prices([(self.kit, iso(datetime.now(timezone.utc) + timedelta(
                 hours=price)), price, "gjirafa50", True)])
-            with mock.patch.object(CategoryView, "refresh", side_effect=AssertionError):
+            with mock.patch.object(CategoryView, "refresh_in_parts", side_effect=AssertionError):
                 main._on_catalog_changed()                  # nobody is looking
                 self.app.processEvents()
             self.assertGreaterEqual(main.pages.preparing.interval(), pages.OUT_OF_SIGHT_MS)

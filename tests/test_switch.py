@@ -288,7 +288,7 @@ class SwitchingTests(SwitchCase):
             main.show_view(key)
             self.idle(main)
             twin = main._views[f"{key}@{OTHER}"]
-            with mock.patch.object(twin, "refresh") as again:
+            with mock.patch.object(twin, "refresh_in_parts") as again:
                 self.press(main, OTHER)
             again.assert_not_called()
             self.assertIs(self.page(main), twin)
@@ -298,7 +298,7 @@ class SwitchingTests(SwitchCase):
         main = self.start()
         self.settings.track(SKOPJE, False)
         main._on_settings_changed()
-        with mock.patch.object(main.dashboards[OTHER], "refresh") as for_nobody:
+        with mock.patch.object(main.dashboards[OTHER], "refresh_in_parts") as for_nobody:
             main.pages.touched()
             self.idle(main)
         for_nobody.assert_not_called()
@@ -353,6 +353,178 @@ class SwitchingTests(SwitchCase):
         self.assertEqual((self.page(main).country, self.page(main)._selected_ids()), (OTHER, [pid]))
 
 
+class LaterTests(SwitchCase):
+    """The other country's pages come after the window: when, and that it changes nothing."""
+
+    KEYS = ("dashboard", *CATEGORY_ORDER)
+
+    def named(self, country: str) -> set:
+        return {key if country == FIRST else f"{key}@{country}" for key in self.KEYS}
+
+    def quiet(self):
+        """A window that prepares nothing by itself; main.pages._do_next() does one part."""
+        for name, value in (("SOON_MS", NEVER), ("STEP_MS", 0)):
+            patch = mock.patch.object(pages, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        main = self.window()
+        main.fetcher = mock.Mock()
+        main.resize(*DEFAULT)
+        while main.pages.styling.isActive():
+            self.app.processEvents()
+        return main
+
+    def look(self, main, country: str, key: str) -> tuple:
+        """All that a page says and shows once it was opened."""
+        main.show_country(country)
+        main.show_view(key)
+        for _ in range(5):
+            self.app.processEvents()
+        page = self.page(main)
+        self.assertEqual((page.country, main.pages.button()), (country, key))
+        lines = page.chart._series
+        self.assertEqual({name for name in page.chart._curves if name[:2] != "__"},
+                         set(lines), "every line is drawn")
+        return (_all_items(page), repr(lines), page.chart.plot.viewRange(),
+                page.grab().toImage())
+
+    def said(self, main) -> dict:
+        return {(country, key): self.look(main, country, key)
+                for country in (OTHER, FIRST) for key in self.KEYS}
+
+    def same(self, got: dict, wanted: dict, when: str) -> None:
+        self.assertEqual(got.keys(), wanted.keys())
+        for page in wanted:
+            for what, a, b in zip(("texts", "lines", "range", "picture"), got[page], wanted[page]):
+                self.assertTrue(a == b, f"{what} of {page}, {when}")
+
+    def test_the_window_opens_with_the_country_shown_last(self) -> None:
+        yours = {"watchlist", "review", "settings"}
+        for country, other in ((FIRST, OTHER), (OTHER, FIRST)):
+            self.settings.country = country
+            main = self.quiet()
+            self.assertEqual(set(main._views), self.named(country) | yours)
+            self.assertEqual(self.page(main).country, country)
+            order = []
+            while main.pages._do_next():
+                order += [name for name in main.pages._work_of[:1] if name not in order]
+                whole = [name for name in self.named(other) & set(main._views)
+                         if name not in main.pages._drawn]
+                self.assertLessEqual(len(whole), 1, "one page at a time")
+            self.assertEqual(set(main._views), self.named(country) | self.named(other) | yours)
+            self.assertEqual(set(order[-6:]), self.named(other), "the others' come last")
+            self.delete_widgets()
+
+    def test_nothing_extra_with_one_country(self) -> None:
+        self.settings.track(SKOPJE, False)
+        main = self.start()
+        self.assertEqual(set(main._views), self.named(FIRST) | {"watchlist", "review", "settings"})
+        self.assertFalse(main.pages._makers)
+        self.assertFalse(main.pages.preparing.isActive())
+
+    def test_a_click_that_comes_first_makes_that_page_alone(self) -> None:
+        main = self.quiet()
+        for key in ("gpu", "dashboard", "ram"):
+            main.show_view(key)
+            self.app.processEvents()
+            before = set(main._views)
+            film = Film(main)
+            was = film.picture()
+            QTest.mouseClick(main.switch.buttons[OTHER], Qt.LeftButton)
+            for _ in range(5):
+                self.app.processEvents()
+            film.stop()
+            self.assertEqual(set(main._views) - before, {f"{key}@{OTHER}"})
+            changed = [frame for frame in film.frames if frame != was]
+            self.assertTrue(changed)
+            for frame in changed:
+                self.assertEqual(frame, film.frames[-1], key)
+            main.show_country(FIRST)
+
+    def test_early_or_late_it_is_the_same(self) -> None:
+        main = self.quiet()
+        while main.pages._do_next():
+            pass
+        ready = self.said(main)
+        self.assertIn("\u20ac", "".join(ready[FIRST, "dashboard"][0]))
+        self.assertIn(" den", "".join(ready[OTHER, "dashboard"][0]))
+        self.delete_widgets()
+        self.same(self.said(self.quiet()), ready, "each made when it was opened")
+
+    def test_broken_off_anywhere_it_is_the_same(self) -> None:
+        main = self.quiet()
+        wanted = self.said(main)
+        self.delete_widgets()
+        for name in (f"dashboard@{OTHER}", f"gpu@{OTHER}"):
+            key, parts, ended = name.split("@")[0], 0, False
+            while not ended:
+                main = self.quiet()
+                with mock.patch.object(main.pages, "_next", return_value=name):
+                    for _ in range(parts):
+                        main.pages._do_next()
+                    ended = name in main.pages._drawn
+                got = self.look(main, OTHER, key)
+                self.same({name: got}, {name: wanted[OTHER, key]}, f"after {parts} parts")
+                self.settings.country = FIRST
+                self.delete_widgets()
+                parts += 4
+            self.assertGreater(parts, 20)
+
+    def test_a_price_that_comes_meanwhile_is_in_all_of_it(self) -> None:
+        kits = [int(p["id"]) for p in self.db.products(OTHER, "ram")]
+        name = f"dashboard@{OTHER}"
+        main = self.quiet()
+        with mock.patch.object(main.pages, "_next",
+                               side_effect=lambda: "" if name in main.pages._drawn else name):
+            parts = 0
+            while main.pages._do_next():
+                parts += 1
+                if parts == 12:
+                    self.assertTrue(main.pages._work)
+                    self.crawl(SKOPJE, NOW + timedelta(minutes=1), {
+                        **{int(p["id"]): 8000.0 for p in self.db.products(OTHER)},
+                        **dict.fromkeys(kits, 4321.0)})
+        got = _all_items(main._views[name])
+        self.assertIn("4,321 den", "".join(got))
+        self.delete_widgets()
+        self.settings.country = OTHER
+        self.assertEqual(got, _all_items(self.page(self.quiet())))
+
+    def test_closing_at_any_moment(self) -> None:
+        for parts in (*range(0, 40, 3), 60, 100, 150):
+            main = self.quiet()
+            for _ in range(parts):
+                main.pages._do_next()
+            built, main._quitting = set(main._views), True
+            with self.assertNoLogs(level="WARNING"):
+                main.close()
+                for timer in (main.pages.preparing, main.pages.styling):
+                    self.assertFalse(timer.isActive())
+                self.assertIsNone(main.pages._work)
+                main.pages.touched()
+                self.assertFalse(main.pages.preparing.isActive())
+                for _ in range(5):
+                    self.app.processEvents()
+            self.assertEqual(set(main._views), built, "nothing more is made")
+            self.assertIsNone(self.db._local.conn)
+            self.delete_widgets()
+
+    def test_a_late_page_is_like_the_others(self) -> None:
+        main = self.quiet()
+        main.apply_theme("light")
+        main._on_crawl_progress("Skopje", "page 4 of 10")
+        main.show_country(OTHER)
+        late, early = main.dashboards[OTHER], main.dashboards[FIRST]
+        self.assertEqual(late.styleSheet(), early.styleSheet())
+        self.assertIn("page 4 of 10", late._crawl_progress)
+        self.assertEqual(early._crawl_progress, "")
+        for a, b in zip(early.findChildren(QPushButton), late.findChildren(QPushButton)):
+            self.assertEqual(a.focusPolicy(), b.focusPolicy(), a.text())
+        pid = int(self.db.products(FIRST, "gpu")[3]["id"])
+        main._open_product(pid)                      # from a list of both countries
+        self.assertEqual(main.pages.button(), "gpu")
+
+
 class EuroTests(SwitchCase):
     def setUp(self) -> None:
         super().setUp()
@@ -387,7 +559,7 @@ class EuroTests(SwitchCase):
     def test_a_country_with_the_euro_is_left_alone(self) -> None:
         """Its pages are not even made again."""
         main = self.start()
-        with mock.patch.object(main.dashboards[FIRST], "refresh") as again:
+        with mock.patch.object(main.dashboards[FIRST], "refresh_in_parts") as again:
             main.switch.in_euro.click()
             self.idle(main)
         again.assert_not_called()

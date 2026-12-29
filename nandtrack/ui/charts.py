@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (QGraphicsView, QLabel, QMenu, QSizePolicy, QVBoxL
                                QWidget)
 
 from ..market import BASELINE_DATE
+from ..parts import Parts, whole
 from .names import Label, shorten
 from .theme import NUM_FONT, palette
 from .widgets import num_font, set_sheet, without_shadow
@@ -464,6 +465,7 @@ class PriceChart(QWidget):
         self._log = False             # what was asked for
         self._log_applied = False     # what the plot is in now
         self._series: Dict[str, _Prepared] = {}
+        self._finished = True                   # what it shows is all of them
         self._curves: Dict[str, pg.PlotDataItem] = {}
         self._money = lambda v, d=2: f"{v:,.2f}"
         self._value_label = "price"
@@ -636,9 +638,16 @@ class PriceChart(QWidget):
     def renew(self, series: Sequence[Series]) -> bool:
         """set_series, unless that is what it shows already: then nothing is drawn
         again and nothing moves, not even where you have zoomed to."""
-        if self._prepare(series) == self._series:
+        return whole(self.renew_in_parts(series))
+
+    def renew_in_parts(self, series: Sequence[Series]) -> Parts[bool]:
+        prepared = self._prepare(series)
+        if self._finished and prepared == self._series:
             return False
-        self.set_series(series)
+        self._finished = False                  # nor is it, if this is broken off half-way
+        self._series = prepared
+        yield from self._rebuild_in_parts()
+        self._finished = True
         return True
 
     def set_series(self, series: Sequence[Union[Series, tuple]]) -> None:
@@ -649,6 +658,7 @@ class PriceChart(QWidget):
         """
         self._series = self._prepare(series)
         self._rebuild()
+        self._finished = True
 
     @staticmethod
     def _prepare(series: Sequence[Union[Series, tuple]]) -> Dict[str, _Prepared]:
@@ -694,6 +704,7 @@ class PriceChart(QWidget):
     def clear(self) -> None:
         self._series.clear()
         self._rebuild()
+        self._finished = True
 
     def _scaled(self, values: List[float], ref: Optional[float]) -> List[float]:
         if self._mode == "percent" and ref:
@@ -701,6 +712,9 @@ class PriceChart(QWidget):
         return values
 
     def _rebuild(self) -> None:
+        whole(self._rebuild_in_parts())
+
+    def _rebuild_in_parts(self) -> Parts[None]:
         self._hide_crosshair()                  # it reads out what was drawn before
         for curve in self._curves.values():
             self.plot.removeItem(curve)
@@ -719,6 +733,7 @@ class PriceChart(QWidget):
 
         panel = palette(self._theme)["panel"]
         for label, s in self._series.items():
+            yield
             ref = s.reference()
 
             if s.bx:
@@ -788,6 +803,7 @@ class PriceChart(QWidget):
                 dots.setZValue(12)
                 self._curves[f"__dots__{label}"] = dots
 
+        yield
         if self._mode == "percent":
             zero = pg.InfiniteLine(pos=0, angle=0, movable=False,
                                    pen=pg.mkPen(palette(self._theme)["line"], width=1))

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QFileDialog, QFrame, QG
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import analytics, countries, marketdata, scrape
+from ..parts import Parts, whole
 from ..paths import exports_dir
 from ..catalog import CATEGORIES, CATEGORY_ORDER
 from .charts import PriceChart, Series
@@ -390,9 +391,14 @@ class Dashboard(QWidget):
 
     # -- data -------------------------------------------------------------
     def refresh(self) -> None:
+        whole(self.refresh_in_parts())
+
+    def refresh_in_parts(self) -> Parts[None]:
         country = self.country
         money = self.settings.shown_money(country)
-        products = analytics.product_stats(self.db, country)     # read once, for every figure
+        products = yield from analytics.product_stats_in_parts(self.db, country)   # once for all
+        yield from analytics.link_in_parts(self.db, country)
+        yield
         cats = analytics.category_stats(self.db, country, products)
         for stat in cats:
             self._cards[stat.key].update_stat(stat, money)
@@ -407,16 +413,20 @@ class Dashboard(QWidget):
         self._draw_line_icons()
         self.chart.set_money_formatter(lambda v, d=1: f"{v:,.1f}")
         self._update_provenance(cats)
-        self._draw_index()
+        yield
+        yield from self._draw_index_in_parts()
         self.export_btn.setEnabled(bool(self.index_rows()))
 
+        yield
         self._moved = analytics.movers(self.db, country, limit=10, products=products)
         self._returns = analytics.came_back(self.db, country, products)
         self._show_back = self._show_back and bool(self._returns)
         self._fill_movers(self._place())
         self._sync_mover_page()                 # its product may have a page only now
         self._fill_watch_note()
-        self._fill_bill()
+        yield
+        self._fill_bill((yield from analytics.memory_bill_in_parts(self.db, country)))
+        yield
         self._update_first_run()
         self.arrange()                          # the shop buttons change what fits
 
@@ -430,6 +440,9 @@ class Dashboard(QWidget):
         )
 
     def _draw_index(self) -> None:
+        whole(self._draw_index_in_parts())
+
+    def _draw_index_in_parts(self) -> Parts[None]:
         """Solid: each category's real index, across the shops. Thin, when asked
         for: each shop's own, always in the chart so that asking moves nothing.
         Dashed, behind: the context - outside prices by the month, where there are
@@ -448,7 +461,7 @@ class Dashboard(QWidget):
         for key, btn in self._range_buttons.items():
             btn.setVisible(key in ranges)
         gone = self._range not in ranges and self._range != "real"
-        if self.chart.renew(series) or gone:
+        if (yield from self.chart.renew_in_parts(series)) or gone:
             self.set_range("real" if gone else self._range)
 
     def _ranges(self) -> tuple:
@@ -531,9 +544,7 @@ class Dashboard(QWidget):
         painter.end()
         return QIcon(pixmap)
 
-    def _fill_bill(self) -> None:
-        country = self.country
-        bill = analytics.memory_bill(self.db, country)
+    def _fill_bill(self, bill: analytics.Bill) -> None:
         self._bill_change = bill.month if bill.total is not None else None
         parts = " + ".join(line.part for line in bill.lines)
         if bill.total is None:
@@ -543,7 +554,7 @@ class Dashboard(QWidget):
             self.basket.setToolTip("The cheapest in-stock match for each part, from the "
                                    "latest complete crawl.")
             return
-        money = self.settings.shown_money(country)
+        money = self.settings.shown_money(self.country)
         self.basket.set(money(bill.total, 0),
                         parts if bill.month is None else
                         f"{format_change(bill.month, 1)} in 30 days \u00b7 {parts}",

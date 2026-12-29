@@ -347,7 +347,7 @@ class Database:
             conn = sqlite3.connect(self.path, timeout=15.0)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys=ON")
-            self._local.conn = conn
+            self._local.conn, self._local.links_stored = conn, 0     # see changes()
         return conn
 
     def _from(self, country: str, p: str = "") -> str:
@@ -364,8 +364,10 @@ class Database:
         return f"({seen}(+{p}shop IN ({shops}) OR {whose(self._has_country, p)} = '{code}'))"
 
     def changes(self) -> Tuple[int, int]:
-        """Different after any write: by another connection, by this one."""
-        return (self.conn.execute("PRAGMA data_version").fetchone()[0], self.conn.total_changes)
+        """Different after any write: by another connection, by this one. But not after this
+        one stored links of the index: they follow from the rest, and no figure moves."""
+        return (self.conn.execute("PRAGMA data_version").fetchone()[0],
+                self.conn.total_changes - self._local.links_stored)
 
     def _init_schema(self) -> None:
         with self._write_lock:
@@ -1290,6 +1292,7 @@ class Database:
                                   "VALUES(?,?,?,?,?)", [(shop, category, *link) for link in links])
 
         with self._write_lock:
+            before = self.conn.total_changes
             self.conn.execute("BEGIN IMMEDIATE")
             try:
                 if self.get_meta(INDEX_RULE_META_KEY) != rule:
@@ -1303,6 +1306,8 @@ class Database:
             except BaseException:
                 self.conn.rollback()
                 raise
+            finally:
+                self._local.links_stored += self.conn.total_changes - before
 
     # -- alerts -----------------------------------------------------------
     def alerts(self, country: str, enabled_only: bool = True) -> List[sqlite3.Row]:

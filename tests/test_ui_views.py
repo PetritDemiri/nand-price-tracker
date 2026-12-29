@@ -4106,8 +4106,8 @@ class FreshFiguresTests(WindowTest):
     def test_a_star_rebuilds_nothing_hidden_and_shows_when_opened(self) -> None:
         self.main.show_view("gpu")
         view = self.main._views["gpu"]
-        with mock.patch.object(Dashboard, "refresh", side_effect=AssertionError), \
-             mock.patch.object(CategoryView, "refresh", side_effect=AssertionError):
+        with mock.patch.object(Dashboard, "refresh_in_parts", side_effect=AssertionError), \
+             mock.patch.object(CategoryView, "refresh_in_parts", side_effect=AssertionError):
             view._on_cell_clicked(view.model.index(3, 0))
         self.main.show_view("dashboard")
         self.assertIn("On your watchlist: Kartelë", self.main.dashboard.watch_note.text())
@@ -4116,7 +4116,8 @@ class FreshFiguresTests(WindowTest):
 
     def test_the_dashboard_reads_the_products_once(self) -> None:
         from nandtrack import analytics
-        with mock.patch.object(analytics, "product_stats", wraps=analytics.product_stats) as read:
+        with mock.patch.object(analytics, "product_stats_in_parts",
+                               wraps=analytics.product_stats_in_parts) as read:
             self.main.pages.finish("dashboard")          # an hour may just have ended
             read.reset_mock()
             self.main.show_view("dashboard")

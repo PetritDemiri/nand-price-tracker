@@ -12,28 +12,39 @@ of date is made again in the background, one small step at a time, so that a cli
 finds the page ready; one that comes sooner makes it then, and shows it a little later,
 but still in one go.
 
+A step is short enough not to be felt (STEP_MS), and none is taken while you type, scroll
+or click. If anything changes before a page is through, it is begun again: its figures are
+all of one moment.
+
 The dashboard and the categories are one country's. Each country shown has pages of its
-own, made ahead like any other, so choosing one in the sidebar brings up a page that is
-ready, where you left it.
+own, so choosing one in the sidebar brings up a page that is ready, where you left it. The
+window opens with those of the country chosen; the others don't even exist before the
+background, or a click, comes to them.
 """
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, QTimer
 from PySide6.QtGui import QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QPushButton, QStackedWidget,
                                QWidget)
 
 from .. import countries
+from ..parts import Parts, whole
 from .charts import PriceChart
 
 SOON_MS = 250              # after a change: a few in a row are taken up once
 OUT_OF_SIGHT_MS = 60_000   # nobody is waiting, and a crawl changes something every minute
 BETWEEN_MS = 15            # steps, for whatever the window has to do meanwhile
+STEP_MS = 5                # a step ends with the part that passes this; none takes over 40
 ROUNDS = 8                 # of layout; two or three are enough
+STRIPS = 4                 # a page is drawn in, for the first time
+INPUT = {QEvent.Type.KeyPress, QEvent.Type.Wheel, QEvent.Type.MouseButtonPress,
+         QEvent.Type.MouseButtonRelease}
 
 
 class NavButton(QPushButton):
@@ -64,15 +75,22 @@ def _lay_out(page: QWidget) -> list:
 
 def settle(page: QWidget) -> list:
     """Lay a page out until nothing moves any more; where everything ended up."""
+    return whole(settle_in_parts(page))
+
+
+def settle_in_parts(page: QWidget) -> Parts[list]:
     last = _lay_out(page)
     for _ in range(ROUNDS):
         if hasattr(page, "arrange"):
             page.arrange()                          # by what it needs now that it has a style
+        yield
         for table in page.findChildren(QAbstractItemView):
             if not table.isHidden():
                 table.doItemsLayout()               # its scroll bars, which it puts off too
+        yield
         for chart in page.findChildren(PriceChart):
             chart.settle()
+        yield
         now = _lay_out(page)
         if now == last:
             break
@@ -88,7 +106,8 @@ class Pages(QObject):
         super().__init__(parent)
         self._stack, self._buttons = stack, buttons
         self._db, self._settings = db, settings
-        self._pages: Dict[str, QWidget] = {}
+        self.built: Dict[str, QWidget] = {}            # the pages there are by now
+        self._makers: Dict[str, Callable[[], QWidget]] = {}      # how to build the others
         self._of: Dict[str, Tuple[str, str]] = {}      # page -> its button, its country or ""
         self._country, self._shown = "", ()            # chosen; with pages to keep ready
         self._sheet = ""
@@ -97,25 +116,38 @@ class Pages(QObject):
         self._made: Dict[str, tuple] = {}       # the stamp each page's figures are of
         self._laid: Dict[str, list] = {}        # where everything in it is, once settled
         self._drawn: set = set()                # drawn once: fonts and names are looked up
+        self._work: Optional[Parts[None]] = None         # the page being prepared: what is left
+        self._work_of: tuple = ()                        # which one, and of what
+        self._last_input = 0.0
         self.unstyled: List[str] = []           # still in the theme before this one
-        self.styling = QTimer(self)             # works them off, one per turn of the event loop
-        self.styling.setInterval(0)
+        self.styling = QTimer(self)             # works them off, one at a time
+        self.styling.setInterval(BETWEEN_MS)
         self.styling.timeout.connect(self._style_next)
         self.preparing = QTimer(self)
         self.preparing.setSingleShot(True)
         self.preparing.timeout.connect(self._step)
         stack.installEventFilter(self)
 
-    def add(self, key: str, page: QWidget, country: str = "") -> str:
+    def add(self, key: str, make: Callable[[], QWidget], country: str = "") -> str:
         """A page behind a button, of one country or, with none, of all; what it is called
-        here: by its button alone if it is the first there."""
-        name = f"{key}@{country}" if key in self._pages else key
-        self._pages[name], self._of[name] = page, (key, country)
-        self._stack.addWidget(page)
-        if self._sheet:                                # made after the others
-            self.unstyled.append(name)
-            self.styling.start()
+        here: by its button alone, but in every country except the first. `make` builds it,
+        when it is wanted or the background comes to it."""
+        name = f"{key}@{country}" if country not in ("", countries.first()) else key
+        self._makers[name], self._of[name] = make, (key, country)
         return name
+
+    def page(self, name: str) -> Optional[QWidget]:
+        """The page called this, built now if it wasn't; None if there is none."""
+        if name in self._makers:
+            self._build(name)
+        return self.built.get(name)
+
+    def _build(self, name: str) -> None:
+        self.built[name] = page = self._makers[name]()
+        del self._makers[name]
+        self._stack.addWidget(page)
+        if self._sheet:                                # after the others
+            self.unstyled.append(name)
 
     def choose(self, country: str, shown: Sequence[str]) -> None:
         """Whose pages the buttons open from now on, and whose are kept ready."""
@@ -125,8 +157,8 @@ class Pages(QObject):
         """The page a button opens now."""
         return next((name for name, of in self._of.items() if of == (key, self._country)), key)
 
-    def of(self, country: str) -> List[QWidget]:
-        return [self._pages[name] for name, (_, whose) in self._of.items() if whose == country]
+    def has(self, country: str) -> bool:
+        return any(whose == country for _, whose in self._of.values())
 
     def button(self) -> str:
         """The button that is lit: the one of the page on screen."""
@@ -134,7 +166,7 @@ class Pages(QObject):
 
     def current(self) -> str:
         shown = self._stack.currentWidget()
-        return next((key for key, page in self._pages.items() if page is shown), "")
+        return next((key for key, page in self.built.items() if page is shown), "")
 
     # -- what a page is made of -------------------------------------------
     def stamp(self, name: str = "") -> tuple:
@@ -151,19 +183,20 @@ class Pages(QObject):
         """The page on screen now, the others one at a time, so the window keeps
         answering."""
         self._sheet = sheet
-        self.unstyled = list(self._pages)
+        self._drop()
+        self.unstyled = list(self.built)
         current = self.current()
         if current:
             self._style(current)
-            if self._pages[current].isVisible():
-                self._laid[current] = settle(self._pages[current])
+            if self.built[current].isVisible():
+                self._laid[current] = settle(self.built[current])
         self.styling.start()
 
     def _style(self, key: str) -> None:
         if key not in self.unstyled:
             return
         self.unstyled.remove(key)
-        page = self._pages[key]
+        page = self.built[key]
         page.setStyleSheet(self._sheet)
         for part in page.findChildren(QWidget):
             part.ensurePolished()               # Qt leaves out what is inside a scroll area,
@@ -181,14 +214,20 @@ class Pages(QObject):
             self.prepare_soon()
 
     def _make(self, key: str) -> None:
-        page, stamp = self._pages[key], self.stamp(key)     # before reading: a write that
-        page.refresh()                                   # comes meanwhile shows next time
+        whole(self._make_in_parts(key))
+
+    def _make_in_parts(self, key: str) -> Parts[None]:
+        page, stamp = self.built[key], self.stamp(key)      # before reading: a write that
+        if hasattr(page, "refresh_in_parts"):            # comes meanwhile shows next time
+            yield from page.refresh_in_parts()
+        else:
+            page.refresh()
         self._made[key] = stamp
         self._laid.pop(key, None)
         self._drawn.discard(key)
 
     def _fit(self, key: str) -> None:
-        page = self._pages[key]
+        page = self.built[key]
         if page.size() != self._stack.size():
             page.resize(self._stack.size())              # the stack does so only for the one
             self._laid.pop(key, None)                    # on screen
@@ -196,11 +235,12 @@ class Pages(QObject):
 
     def finish(self, key: str) -> None:
         """Whatever a page still lacks, now."""
+        self.page(key)
         self._style(key)
         self._fit(key)
         if self._made.get(key) != self.stamp(key):
             self._make(key)
-        page = self._pages[key]
+        page = self.built[key]
         if not self._stack.window().isVisible():
             return                               # it has no size yet; showing it asks again
         if key not in self._laid or _lay_out(page) != self._laid[key]:
@@ -214,8 +254,8 @@ class Pages(QObject):
         self.finish(key)
         if then is not None:
             then()
-            self._laid[key] = settle(self._pages[key])
-        self._stack.setCurrentWidget(self._pages[key])
+            self._laid[key] = settle(self.built[key])
+        self._stack.setCurrentWidget(self.built[key])
         button.setChecked(True)
         QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         self.prepare_soon()                              # the one left may have changed things
@@ -235,6 +275,7 @@ class Pages(QObject):
     def back_in_sight(self) -> None:
         """The window is about to be drawn again. Its page may be from hours ago, and
         the first time it has a size only now."""
+        self._stack.window().windowHandle().installEventFilter(self)     # see eventFilter()
         self.finish(self.current())
         self.prepare_soon()
 
@@ -242,6 +283,7 @@ class Pages(QObject):
         self._stopped = True
         self.styling.stop()
         self.preparing.stop()
+        self._drop()
 
     # -- the others, meanwhile --------------------------------------------
     def out_of_sight(self) -> bool:
@@ -253,39 +295,88 @@ class Pages(QObject):
             self.preparing.start(OUT_OF_SIGHT_MS if self.out_of_sight() else SOON_MS)
 
     def _step(self) -> None:
-        """The next small part of what isn't ready. Not while a mouse button is down:
-        something may be being dragged."""
-        if QApplication.mouseButtons():
+        """The next small part of what isn't ready. Not while a mouse button is down or a
+        list is open, nor just after a key, a click or a turn of the wheel: more may come."""
+        if (QApplication.mouseButtons() or QApplication.activePopupWidget()
+                or self.styling.isActive()
+                or time.monotonic() - self._last_input < SOON_MS / 1000):
             self.preparing.start(SOON_MS)
         elif self._do_next():
             self.preparing.start(BETWEEN_MS)
 
     def _do_next(self) -> bool:
         """False when every page is ready."""
+        if self._work and self._work_of != self._situation(self._work_of[0]):
+            self._drop()                                 # something changed since it was begun
+        if not self._work:
+            key = self._next()
+            if not key:
+                return False
+            self._work, self._work_of = self._prepare(key), self._situation(key)
+        end = time.perf_counter() + STEP_MS / 1000
+        try:
+            next(self._work)
+            while time.perf_counter() < end:
+                next(self._work)
+        except StopIteration:
+            self._drop()
+        except BaseException:
+            self._drop()                                 # not to be gone on with
+            raise
+        return True
+
+    def _drop(self) -> None:
+        work, self._work, self._work_of = self._work, None, ()
+        if work:
+            work.close()
+
+    def _situation(self, key: str) -> tuple:
+        """What the work on a page rests on."""
+        return key, self.stamp(key), self._stack.size().toTuple(), self.current()
+
+    def _next(self) -> str:
+        """The next page that isn't ready: those of the country chosen come first."""
         current = self.current()
-        for key, page in self._pages.items():
-            country, stamp = self._of[key][1], self.stamp(key)
-            if key == current or (country and country not in self._shown):
-                continue
-            if key in self.unstyled:
-                self._style(key)
-                return True
-            self._fit(key)
-            if self._made.get(key) != stamp:
-                self._make(key)
-            elif key not in self._laid:
-                self._laid[key] = settle(page)
-            elif key not in self._drawn:
-                page.grab()
-                self._drawn.add(key)
-                if _lay_out(page) != self._laid[key]:    # a spin box knows its height only
-                    self._laid[key] = settle(page)       # once it was drawn
-            else:
-                continue
-            return True
-        return False
+        for key in sorted(self._of, key=lambda name: self._of[name][1] not in ("", self._country)):
+            country = self._of[key][1]
+            if key != current and (not country or country in self._shown) and (
+                    key not in self.built or key in self.unstyled
+                    or self.built[key].size() != self._stack.size()
+                    or self._made.get(key) != self.stamp(key)
+                    or key not in self._laid or key not in self._drawn):
+                return key
+        return ""
+
+    def _prepare(self, key: str) -> Parts[None]:
+        """Whatever a page still lacks, in parts."""
+        if key not in self.built:
+            self._build(key)
+            yield
+        if key in self.unstyled:
+            self._style(key)
+            yield
+        self._fit(key)
+        page = self.built[key]
+        if self._made.get(key) != self.stamp(key):
+            yield from self._make_in_parts(key)
+            yield
+        if key not in self._laid:
+            self._laid[key] = yield from settle_in_parts(page)
+            yield
+        if key not in self._drawn:
+            height = -(-page.height() // STRIPS)
+            for i in range(STRIPS):
+                page.grab(QRect(0, i * height, page.width(), height))
+                yield
+            self._drawn.add(key)
+            if _lay_out(page) != self._laid[key]:        # a spin box knows its height only
+                del self._laid[key]                      # once it was drawn
+                self._laid[key] = yield from settle_in_parts(page)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if watched is self._stack and event.type() == QEvent.Type.Resize:
+        """The window's own events are what you do in it, before any control gets them."""
+        if event.type() in INPUT:
+            self._last_input = time.monotonic()
+        elif watched is self._stack and event.type() == QEvent.Type.Resize:
             self.prepare_soon()
         return False

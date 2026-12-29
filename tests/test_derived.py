@@ -419,6 +419,40 @@ class UpkeepTests(DerivedTest):
         with mock.patch.object(analytics, "INDEX_RULE", "2"):
             self.check("a change of rule")
 
+    def test_in_parts_it_is_the_same_index(self) -> None:
+        """Left off after any part, by crawls that came in meanwhile, or by nobody."""
+        ids = self.filled()
+        true = true_indexes(self.raw)
+        parts = sum(1 for _ in analytics.link_in_parts(self.db, KOSOVO))
+        self.assertGreaterEqual(parts, 2)
+        with mock.patch.object(analytics, "_extend", side_effect=AssertionError):
+            self.assertEqual(analytics.all_shop_indexes(self.db, KOSOVO), true, "nothing was left")
+        self.assertEqual(sum(1 for _ in analytics.link_in_parts(self.db, KOSOVO)), 0)
+        for stop in range(parts + 1):
+            with self.db.conn:
+                self.db.conn.execute("DELETE FROM index_links")
+            work = analytics.link_in_parts(self.db, KOSOVO)
+            for _ in range(stop):
+                next(work)
+            if stop % 2:
+                self.crawl({pid: 100.0 + stop + i for i, pid in enumerate(ids)}, db=self.other)
+                for _ in work:
+                    pass
+            work.close()
+            self.check(f"{stop} parts")
+
+    def test_storing_the_index_is_no_change(self) -> None:
+        ids = self.filled()
+        before = self.db.changes()
+        self.check("a first look")                          # which stores it
+        self.assertTrue(self.db.conn.execute("SELECT 1 FROM index_links").fetchone())
+        self.assertEqual(self.db.changes(), before)
+        with self.assertRaises(ZeroDivisionError), self.db.index_update(analytics.INDEX_RULE):
+            1 / 0
+        self.assertEqual(self.db.changes(), before)
+        self.db.set_watched(ids[0], True)
+        self.assertNotEqual(self.db.changes(), before)
+
     def test_nothing_is_written_between_reading_and_storing(self) -> None:
         pid = self.filled()[0]
         self.check("a first look")

@@ -68,7 +68,6 @@ class MainWindow(QMainWindow):
         self._at_logon = at_logon
         self.db = db
         self.settings = settings
-        self._views: Dict[str, QWidget] = {}
         self._buttons: Dict[str, QPushButton] = {}
         self._last_poll: Optional[datetime] = self._last_price()
         self._read = self._last_poll     # the latest price the page on screen can know of
@@ -133,20 +132,21 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.pages = Pages(self.stack, self._buttons, self.db, self.settings, self)
+        self._views = self.pages.built
         body.addWidget(self.stack, 1)
         outer.addLayout(body, 1)
         self.status_strip = self._build_status()
         outer.addWidget(self.status_strip)
 
-        self.dashboards: Dict[str, Dashboard] = {}       # one for each country with pages
-        self._make_pages(countries.first())
-        self.dashboard = self.dashboards[countries.first()]
-        self._add_category_view(None)
+        self.dashboards: Dict[str, Dashboard] = {}       # one for each country, once built
+        for name in self._add_pages(self.settings.country_shown()):
+            self.pages.page(name)                        # the others can wait
+        self.pages.page(self.pages.add("watchlist", lambda: self._new_category_view(None)))
 
         self.review = ReviewView(self.db, self.settings)
         self.review.changed.connect(self._on_reviewed)
         self.review.notice.connect(self.flash)
-        self._register("review", self.review)
+        self.pages.page(self.pages.add("review", lambda: self.review))
 
         self.settings_view = SettingsView(self.db, self.settings)
         self.settings_view.changed.connect(self._on_settings_changed)
@@ -154,40 +154,57 @@ class MainWindow(QMainWindow):
         self.settings_view.notice.connect(self.flash)
         self.settings_view.crawl_requested.connect(self._crawl_now)
         self.settings_view.delete_requested.connect(self._delete_all_data)
-        self._register("settings", self.settings_view)
+        self.pages.page(self.pages.add("settings", lambda: self.settings_view))
         self._follow_countries()
 
         self.setCentralWidget(central)
 
-    def _make_pages(self, country: str) -> None:
-        """The dashboard and the categories of a country."""
+    @property
+    def dashboard(self) -> Dashboard:
+        """The one the button opens."""
+        return self.pages.page(self.pages.name("dashboard"))
+
+    def _add_pages(self, country: str) -> List[str]:
+        """The dashboard and the categories of a country, each built when its turn comes;
+        what they are called."""
+        return [self.pages.add("dashboard", lambda: self._new_dashboard(country), country)] + [
+            self.pages.add(key, lambda key=key: self._new_category_view(key, country), country)
+            for key in CATEGORY_ORDER]
+
+    def _new_dashboard(self, country: str) -> Dashboard:
         board = self.dashboards[country] = Dashboard(self.db, self.settings, country)
         board.open_category.connect(self.show_view)
         board.open_product.connect(self._open_product)
         board.start_tracking.connect(self._start_tracking)
         board.saved.connect(self.flash)
-        self._register("dashboard", board, country)
-        for key in CATEGORY_ORDER:
-            self._add_category_view(key, country)
+        self._tell_progress(board)
+        return self._by_tab(board)
 
-    def _add_category_view(self, category: Optional[str], country: str = "") -> None:
+    def _tell_progress(self, board: Dashboard) -> None:
+        mine = self._crawling in (s.name for s in scrape.shops(board.country))
+        board.set_crawl_progress(self._crawl_progress if mine else "")
+
+    def _by_tab(self, page: QWidget) -> QWidget:
+        """The window is gone through as a whole once it is built; one that comes later, here."""
+        if self.centralWidget():
+            focus_by_tab(page)
+        return page
+
+    def _new_category_view(self, category: Optional[str], country: str = "") -> CategoryView:
         view = CategoryView(self.db, self.settings, category, country)
         view.alert_created.connect(self.flash)
         view.recategorised.connect(self._on_reviewed)
         view.touched.connect(self.pages.touched)
-        self._register(category or "watchlist", view, country)
+        return self._by_tab(view)
 
     # -- countries --------------------------------------------------------
     def _follow_countries(self) -> None:
         """The sidebar and the pages for the countries shown now: which those are follows
-        from the shops switched on. One that is new gets its pages here."""
+        from the shops switched on. One that is new gets its pages here, not built yet."""
         shown, chosen = self.settings.shown_countries(), self.settings.country_shown()
         for country in shown:
-            if country not in self.dashboards:
-                self._make_pages(country)
-                if self.centralWidget():         # else the window is gone through as a whole
-                    for page in self.pages.of(country):
-                        focus_by_tab(page)
+            if not self.pages.has(country):
+                self._add_pages(country)
         self.pages.choose(chosen, shown)
         self.switch.offer(shown)
         self.switch.show_chosen(chosen, self.settings.show_in_euro)
@@ -342,19 +359,16 @@ class MainWindow(QMainWindow):
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
 
-    def _register(self, key: str, widget: QWidget, country: str = "") -> None:
-        self._views[self.pages.add(key, widget, country)] = widget
-
     # -- navigation -------------------------------------------------------
     def show_view(self, key: str) -> None:
-        if key in self._views:
+        if key in self._buttons:
             self.pages.show(key)
 
     def _open_product(self, product_id: int) -> None:
         row = self.db.product(product_id)
         if not row:
             return
-        view = self._views.get(self.pages.name(row["category"]))
+        view = self.pages.page(self.pages.name(row["category"]))
         if isinstance(view, CategoryView):
             self.pages.show(row["category"], lambda: view.select_product(product_id))
 
@@ -388,9 +402,8 @@ class MainWindow(QMainWindow):
     def _on_crawl_progress(self, shop: str, text: str) -> None:
         self._crawling = shop
         self._crawl_progress = text
-        for country, board in self.dashboards.items():
-            board.set_crawl_progress(
-                text if shop in (s.name for s in scrape.shops(country)) else "")
+        for board in self.dashboards.values():
+            self._tell_progress(board)
         self._update_status()
 
     def _on_connection(self, lost_at: str) -> None:

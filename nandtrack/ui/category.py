@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QDia
 from .. import analytics, classify, countries, review, scrape
 from ..analytics import ProductStat
 from ..catalog import CATEGORIES
+from ..parts import Parts, whole
 from ..paths import exports_dir
 from .add_product import AddProductDialog
 from .charts import SERIES_COLOURS, PriceChart, Series
@@ -451,24 +452,37 @@ class CategoryView(QWidget):
             self.in_stock.blockSignals(False)
 
     def refresh(self, keep_selection: bool = True) -> None:
+        whole(self.refresh_in_parts(keep_selection))
+
+    def refresh_in_parts(self, keep_selection: bool = True) -> Parts[None]:
         self._follow_settings()
         selected = self._selected_ids() if keep_selection else []
         gone = self.show_gone.isChecked()
         # A category is one country's; the watchlist has what you starred in any shown.
-        self._stats = [stat for country in (self.settings.shown_countries()
-                                            if self.category is None else (self.country,))
-                       for stat in analytics.product_stats(
-                           self.db, country, category=self.category,
-                           watched_only=(self.category is None), include_delisted=gone)]
+        stats: List[analytics.ProductStat] = []
+        for country in (self.settings.shown_countries() if self.category is None
+                        else (self.country,)):
+            stats += yield from analytics.product_stats_in_parts(
+                self.db, country, category=self.category,
+                watched_only=(self.category is None), include_delisted=gone)
+            yield
+        models: Dict[int, str] = {}
+        for s in stats:
+            if s.category == "gpu":
+                models[s.id] = classify.specs(s.name, "gpu").model
+                if len(models) % 50 == 0:            # the first time, each name has to be read
+                    yield
+        yield
+        self._stats = stats
         self._custom_ids = {s.id for s in self._stats if s.custom}
-        models = {s.id: classify.specs(s.name, "gpu").model
-                  for s in self._stats if s.category == "gpu"}
         self._kinds = {s.id: kind_of(s, models) for s in self._stats}
         if self.category is None:
             self._kinds = {s.id: CATEGORIES.get(s.category, {}).get("label", s.category)
                            for s in self._stats}
         self._refill_filter_options()
+        yield
         self._apply_filters(restore=selected)
+        yield
         self._update_summary()
 
     def _refill_filter_options(self) -> None:

@@ -14,6 +14,8 @@ Shops in a second country, North Macedonia. In short:
 
 In detail:
 
+- The window opens with the country shown last, as quickly as with one. The other's pages are
+  made ready afterwards, in steps too short to hold up scrolling or typing.
 - To review has a column for the country while two are shown.
 - Products in different currencies share a chart as changes in percent, not as prices.
 - A category with too few products in stock for an index says so: "9 in stock, an index needs 10".
