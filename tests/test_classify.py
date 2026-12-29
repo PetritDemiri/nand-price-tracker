@@ -320,6 +320,19 @@ class AttributeTests(unittest.TestCase):
         self.check("Memorie RAM Corsair DDR5, 64GB KIT 2x32GB, 5600MT/s",
                    "ram", brand="Corsair", capacity_gb=64, modules=2, module_gb=32)
 
+    def test_a_kit_whose_sticks_have_no_gb(self) -> None:
+        """Only where the name says "Kit" and the sticks come to the size it gives."""
+        kit = "DIMM 32GB DDR5 6000MHz Kingston Fury Beast CL30 EXPO Kit (2x16)"
+        self.check(kit, "ram", capacity_gb=32, modules=2, module_gb=16)
+        self.check(kit.replace("DIMM", "SO-DIMM"), "ram_sodimm", modules=2, module_gb=16)
+        self.check(kit.replace("2x16", "2 x 16"), "ram", modules=2, module_gb=16)
+        for name in ("Memorie RAM GoodRam DDR5 32GB (2x16) 6000MHz",               # no "Kit"
+                     "DIMM 32GB DDR5 6000MHz Crucial PRO Kit CL36 (2x32)",         # not 32
+                     "DIMM DDR5 6000MHz Kingston Fury Beast Kit (2x16)",           # no size
+                     "DIMM 32GB DDR5 Kitty CL30 (2x16)"):
+            self.check(name, "ram", modules=None, module_gb=None)
+        self.check("DIMM 32GB DDR5 6000MHz Crucial PRO Kit CL36 (2x32)", "ram", capacity_gb=32)
+
     def test_ssd(self) -> None:
         self.check("SSD Kingston NV3 2TB M.2 2280 PCIe 4.0 NVMe – 6000 / 5000 MB/s, 640 TBW",
                    "nvme_ssd", brand="Kingston", capacity_gb=2000, form_factor="M.2 2280",

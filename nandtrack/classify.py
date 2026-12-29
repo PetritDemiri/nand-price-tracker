@@ -378,6 +378,9 @@ def _by_words(text: str, rules: Classifier) -> Classification:
 
 # -- attributes ------------------------------------------------------------
 _KIT = re.compile(r"\b(\d{1,2})\s?x\s?(\d{1,3})\s?gb?\b", re.I)
+# "32GB ... Kit CL40 (2x16)": without its GB only where the name says "Kit", and only if it
+# comes to the size the name gives. One says 32GB and (2x32), and that is not for us to settle.
+_BARE_KIT = re.compile(r"(?=.*\bkit\b).*\((\d{1,2})\s?x\s?(\d{1,3})\)", re.I)
 # "NVIDIA,16 GB" and "DDR4,16GB" say 16: the comma parts two facts. In "1,92 TB" it is a
 # decimal comma, but only after one or two digits that stand alone, unlike 5070 or 4.0.
 _GB = re.compile(r"(?:(?<![\w.,])|(?<=[^\d],)|(?<=[^\W\d]\d,)|(?<=[^\W\d]\d\d,)|(?<=\.\d,)|(?<=\d{3},))"
@@ -490,6 +493,9 @@ def _ram(text: str, brand: str, category: str) -> Attributes:
             break
     if total is None and modules and module_gb:
         total = modules * module_gb
+    bare = None if kit else _BARE_KIT.match(text)
+    if bare and int(bare.group(1)) * int(bare.group(2)) == total:
+        modules, module_gb = int(bare.group(1)), int(bare.group(2))
     ddr = _DDR.search(text)
     speed = _RAM_SPEED.search(text)
     cl = _CL.search(text)
