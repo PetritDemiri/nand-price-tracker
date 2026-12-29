@@ -627,6 +627,7 @@ class TextColourTests(LookTest):
             pairs = self.pairs(theme)
             self.assertGreaterEqual({s for s, _, _ in pairs}, {
                 "QWidget", "#CardFoot", "#NavGroup", "#NavRail QPushButton:checked",
+                "#NavRail QPushButton#Country", "#NavRail QPushButton#Country:checked",
                 "QHeaderView::section", "#StatusText", "#Warning", "#DangerText",
                 "QPushButton#Primary", "QPushButton#Danger", "QPushButton#Link", "#BannerButton:pressed",
                 "QLineEdit placeholder", "QTableView selected", "QTableView every other row",

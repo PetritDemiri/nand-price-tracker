@@ -2,8 +2,26 @@
 
 ## Not released yet
 
-The groundwork for shops in a second country. Nothing on screen changes: the app shows Kosovo.
+Shops in a second country, North Macedonia. In short:
 
+- **Anhoch can be switched on** in Settings, where the shops are now grouped by country. It is
+  off until you do, and nothing else changes as long as only Kosovo's shops are on.
+- **A switch between Kosovo and North Macedonia** appears in the sidebar once shops from both
+  are on. It changes the dashboard and the five categories. The watchlist, the alerts and
+  To review have both, each price in its own currency.
+- **Show in euro** writes denars as whole euros with "≈" in front, at a fixed rate of 61.5. Only
+  on screen: stored prices, exports and alerts stay in denars.
+
+In detail:
+
+- To review has a column for the country while two are shown.
+- Products in different currencies share a chart as changes in percent, not as prices.
+- A category with too few products in stock for an index says so: "9 in stock, an index needs 10".
+- The dashboard's chart is called "Price index across Kosovo". The shorter title leaves more
+  room for the names in "Moved most this week".
+- An Anhoch product can be added by its page, like any other shop's.
+- "Kit (2x16)", without GB, is read as two sticks of 16 GB where that fits the size in the name,
+  so the memory bill finds Anhoch's kits.
 - Every figure, list, alert and export is for one country, in its own currency. Two countries'
   prices never meet in an index, a cheapest price or the memory bill.
 - A country and its currency are entries in a rules file, not code.
@@ -12,8 +30,7 @@ The groundwork for shops in a second country. Nothing on screen changes: the app
 - **Your database gets one new column at the first start**, after a backup to
   `prices.db.pre-countries.bak`. Prices are not touched, and v2.8.1 can still open it.
 - Adapter cards that take an SSD are no longer filed as SSDs.
-- A shop's lists can come as data instead of as a page. The first that does is Anhoch, in
-  North Macedonia. The app doesn't show it or offer it yet, and asks it for nothing by itself.
+- A shop's lists can come as data instead of as a page. Anhoch's do.
 
 ## v2.8.1
 

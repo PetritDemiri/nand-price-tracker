@@ -189,9 +189,9 @@ class SettingsTakeEffectTests(ViewTest):
                         and ast.unparse(node.args[0]).endswith("settings"):
                     read.add(node.args[1].value)
         # Read through a method of Settings: what stands for each.
-        through = {"currency": "money_for", "poll_minutes": "poll_seconds",
+        through = {"currency": "shown_money", "poll_minutes": "poll_seconds",
                    "discovery": "tracked_shops", "shops": "tracked_shops",
-                   "collect_unseen": "unseen_shops"}
+                   "collect_unseen": "unseen_shops", "country": "country_shown"}
         unread = [f for f in Settings.__dataclass_fields__
                   if f not in read and through.get(f) not in read]
         self.assertEqual(unread, [])
@@ -975,12 +975,12 @@ class TwoShopViewTests(ViewTest):
         dash = Dashboard(self.db, self.settings)
         dash.refresh()
         self.assertTrue(dash.shop_row.isHidden())
-        self.assertNotIn("Kosovo", dash.index_title.text())
+        self.assertEqual(dash.index_title.text(), "Price index across Kosovo")
 
         self.crawls("foleja", 1.0, 1.0)
         dash.refresh()
         self.assertFalse(dash.shop_row.isHidden())
-        self.assertIn("across Kosovo", dash.index_title.text())
+        self.assertEqual(dash.index_title.text(), "Price index across Kosovo")
         self.assertIn("Gjirafa50 and Foleja, each weighing the same", dash.legend_note.text())
         self.assertIn("indexes of what is in stock", dash.legend_note.text())
         self.assertAlmostEqual(dash.chart._series["Graphics cards"].ys[-1], 110.0)
@@ -1002,7 +1002,7 @@ class TwoShopViewTests(ViewTest):
         settings = Settings()
         view = SettingsView(self.db, settings)
         self.assertEqual({k: b.isChecked() for k, b in view.shop_boxes.items()},
-                         {"gjirafa50": False, "foleja": False})
+                         {"gjirafa50": False, "foleja": False, "anhoch": False})
         self.assertFalse(view.crawl_button.isEnabled())
         view.shop_boxes["foleja"].setChecked(True)
         self.assertEqual(settings.tracked_shops(), ["foleja"])

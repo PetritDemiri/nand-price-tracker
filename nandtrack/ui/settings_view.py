@@ -199,7 +199,13 @@ class SettingsView(QWidget):
 
         self.shop_boxes: Dict[str, TickBox] = {}
         self.shop_status: Dict[str, QLabel] = {}
-        for shop in scrape.shops(*countries.shown()):
+        whose = ""
+        for shop in sorted(scrape.offered(), key=lambda s: countries.every().index(s.country)):
+            if shop.country != whose:
+                whose = shop.country
+                heading = QLabel(countries.get(whose).name)
+                heading.setObjectName("GroupHeading")
+                layout.addWidget(heading)
             tick = TickBox(f"Track what {shop.name} sells")
             tick.setChecked(self.settings.tracks(shop.key))
             tick.toggled.connect(self._save)
@@ -488,7 +494,7 @@ class SettingsView(QWidget):
         self._refresh_source_status()
 
     def refresh_alerts(self) -> None:
-        rules = [(country, rule) for country in countries.shown()
+        rules = [(country, rule) for country in self.settings.shown_countries()
                  for rule in self.db.alerts(country, enabled_only=False)]
         self.alerts_table.setRowCount(len(rules))
         for r, (country, rule) in enumerate(rules):

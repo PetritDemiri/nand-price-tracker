@@ -26,8 +26,8 @@ from .dialogs import MessageBox
 from .names import Label, shorten
 from .theme import change_colour, palette
 from .widgets import (DOT_ROLE, ButtonRow, CategoryCard, DottedNames, LinkLine, NoteLabel,
-                      StatBlock, ToggleButton, at_shop, format_change, open_shop_page, num_font,
-                      scrolling_page, set_sheet)
+                      StatBlock, ToggleButton, at_shop, file_mark, format_change, num_font,
+                      open_shop_page, scrolling_page, set_sheet)
 
 
 # The meta key that remembers "Not now".
@@ -79,10 +79,11 @@ class Dashboard(QWidget):
     start_tracking = Signal()
     saved = Signal(str)                    # what was written where, for the status bar
 
-    def __init__(self, db, settings, parent: QWidget | None = None) -> None:
+    def __init__(self, db, settings, country: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.db = db
         self.settings = settings
+        self.country = country or countries.first()      # whose figures: never another's
         self._cards: Dict[str, CategoryCard] = {}
         self._crawl_progress = ""
         self._notes: tuple = ()          # under the chart: real prices only, with the dashes
@@ -188,7 +189,7 @@ class Dashboard(QWidget):
 
     def _update_first_run(self) -> None:
         crawled = any(self.db.crawls(s.key, state="done", limit=1) for s in self._shops())
-        tracking = bool(self.settings.tracked_shops())
+        tracking = any(self.settings.tracks(s.key) for s in self._shops())
         dismissed = self.db.get_meta(FIRST_RUN_DISMISSED) == "1"
         if crawled or (dismissed and not tracking):
             self.first_run.hide()
@@ -206,7 +207,7 @@ class Dashboard(QWidget):
             self.start_button.hide()
             self.not_now.hide()
             return
-        shops = self.settings.shops_label()
+        shops = self.settings.shops_label(self.country)
         self.first_run_title.setText(f"Track what {shops} sells")
         self.first_run_text.setText(
             f"NANDTrack follows every memory module, graphics card and SSD in {shops}'s "
@@ -219,14 +220,13 @@ class Dashboard(QWidget):
         self.start_button.show()
         self.not_now.show()
 
-    @staticmethod
-    def _shops() -> list:
+    def _shops(self) -> list:
         """The shops of the country this page shows."""
-        return scrape.shops(countries.on_pages())
+        return scrape.offered(self.country)
 
     def _first_crawls(self) -> str:
         """What the first crawl costs at the shops switched on (the first, if none)."""
-        shops = scrape.shops(*countries.shown())
+        shops = self._shops()
         on = [s for s in shops if self.settings.tracks(s.key)] or shops[:1]
         return on[0].first_crawl if len(on) == 1 else _names(
             f"{s.name} {s.first_crawl}" for s in on)
@@ -390,8 +390,8 @@ class Dashboard(QWidget):
 
     # -- data -------------------------------------------------------------
     def refresh(self) -> None:
-        country = countries.on_pages()
-        money = self.settings.money_for(country)
+        country = self.country
+        money = self.settings.shown_money(country)
         products = analytics.product_stats(self.db, country)     # read once, for every figure
         cats = analytics.category_stats(self.db, country, products)
         for stat in cats:
@@ -400,9 +400,7 @@ class Dashboard(QWidget):
         self._cats = cats
         self._indexed = [s.key for s in self._shops() if any(s.key in c.by_shop for c in cats)]
         several = len(self._indexed) > 1
-        self.index_title.setText("Every category\u2019s price index"
-                                 + (f" across {countries.get(country).name}"
-                                    if several else ""))
+        self.index_title.setText(f"Price index across {countries.get(country).name}")
         self.shop_row.setVisible(several)
         for key, btn in self._shop_buttons.items():
             btn.setVisible(several and key in self._indexed)
@@ -484,7 +482,7 @@ class Dashboard(QWidget):
         rows = self.index_rows()
         if not rows:
             return
-        default = exports_dir() / "nandtrack-index.csv"
+        default = exports_dir() / f"nandtrack-index{file_mark(self.country)}.csv"
         path, _ = QFileDialog.getSaveFileName(
             self, "Export the price index", str(default), "CSV files (*.csv)")
         if not path:
@@ -500,7 +498,7 @@ class Dashboard(QWidget):
         self.saved.emit(f"Saved the price index ({len(rows)} values) to {path}")
 
     def _export_png(self) -> None:
-        default = exports_dir() / "nandtrack-index.png"
+        default = exports_dir() / f"nandtrack-index{file_mark(self.country)}.png"
         path, _ = QFileDialog.getSaveFileName(
             self, "Save chart", str(default), "PNG image (*.png)")
         if not path:
@@ -534,7 +532,7 @@ class Dashboard(QWidget):
         return QIcon(pixmap)
 
     def _fill_bill(self) -> None:
-        country = countries.on_pages()
+        country = self.country
         bill = analytics.memory_bill(self.db, country)
         self._bill_change = bill.month if bill.total is not None else None
         parts = " + ".join(line.part for line in bill.lines)
@@ -545,7 +543,7 @@ class Dashboard(QWidget):
             self.basket.setToolTip("The cheapest in-stock match for each part, from the "
                                    "latest complete crawl.")
             return
-        money = self.settings.money_for(country)
+        money = self.settings.shown_money(country)
         self.basket.set(money(bill.total, 0),
                         parts if bill.month is None else
                         f"{format_change(bill.month, 1)} in 30 days \u00b7 {parts}",
@@ -589,7 +587,7 @@ class Dashboard(QWidget):
         else:
             real = ("No real index yet: it begins at 100 on the first complete crawl and "
                     "moves as later crawls price the same products.")
-            if (not self.settings.tracked_shops()
+            if (not any(self.settings.tracks(s.key) for s in self._shops())
                     and self.db.get_meta(FIRST_RUN_DISMISSED) == "1"):
                 real += " Turn on shop discovery in Settings to start it."
         behind = f"{real} {self._context_note(cats)}"
@@ -653,11 +651,12 @@ class Dashboard(QWidget):
         self.movers_empty.setVisible(not chosen)
         self._show_back_line()
 
+        money = self.settings.shown_money(self.country)
         rows = [(stat.id, stat.name, stat.category,
                  f"{stat.name}\n{CATEGORIES[stat.category]['label']} \u00b7 "
                  f"{at_shop(stat.brand, stat.shop)} \u00b7 {stat.interface}\n"
                  f"{was}Double-click to open the chart",
-                 self.settings.money_for(stat.country)(stat.current), change)
+                 money(stat.current), change)
                 for stat, change, was in chosen]
         if (title, rows) == self._shown:
             return
@@ -690,7 +689,7 @@ class Dashboard(QWidget):
     def _was(self, item) -> str:
         """The tooltip's line on what a product cost before it was gone."""
         seen, back = (f"{when.astimezone():%d %b %Y}" for when in (item.old_seen, item.back))
-        money = self.settings.money_for(item.stat.country)
+        money = self.settings.shown_money(self.country)
         return (f"Old price {money(item.old_price)}, last seen {seen} "
                 f"\u00b7 back in stock {back}\n")
 
@@ -739,8 +738,7 @@ class Dashboard(QWidget):
             self.movers.scrollToItem(self.movers.item(top, 0), QTableWidget.PositionAtTop)
 
     def _fill_watch_note(self) -> None:
-        watched = [p for country in countries.shown()
-                   for p in self.db.products(country, watched_only=True)]
+        watched = self.db.products(self.country, watched_only=True)
         if watched:
             first = [w["name"] for w in watched[:3]]
             # The same product at two shops: the shop tells which is which.
@@ -754,7 +752,9 @@ class Dashboard(QWidget):
                                        else "\n".join(map(str, names)))
         else:
             self.watch_note.setToolTip("")
-            self.watch_note.setText("Nothing on your watchlist yet. Star a product in any "
+            whose = (f" from {countries.get(self.country).name}"
+                     if len(self.settings.shown_countries()) > 1 else "")
+            self.watch_note.setText(f"Nothing{whose} on your watchlist yet. Star a product in any "
                                     "category view to follow it here.")
 
     def _selected_mover(self):

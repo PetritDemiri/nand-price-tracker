@@ -11,18 +11,23 @@ and with every setting a page follows, and it is compared at every opening. What
 of date is made again in the background, one small step at a time, so that a click
 finds the page ready; one that comes sooner makes it then, and shows it a little later,
 but still in one go.
+
+The dashboard and the categories are one country's. Each country shown has pages of its
+own, made ahead like any other, so choosing one in the sidebar brings up a page that is
+ready, where you left it.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QTimer
 from PySide6.QtGui import QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QPushButton, QStackedWidget,
                                QWidget)
 
+from .. import countries
 from .charts import PriceChart
 
 SOON_MS = 250              # after a change: a few in a row are taken up once
@@ -84,6 +89,8 @@ class Pages(QObject):
         self._stack, self._buttons = stack, buttons
         self._db, self._settings = db, settings
         self._pages: Dict[str, QWidget] = {}
+        self._of: Dict[str, Tuple[str, str]] = {}      # page -> its button, its country or ""
+        self._country, self._shown = "", ()            # chosen; with pages to keep ready
         self._sheet = ""
         self._changes = 0
         self._stopped = False
@@ -99,21 +106,45 @@ class Pages(QObject):
         self.preparing.timeout.connect(self._step)
         stack.installEventFilter(self)
 
-    def add(self, key: str, page: QWidget) -> None:
-        self._pages[key] = page
+    def add(self, key: str, page: QWidget, country: str = "") -> str:
+        """A page behind a button, of one country or, with none, of all; what it is called
+        here: by its button alone if it is the first there."""
+        name = f"{key}@{country}" if key in self._pages else key
+        self._pages[name], self._of[name] = page, (key, country)
         self._stack.addWidget(page)
+        if self._sheet:                                # made after the others
+            self.unstyled.append(name)
+            self.styling.start()
+        return name
+
+    def choose(self, country: str, shown: Sequence[str]) -> None:
+        """Whose pages the buttons open from now on, and whose are kept ready."""
+        self._country, self._shown = country, tuple(shown)
+
+    def name(self, key: str) -> str:
+        """The page a button opens now."""
+        return next((name for name, of in self._of.items() if of == (key, self._country)), key)
+
+    def of(self, country: str) -> List[QWidget]:
+        return [self._pages[name] for name, (_, whose) in self._of.items() if whose == country]
+
+    def button(self) -> str:
+        """The button that is lit: the one of the page on screen."""
+        return self._of.get(self.current(), ("dashboard", ""))[0]
 
     def current(self) -> str:
         shown = self._stack.currentWidget()
         return next((key for key, page in self._pages.items() if page is shown), "")
 
     # -- what a page is made of -------------------------------------------
-    def stamp(self) -> tuple:
+    def stamp(self, name: str = "") -> tuple:
         """Different whenever a page would say something else. The hour is in it as
-        "7 days" and "30 days" are counted from now."""
-        s = self._settings
-        return (self._db.changes(), self._changes, s.currency, s.default_chart_mode, s.log_scale,
-                s.in_stock_only, s.index_provider, s.discovery, tuple(sorted(s.shops.items())),
+        "7 days" and "30 days" are counted from now. "Show in euro" changes only the pages
+        that have a price it is for."""
+        s, country = self._settings, self._of.get(name, ("", ""))[1]
+        euro = s.show_in_euro and not (country and not countries.get(country).currency.per_euro)
+        return (euro, self._db.changes(), self._changes, s.currency, s.default_chart_mode,
+                s.log_scale, s.in_stock_only, s.index_provider, s.discovery, tuple(sorted(s.shops.items())),
                 datetime.now(timezone.utc).strftime("%Y%m%d%H"))
 
     def set_style(self, sheet: str) -> None:
@@ -150,7 +181,7 @@ class Pages(QObject):
             self.prepare_soon()
 
     def _make(self, key: str) -> None:
-        page, stamp = self._pages[key], self.stamp()     # before reading: a write that
+        page, stamp = self._pages[key], self.stamp(key)     # before reading: a write that
         page.refresh()                                   # comes meanwhile shows next time
         self._made[key] = stamp
         self._laid.pop(key, None)
@@ -167,7 +198,7 @@ class Pages(QObject):
         """Whatever a page still lacks, now."""
         self._style(key)
         self._fit(key)
-        if self._made.get(key) != self.stamp():
+        if self._made.get(key) != self.stamp(key):
             self._make(key)
         page = self._pages[key]
         if not self._stack.window().isVisible():
@@ -177,13 +208,15 @@ class Pages(QObject):
 
     # -- showing one ------------------------------------------------------
     def show(self, key: str, then: Optional[Callable[[], None]] = None) -> None:
-        """Bring a page up, finished. `then` is done to it first: pick a product, say."""
+        """Bring the page of a button up, finished. `then` is done to it first: pick a
+        product, say."""
+        button, key = self._buttons[key], self.name(key)
         self.finish(key)
         if then is not None:
             then()
             self._laid[key] = settle(self._pages[key])
         self._stack.setCurrentWidget(self._pages[key])
-        self._buttons[key].setChecked(True)
+        button.setChecked(True)
         QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         self.prepare_soon()                              # the one left may have changed things
 
@@ -229,9 +262,10 @@ class Pages(QObject):
 
     def _do_next(self) -> bool:
         """False when every page is ready."""
-        stamp, current = self.stamp(), self.current()
+        current = self.current()
         for key, page in self._pages.items():
-            if key == current:
+            country, stamp = self._of[key][1], self.stamp(key)
+            if key == current or (country and country not in self._shown):
                 continue
             if key in self.unstyled:
                 self._style(key)

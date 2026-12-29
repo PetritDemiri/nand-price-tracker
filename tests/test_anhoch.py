@@ -1,8 +1,8 @@
-"""Anhoch: a shop whose lists come as data, in a country the app doesn't show yet.
+"""Anhoch: a shop whose lists come as data, in the second country.
 
-Its rules, the reader they need, the words only it uses, and that it is crawled only when
-the settings file asks for it - without a word of it on screen, and never in the way of
-the shops that are shown.
+Its rules, the reader they need, the words only it uses, and its switch. It also stands
+in for a shop that is being tried out: hidden, it is crawled only where the settings
+file asks for it, without a word of it on screen, and never in the way of the others.
 
 Offline. The sample tests read lists saved in samples/anhoch/ (gitignored, so they skip
 in a fresh clone); the rest use small made-up ones.
@@ -11,8 +11,10 @@ in a fresh clone); the rest use small made-up ones.
 from __future__ import annotations
 
 import copy
+import html
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -51,6 +53,33 @@ def entry(number=599882383, name="DIMM 16GB DDR5 5600MHz Kingston Fury Beast CL3
 def page(entries, last=1) -> bytes:
     return json.dumps({"products": {"current_page": 1, "data": entries, "last_page": last},
                        "brands": []}, ensure_ascii=False).encode("utf-8")
+
+
+def product_page(product: dict, offer=None, currency="MKD") -> bytes:
+    """A product's own page: itself first, then one that is sold with it."""
+    amount = float(product["selling_price"]["amount"])
+    other = html.escape(json.dumps(entry(5, "SSD 1TB", 5980)))
+    return f"""<html><head>
+        <meta property="og:url" content="https://www.anhoch.com/products/{product['slug']}">
+        <meta property="product:price:amount" content="{offer or int(amount)}">
+        <meta property="product:price:currency" content="{currency}"></head><body>
+        <product-show :product="{html.escape(json.dumps(product, separators=(",", ":")))}">
+        <h1>{html.escape(product['name'])}</h1></product-show>
+        <product-card-vertical :product="{other}"></product-card-vertical>
+        </body></html>""".encode("utf-8")
+
+
+def hidden(test: unittest.TestCase) -> None:
+    """Anhoch as a shop that is being tried out, for one test."""
+    tmp = tempfile.TemporaryDirectory(prefix="nandtrack-rules-", ignore_cleanup_errors=True)
+    test.addCleanup(tmp.cleanup)
+    folder = Path(tmp.name) / "rules"
+    shutil.copytree(scrape.bundled_rules_dir(), folder)
+    path = folder / "anhoch.json"
+    path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "hidden": True}), "utf-8")
+    patch = mock.patch.object(scrape, "bundled_rules_dir", lambda: folder)
+    patch.start()
+    test.addCleanup(patch.stop)
 
 
 def read(*entries, rules=RULES) -> scrape.ListingPage:
@@ -165,9 +194,24 @@ class RulesTests(unittest.TestCase):
                      "max_bad_tiles", "page_attempts", "abandon_after", "passes"):
             self.assertEqual(getattr(here, rule), getattr(foleja, rule), rule)
 
-    def test_its_product_pages_are_never_read(self) -> None:
-        self.assertNotIn("product", RULES)
-        self.assertIsNone(scrape.adapter_for_url("https://www.anhoch.com/products/x-2383"))
+    def test_a_product_page(self) -> None:
+        """The number is the one in the lists, so what you add is tied to its listing; the
+        price is the shop's own, given twice; and what is sold beside it isn't read."""
+        address = "https://www.anhoch.com/products/x-2383"
+        self.assertEqual(scrape.adapter_for_url(address), "anhoch")
+        got = scrape.parse_product(product_page(entry()), RULES, address)
+        self.assertEqual((got.name, got.price, got.stock, got.url, got.id, got.failures), (
+            "DIMM 16GB DDR5 5600MHz Kingston Fury Beast CL36", 20980.0, "in_stock", address,
+            "599882383", []))
+        got = scrape.parse_product(product_page(entry(in_stock=False)), RULES, address)
+        self.assertEqual((got.price, got.stock), (20980.0, "out_of_stock"))
+
+    def test_a_product_page_that_contradicts_itself(self) -> None:
+        for wrong in ({"offer": 20900}, {"currency": "EUR"}):
+            with self.assertLogs("nandtrack.scrape", "ERROR"):
+                got = scrape.parse_product(product_page(entry(), **wrong), RULES,
+                                           "https://www.anhoch.com/products/x-2383")
+            self.assertTrue(got is None or got.price is None or got.failures, wrong)
 
 
 class WordsTests(unittest.TestCase):
@@ -310,37 +354,58 @@ class CrawlTests(CrawlTest):
 
 class SwitchTests(unittest.TestCase):
     def test_off_for_everyone(self) -> None:
-        self.assertEqual(Settings().unseen_shops(), [])
+        settings = Settings(discovery=True, shops={"foleja": True})
+        self.assertEqual((settings.unseen_shops(), settings.tracked_shops()),
+                         ([], ["gjirafa50", "foleja"]))
+        settings.track("anhoch", True)
+        self.assertEqual((settings.unseen_shops(), settings.tracked_shops()),
+                         ([], ["gjirafa50", "foleja", "anhoch"]))
+
+    def test_named_in_the_settings_file_it_is_on_until_you_say_otherwise(self) -> None:
+        settings = self.saved()
+        self.assertEqual((settings.unseen_shops(), settings.tracked_shops()),
+                         ([], ["gjirafa50", "anhoch"]))
+        settings.track("anhoch", False)
+        settings.save()
+        settings = Settings.load()
+        self.assertEqual((settings.unseen_shops(), settings.tracked_shops(),
+                          settings.collect_unseen), ([], ["gjirafa50"], ["anhoch"]))
+
+    def saved(self) -> Settings:
+        from nandtrack.paths import config_path
+        self.addCleanup(lambda: config_path().unlink(missing_ok=True))
+        config_path().write_text('{"collect_unseen": ["anhoch"], "discovery": true}', "utf-8")
+        return Settings.load()
+
+    def test_hidden_no_switch_turns_it_on(self) -> None:
+        hidden(self)
         everything = Settings(discovery=True, shops={"foleja": True, "anhoch": True})
         self.assertEqual((everything.unseen_shops(), everything.tracked_shops()),
                          ([], ["gjirafa50", "foleja"]))
 
-    def test_only_the_settings_file_turns_it_on(self) -> None:
-        from nandtrack.paths import config_path
-        self.addCleanup(lambda: config_path().unlink(missing_ok=True))
-        config_path().write_text('{"collect_unseen": ["anhoch"], "discovery": true}', "utf-8")
-        settings = Settings.load()
+    def test_hidden_only_the_settings_file_does(self) -> None:
+        hidden(self)
+        settings = self.saved()
         self.assertEqual((settings.unseen_shops(), settings.tracked_shops()),
                          (["anhoch"], ["gjirafa50"]))
         settings.save()                              # as the app does at any change in Settings
         self.assertEqual(Settings.load().unseen_shops(), ["anhoch"])
 
     def test_anything_else_there_is_off(self) -> None:
+        for wrong in (None, True, "anhoch", {"anhoch": True}, 1, [], [None, ["x"], "nowhere"]):
+            self.assertEqual(Settings(collect_unseen=wrong).tracked_shops(), [], wrong)
+        hidden(self)
         for wrong in (None, True, "anhoch", {"anhoch": True}, 1, [], [None, ["x"], "nowhere"],
                       ["foleja"]):                   # which has a switch, in Settings
             self.assertEqual(Settings(collect_unseen=wrong).unseen_shops(), [], wrong)
 
-    def test_shown_it_has_a_switch_like_the_others(self) -> None:
-        settings = Settings(collect_unseen=["anhoch"])
-        with mock.patch.object(countries, "shown", lambda: ("XK", "MK")):
-            self.assertEqual((settings.unseen_shops(), settings.tracked_shops()), ([], []))
-
 
 @unittest.skipIf(QApplication is None, "PySide6 not installed")
 class RoundTests(unittest.TestCase):
-    """A round of the worker with a shop from Kosovo and this one."""
+    """A round of the worker with a shop from Kosovo and this one, hidden."""
 
     def setUp(self) -> None:
+        hidden(self)
         from nandtrack import fetcher
         from tests.test_discovery_crawl import RULES as GJIRAFA, FakeShop
         self.fetcher = fetcher
@@ -511,7 +576,11 @@ class Asked(list):
 
 @unittest.skipIf(QApplication is None, "PySide6 not installed")
 class UnseenTests(WindowTest):
-    """With its products in the database and its crawls on, no page has a word of it."""
+    """Hidden, with its products in the database and its crawls on: no page has a word of it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        hidden(self)
 
     def test_no_page_and_no_file_names_it(self) -> None:
         from nandtrack.ui.add_product import AddProductDialog
@@ -521,20 +590,23 @@ class UnseenTests(WindowTest):
         crawler = Crawler(self.db, RULES, get=site.get, wait=lambda s, c: True)
         crawler.start(DAILY)
         self.assertTrue(crawler.run().complete)
-        self.assertEqual(self.db.review_count("MK"), 1)
+        self.assertEqual((self.db.review_count("MK"), self.db.products("MK"),
+                          self.db.complete_crawls("MK"), self.db.last_ts("MK")), (0, [], [], None))
         self.settings.collect_unseen = ["anhoch"]
         self.settings.track("anhoch", True)
         window = self.window()
         for key in PAGES:
             window.show_view(key)
             for text in [*_all_items(window), window.windowTitle(), window.tray.toolTip()]:
-                self.assertNotRegex(text, r"nhoch|\bden\b|Macedonia|Skopje", key)
+                self.assertNotRegex(text, r"nhoch|\bden\b|Skopje", key)
+                # The switch is there, unseen, with a button for every country there is.
+                if "Macedonia" in text:
+                    self.assertTrue(window.switch.isHidden())
         dialog = AddProductDialog(self.db, self.settings)
         self.addCleanup(dialog.deleteLater)
         dialog.name.setText("One")
         dialog.url.setText("https://www.anhoch.com/products/x-2383")
-        self.assertNotIn("nhoch", "".join(t for t in _all_items(dialog) if "://" not in t))
-        self.assertTrue(dialog._ok.isEnabled())      # as for any page the app doesn't know
+        self.assertFalse(dialog._ok.isEnabled())     # it would be gone from sight at once
 
     def test_the_decisions_that_ship_have_none_of_it(self) -> None:
         site = Site()
@@ -547,7 +619,7 @@ class UnseenTests(WindowTest):
         self.db.set_ignored([self.db.shop_product("anhoch", "402")["id"]])
         found, renamed, _ = decisions.collect(self.db.conn, decisions.Shipped())
         self.assertEqual((found.shops, renamed), ({}, []))
-        with mock.patch.object(countries, "shown", lambda: ("XK", "MK")):
+        with mock.patch.object(decisions, "_hidden", set):
             found, _, _ = decisions.collect(self.db.conn, decisions.Shipped())
         self.assertEqual(set(found.shops["anhoch"]), {"401", "402"})
         target, said = Path(tempfile.mkdtemp(dir=_HOME)) / "decisions.json", []

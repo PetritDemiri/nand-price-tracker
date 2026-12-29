@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import re
 from functools import cmp_to_key, lru_cache
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from PySide6.QtCore import (QAbstractTableModel, QCollator, QEvent, QItemSelection,
                             QItemSelectionModel, QModelIndex, QSize, Qt, QTimer, Signal)
@@ -27,10 +27,10 @@ from .dialogs import MessageBox
 from .focus import Cells
 from .names import Label
 from .theme import change_colour, palette
-from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, DropDown, NameDelegate, NameLabel,
-                      SortHeader, StockMark, TickBox, ask_number, at_shop, fit_columns,
-                      format_change, num_font, open_shop_page, paint_star, paint_stock_mark,
-                      scrolling_page, without_shadow)
+from .widgets import (STAR_SIZE, STOCK_MARK_SIZE, DropDown, ElidedLabel, NameDelegate,
+                      NameLabel, SortHeader, StockMark, TickBox, ask_number, at_shop, file_mark,
+                      fit_columns, format_change, num_font, open_shop_page, paint_star,
+                      paint_stock_mark, scrolling_page, without_shadow)
 
 OUT_OF_STOCK_ROLE = int(Qt.UserRole) + 2      # the price cell: out of stock at the last check
 WATCHED_ROLE = int(Qt.UserRole) + 3           # the star's cell: on your watchlist
@@ -110,8 +110,11 @@ class CategoryView(QWidget):
     recategorised = Signal()          # products left (or joined) a category
     touched = Signal()                # something other pages show too: a star, a setting
 
-    def __init__(self, db, settings, category: Optional[str], parent: QWidget | None = None) -> None:
+    def __init__(self, db, settings, category: Optional[str], country: str = "",
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        # Whose products a category has: never another's. The watchlist has every country's.
+        self.country = "" if category is None else country or countries.first()
         self.db = db
         self.settings = settings
         self.category = category
@@ -354,8 +357,9 @@ class CategoryView(QWidget):
         self.mode.addItem("Change since first price", "percent")
         self._opens_in = self.settings.default_chart_mode
         self.mode.setCurrentIndex(max(self.mode.findData(self._opens_in), 0))
-        self.mode.currentIndexChanged.connect(
-            lambda: self.chart.set_mode(self.mode.currentData()))
+        self._mode = self.mode.currentData()     # yours; "percent" stands in while _apart
+        self._apart = False                      # what is drawn is in different currencies
+        self.mode.currentIndexChanged.connect(self._on_mode)
         controls.addWidget(self.mode)
 
         self.log_toggle = TickBox("Log scale")
@@ -372,7 +376,6 @@ class CategoryView(QWidget):
         layout.addLayout(controls)
 
         self.chart = PriceChart(self.settings.theme)
-        self.chart.set_money_formatter(self.settings.money_for(countries.on_pages()))
         self.chart.set_mode(self.mode.currentData())
         self.chart.set_log(self.log_toggle.isChecked())
         self.chart.keep_plot(PLOT_MIN_HEIGHT)
@@ -395,12 +398,30 @@ class CategoryView(QWidget):
         actions.addWidget(png_btn)
         layout.addLayout(actions)
 
-        self.empty_note = QLabel("Pick a product on the left to draw its history.")
+        self.empty_note = ElidedLabel("Pick a product on the left to draw its history.")
         self.empty_note.setObjectName("CardFoot")
         layout.addWidget(self.empty_note)
         return panel
 
     # -- data -------------------------------------------------------------
+    def _on_mode(self) -> None:
+        self._mode = self.mode.currentData()
+        self.chart.set_mode(self._mode)
+
+    def _draw_apart(self, apart: bool) -> None:
+        """Prices in different currencies have no axis in common, but their changes do. So
+        the chart is in percent as long as such are chosen, and in your own mode after."""
+        self._apart = apart
+        wanted = "percent" if apart else self._mode
+        self.mode.setEnabled(not apart)
+        self.mode.setToolTip("Prices in different currencies are only drawn as changes"
+                             if apart else "")
+        if self.mode.currentData() != wanted:
+            self.mode.blockSignals(True)
+            self.mode.setCurrentIndex(self.mode.findData(wanted))
+            self.mode.blockSignals(False)
+            self.chart.set_mode(wanted)
+
     def _on_log(self, on: bool) -> None:
         self.chart.set_log(on)
         if on != self.settings.log_scale:
@@ -421,6 +442,7 @@ class CategoryView(QWidget):
         mode picked here only when that setting itself changes."""
         if self._opens_in != self.settings.default_chart_mode:
             self._opens_in = self.settings.default_chart_mode
+            self._draw_apart(False)              # _on_selection has the last word
             self.mode.setCurrentIndex(max(self.mode.findData(self._opens_in), 0))
         self.log_toggle.setChecked(self.settings.log_scale)
         if self.category is not None:
@@ -433,8 +455,8 @@ class CategoryView(QWidget):
         selected = self._selected_ids() if keep_selection else []
         gone = self.show_gone.isChecked()
         # A category is one country's; the watchlist has what you starred in any shown.
-        self._stats = [stat for country in (countries.shown() if self.category is None
-                                            else (countries.on_pages(),))
+        self._stats = [stat for country in (self.settings.shown_countries()
+                                            if self.category is None else (self.country,))
                        for stat in analytics.product_stats(
                            self.db, country, category=self.category,
                            watched_only=(self.category is None), include_delisted=gone)]
@@ -579,10 +601,10 @@ class CategoryView(QWidget):
                         [s for s in priced if s.country == country]))]
         if len(cheapest) > 1:
             line = "cheapest available: " + " and ".join(
-                at_shop(self.settings.money_for(s.country)(s.current), s.shop) for s in cheapest)
+                at_shop(self.settings.shown_money(s.country)(s.current), s.shop) for s in cheapest)
         elif cheapest:
             [found] = cheapest
-            price = at_shop(self.settings.money_for(found.country)(found.current), found.shop)
+            price = at_shop(self.settings.shown_money(found.country)(found.current), found.shop)
             line = Label("cheapest available: ", found.name, f" at {price}")
         elif priced:
             line = "nothing here is in stock right now"
@@ -638,39 +660,40 @@ class CategoryView(QWidget):
         ids = self._selected_ids()
         self._sync_remove_button(ids)
         if not ids:
+            self._draw_apart(False)
             self.chart.clear()
             self.empty_note.setText("Pick a product on the left to draw its history.")
             self.alert_btn.setEnabled(False)
             return
         self.alert_btn.setEnabled(len(ids) == 1)
-        # One axis can't have two currencies: with products of two countries chosen, those
-        # from the first one's.
-        country_of = {s.id: s.country for s in self._stats}
-        mixed = len({country_of.get(pid) for pid in ids}) > 1
-        ids = [pid for pid in ids if country_of.get(pid) == country_of.get(ids[0])]
+        money_of = {s.id: self.settings.shown_money(s.country) for s in self._stats
+                    if s.id in ids[:10]}
         series: List[Series] = []
         shop_of = {s.id: s.shop for s in self._stats}
         several = len({shop_of.get(pid) for pid in ids[:10]}) > 1
         for i, pid in enumerate(ids[:10]):
             layers = analytics.chart_layers(self.db, pid)
-            if layers:
+            if layers and pid in money_of:
+                money = money_of[pid]
                 series.append(Series(
                     label=layers.name,
                     lead=(f"{scrape.shop_name(shop_of.get(pid)) or 'Yours'}: "
                           if several else ""),
-                    points=layers.observed,
+                    points=[(when, money.drawn(price), stock)
+                            for when, price, stock in layers.observed],
+                    money=money.of_drawn(),
                     colour=SERIES_COLOURS[i % len(SERIES_COLOURS)],
                 ))
-        if ids:
-            self.chart.set_money_formatter(self.settings.money_for(
-                country_of.get(ids[0]) or countries.on_pages()))
+        units = {s.money.unit for s in series if s.points}
+        self._draw_apart(len(units) > 1)
+        self.chart.set_value_label("price in euro"
+                                   if any(m.rate for m in money_of.values()) else "price")
         self.chart.renew(series)
 
         real = [p for s in series for p in s.points]
         notes = []
-        if mixed:
-            notes.append("Only products from "
-                         f"{countries.get(country_of[ids[0]]).name}: one chart, one currency")
+        if self._apart:
+            notes.append("In percent: mixed currencies")
         if len(ids) > 10:
             notes.append("Showing the first 10 selected products")
         if real:
@@ -682,6 +705,7 @@ class CategoryView(QWidget):
         if any(p[2] is False for p in real):
             notes.append("hollow markers: out of stock")
         self.empty_note.setText(" · ".join(notes))
+        self.empty_note.setToolTip(self.empty_note.text() if self._apart else "")    # may be cut
 
     def _on_cell_clicked(self, index: QModelIndex) -> None:
         if index.column() != 0:
@@ -746,7 +770,8 @@ class CategoryView(QWidget):
         return moved
 
     def _add_product(self) -> None:
-        dialog = AddProductDialog(self.db, self.settings, self.category, self)
+        dialog = AddProductDialog(self.db, self.settings, self.category, self,
+                                  country=self.country)
         if dialog.exec() != QDialog.Accepted or dialog.created_id is None:
             return
         row = self.db.product(dialog.created_id)
@@ -808,14 +833,16 @@ class CategoryView(QWidget):
         ids = self._selected_ids() or [s.id for s in self._visible]
         if not ids:
             return
-        default = exports_dir() / f"nandtrack-{self.category or 'watchlist'}.csv"
+        default = exports_dir() / (f"nandtrack-{self.category or 'watchlist'}"
+                                   f"{file_mark(self.country)}.csv")
         path, _ = QFileDialog.getSaveFileName(
             self, "Export price history", str(default), "CSV files (*.csv)")
         if not path:
             return
         try:
             with open(path, "w", newline="", encoding="utf-8") as handle:
-                header, rows = analytics.price_table(self.db, ids, self.settings.currency_of)
+                header, rows = analytics.price_table(self.db, ids, self.settings.currency_of,
+                                                     self.country)
                 writer = csv.writer(handle)
                 writer.writerow(header)
                 writer.writerows(rows)
@@ -825,7 +852,8 @@ class CategoryView(QWidget):
         self.alert_created.emit(f"Saved {len(ids)} product(s) to {path}")
 
     def _export_png(self) -> None:
-        default = exports_dir() / f"nandtrack-{self.category or 'watchlist'}.png"
+        default = exports_dir() / (f"nandtrack-{self.category or 'watchlist'}"
+                                   f"{file_mark(self.country)}.png")
         path, _ = QFileDialog.getSaveFileName(
             self, "Save chart", str(default), "PNG image (*.png)")
         if not path:
@@ -899,13 +927,16 @@ class ProductModel(QAbstractTableModel):
         super().__init__(parent)
         self.settings = settings
         self.rows: List[ProductStat] = []
-        self._money: Dict[str, Callable[..., str]] = {}      # country -> how it writes one
+        self._money: Dict[str, countries.Money] = {}         # country -> how it writes one
+        self._own: Dict[str, countries.Money] = {}           # ... and without "Show in euro"
         self._order = (0, Qt.DescendingOrder)        # the header's own starting point
         self._num_font = num_font(10)
 
     def show(self, rows: List[ProductStat]) -> None:
         self.beginResetModel()
-        self._money = {c: self.settings.money_for(c) for c in {s.country for s in rows}}
+        found = {s.country for s in rows}
+        self._money = {c: self.settings.shown_money(c) for c in found}
+        self._own = {c: self.settings.money_for(c) for c in found}
         self.rows = self._sorted(rows)
         self.endResetModel()
 
@@ -951,8 +982,13 @@ class ProductModel(QAbstractTableModel):
                        "and its alerts are paused"))
         if col == 2 and not s.shop:
             return "Added by you"
-        if col == 4 and s.out_of_stock:
-            return "Out of stock at the last check - left out of \u201ccheapest available\u201d"
+        if col == PRICE_COLUMN:
+            said = [f"{self._own[s.country](s.current)} at the shop"] if money.rate and s.current \
+                else []
+            if s.out_of_stock:
+                said.append("Out of stock at the last check - left out of "
+                            "\u201ccheapest available\u201d")
+            return "\n".join(said) or None
         if col == 5:
             return COMPARES[5]
         if col == 6 and s.week is None:
@@ -1028,7 +1064,12 @@ class ProductModel(QAbstractTableModel):
         A change not known yet is no 0%: it goes below the rest either way."""
         col, order = self._order
         number = None if col in (1, 2) else _FIELDS[col]
-        if number:
+        if col in (PRICE_COLUMN, 7):                 # denars and euros by what they are worth
+            worth = {c: money.currency.per_euro or 1.0 for c, money in self._own.items()}
+
+            def key(s):
+                return (getattr(s, number) or 0) / worth[s.country]
+        elif number:
             def key(s):
                 return getattr(s, number) or 0
         else:

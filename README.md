@@ -98,11 +98,12 @@ run first either way: if one fails, nothing is built or released.
 Every price the app shows is one a shop reported. Nothing is estimated,
 interpolated or modelled into a table, a card or an alert.
 
-The shops are **Gjirafa50** and **Foleja** (Kosovo), each with its own switch.
+The shops are **Gjirafa50** and **Foleja** in Kosovo and **Anhoch** in North Macedonia,
+each with its own switch in Settings; all are off until you turn them on.
 For a shop that is on, the app reads its category listings for memory, graphics
 cards and drives, and keeps every product in them with the price on the listing:
-about 3,100 products in the app's five categories at Gjirafa50 and 950 at
-Foleja. That is the catalogue: nothing ships with the app, and you don't have to
+about 3,100 products in the app's five categories at Gjirafa50, 950 at
+Foleja and 140 at Anhoch. That is the catalogue: nothing ships with the app, and you don't have to
 add anything.
 
 A row is one shop's listing. The same card at both shops is two rows, each with
@@ -132,6 +133,7 @@ from real prices.
 | Gjirafa50, daily | every ~20 hours | each listing filtered to what is in stock | 60 to 90 page loads, 3 to 5 minutes |
 | Gjirafa50, weekly | every 7 days, and the very first one | the in-stock pages, then every page | about 300 page loads, 16 minutes |
 | Foleja, daily | every ~20 hours | every page; it has no in-stock filter, but each listing says | about 50 page loads, 3 minutes |
+| Anhoch, daily | every ~20 hours | its four lists whole, which come as data | about 5 page loads, 15 seconds |
 
 Shops are crawled one after another, and pages are 2–3 seconds apart — roughly
 850 page loads a week at Gjirafa50 and 350 at Foleja. A crawl runs in
@@ -340,7 +342,8 @@ None of this ever enters a price, a card figure, a mover or an alert.
 
 **Dashboard** — where the app always starts: how many products are listed and in
 stock, and when the last shop price came in. One card per category: the index's
-change since it began, its 7-day change, a sparkline, and "N listed · M in stock · cheapest X". A chart
+change since it began, its 7-day change, a sparkline, and "N listed · M in stock · cheapest X".
+A category with too few products in stock for an index says so, "9 in stock, an index needs 10". A chart
 of every category's real index, opening on the period your crawls cover. Once
 two shops have an index, the solid lines are the two combined and a button for
 each shop adds its own as thin lines. The monthly prices, if you chose them, are
@@ -355,6 +358,14 @@ never the dashed lines. And a mid-range build's memory bill: the cheapest
 in-stock 2×16 GB DDR5 kit, 2 TB NVMe drive and RTX 5070 at any shop, with its
 30-day change. Every "cheapest" names the shop.
 
+**The switch between countries** appears in the sidebar once shops from both are on. It
+changes the dashboard and the five categories, and the line above it names that country's
+shops. The watchlist, the alerts and *To review* always have both, each price in its own
+currency. **Show in euro**, for a country with another currency, writes its prices in whole
+euros with "≈" in front, at a fixed rate of 61.5 denars. That is for the screen alone: what
+is stored, exported and compared with an alert stays in denars, and the price cell's tooltip
+says what the shop asks.
+
 **Category views** (Desktop RAM, Laptop RAM, Graphics cards, SATA SSDs, NVMe
 SSDs) — a sortable table with the latest price, the change since the product was
 first seen, its 7-day change and its peak. *Since first seen* compares prices as the shop
@@ -366,7 +377,8 @@ form factor for drives. *No longer listed* shows delisted products too, greyed
 in italic. *In stock only* hides what was out of stock at the last check: one
 choice for all five categories, kept after a restart, that changes the table and
 no figure. Beside it stands how much is shown, "1,008 of 1,901". Select up to ten
-rows and the chart overlays their prices; switch between price and change since
+rows and the chart overlays their prices (on the watchlist, products in different currencies
+are drawn as changes in percent, unless *Show in euro* is on); switch between price and change since
 the first price, turn on a log scale (kept, for every chart), drag to pan, scroll
 to zoom, double-click to fit everything back in, hover for the nearest price. A price
 that never moved is a flat line with 5 % to spare on either side, and a tiny change
@@ -496,8 +508,8 @@ nandtrack/
   scrape.py             rule-driven extraction: loads rules, logs every miss
   rules/gjirafa50.json  Gjirafa50 pages and listings (data, overridable)
   rules/foleja.json     Foleja's, with the few names only it uses
-  rules/anhoch.json     Anhoch's, whose lists come as data; not shown or offered yet
-  rules/countries.json  the countries: currency, number format, highest price to believe
+  rules/anhoch.json     Anhoch's, whose lists come as data
+  rules/countries.json  the countries: currency, number format, highest price, euro rate
   rules/classify.json   what product names mean, the same for every shop (data, overridable)
   art/                  the arrows, the tick and the clear cross, per theme
   sources.py            product-page polling and the plug-in point for other sources
@@ -523,6 +535,7 @@ nandtrack/
     settings_view.py    settings and alert management
     delete_data.py      the Delete all data dialog, and what follows once the app has closed
     main_window.py      shell, navigation, status strip, tray
+    country.py          the switch between countries in the sidebar, and "Show in euro"
     pages.py            when a page is made, laid out and shown; the others in advance
     place.py            where the window goes: whole on its screen, at any size and scaling
     dialogs.py          the windows over it: never higher than the screen, the buttons in sight
@@ -567,17 +580,21 @@ new ones, and nothing is made up to fill the gap.
 ### Countries
 
 Every price belongs to a country and is in its currency; two countries never share a
-figure, an index or a chart. The app shows Kosovo. Another country is data, not code:
+figure, an index or a price axis. A country is shown while one of its shops is switched on,
+and gets a dashboard and category pages of its own, kept ready like all the others, so that
+switching is only a change of page. Another country is data, not code:
 
 1. An entry in `nandtrack/rules/countries.json`: its name, its currency and how that is
    written, the highest price to believe, how its shops write numbers ("1,234.56" or
-   "1.234,56"), and how many products the index needs in common to move.
+   "1.234,56"), and how many products the index needs in common to move. With `per_euro`,
+   a fixed rate, it gets "Show in euro".
 2. A rules file for each of its shops, saying `country`, `currency` and `numbers`. A price
    that doesn't fit the shop's numbers is refused and logged, never guessed at.
 
-The first shop elsewhere, Anhoch in Skopje, has its rules file. The app doesn't show it or
-offer it in Settings yet, and asks it for nothing unless `collect_unseen` in `settings.json`
-names it. Its crawl then runs after the others', and only the log tells of it.
+A shop whose rules file says `"hidden": true` is being tried out. The app doesn't show it or
+offer it in Settings, and asks it for nothing unless `collect_unseen` in `settings.json`
+names it. Its crawl then runs after the others', and only the log tells of it. Once it is
+offered, being named there counts as switched on, until you switch it yourself.
 
 Prices are stored as the shop gave them, without a currency: it is the shop's, and so it can
 never be changed later. A shop's product is from its shop's country, and one you added

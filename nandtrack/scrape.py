@@ -371,6 +371,7 @@ class Shop:
     crawls: str = field(default="", compare=False)        # what its crawls cost, in words
     first_crawl: str = field(default="", compare=False)   # ... and the first one
     country: str = field(default="", compare=False)       # its code: see countries.py
+    hidden: bool = field(default=False, compare=False)    # "hidden": true. See offered()
 
 
 def shops(*country: str) -> List[Shop]:
@@ -378,6 +379,12 @@ def shops(*country: str) -> List[Shop]:
     section - in the order they are crawled and shown. Those of the given
     countries, or of all."""
     return [s for s in _shops_in(bundled_rules_dir()) if not country or s.country in country]
+
+
+def offered(*country: str) -> List[Shop]:
+    """Those with a switch in Settings. A hidden one is being tried out: it is crawled only
+    where the settings file asks for it (Settings.collect_unseen), and in no figure."""
+    return [s for s in shops(*country) if not s.hidden]
 
 
 @lru_cache(maxsize=None)
@@ -396,7 +403,8 @@ def _shops_in(folder: Path) -> Tuple[Shop, ...]:
                 continue
             found.append((data.get("order", 100), key, Shop(
                 key, str(data.get("display_name") or key), str(data.get("crawls", "")),
-                str(data.get("first_crawl", "")), data["country"])))
+                str(data.get("first_crawl", "")), data["country"],
+                bool(data.get("hidden")))))
     return tuple(shop for _, _, shop in sorted(found, key=lambda f: f[:2]))
 
 

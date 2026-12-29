@@ -449,6 +449,10 @@ class CategoryStat:
     context: List[Tuple[datetime, float]] = field(default_factory=list)   # never a figure
     context_source: str = ""         # what those outside prices are of
     shares: Dict[str, float] = field(default_factory=dict)    # memory: DDR5 and DDR4 listings
+    needs: int = MIN_MATCHED         # products a shop must have in stock for an index to start
+    # Set while no shop has that many, though there was a complete crawl: the most one has.
+    too_few: Optional[int] = None
+    at_shops: int = 0                # shops with products in the category
 
     @property
     def started(self) -> Optional[datetime]:
@@ -463,6 +467,7 @@ def category_stats(db: Database, country: str,
     for stat in product_stats(db, country) if products is None else products:
         in_category.setdefault(stat.category, []).append(stat)
     indexes = all_shop_indexes(db, country)
+    crawled, least = bool(db.complete_crawls(country)), countries.get(country).min_matched
     out: List[CategoryStat] = []
     for key in CATEGORY_ORDER:
         meta = CATEGORIES[key]
@@ -472,6 +477,10 @@ def category_stats(db: Database, country: str,
         by_shop = indexes[key]
         index = combine_indexes(by_shop)
         started = index[0].when if index else None
+        there: Dict[str, int] = {}
+        for s in filter(lambda s: s.shop, priced):
+            there[s.shop] = there.get(s.shop, 0) + (s.in_stock is True)
+        most = max(there.values(), default=0)
         shares = generation_shares(stats)
         source = marketdata.choose(key, shares)
         monthly = monthly_context(source, started)
@@ -492,6 +501,9 @@ def category_stats(db: Database, country: str,
             context=monthly,
             context_source=source if monthly else "",
             shares=shares,
+            needs=least,
+            too_few=most if crawled and priced and not index and most < least else None,
+            at_shops=len(there),
         ))
     return out
 
@@ -544,13 +556,14 @@ def average_change(returns: Iterable[Return]) -> Optional[float]:
 
 
 # -- exports ----------------------------------------------------------------------
-def price_table(db: Database, product_ids: Sequence[int], currency_of: Callable[[str], str]
-                ) -> Tuple[List[str], List[tuple]]:
+def price_table(db: Database, product_ids: Sequence[int], currency_of: Callable[[str], str],
+                country: str = "") -> Tuple[List[str], List[tuple]]:
     """The price history of these products for a file: its header and its rows. The price's
     column names the currency; with prices from two countries, each row does. This alone
-    decides the columns. `currency_of` names a country's (Settings.currency_of)."""
+    decides the columns. `currency_of` names a country's (Settings.currency_of); `country` is
+    whose it is without any price."""
     rows = db.export_rows(product_ids)
-    found = sorted({row[-1] for row in rows}) or [countries.on_pages()]
+    found = sorted({row[-1] for row in rows}) or [country or countries.first()]
     start = ["sku", "product", "timestamp_utc"]
     if len(found) == 1:
         return start + [f"price_{currency_of(found[0])}", "stock"], [row[:-1] for row in rows]

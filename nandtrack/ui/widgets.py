@@ -166,6 +166,11 @@ def paint_dot(painter: QPainter, x: float, y: float, colour: str) -> None:
     painter.restore()
 
 
+def file_mark(country: str) -> str:
+    """What the name of a file with this country's data ends in: nothing for the first."""
+    return "" if country in ("", countries.first()) else f"-{country.lower()}"
+
+
 def at_shop(price: str, shop: str) -> str:
     """"\u20ac36 \u00b7 Foleja": a price and who asks it; just the price for no shop."""
     name = scrape.shop_name(shop)
@@ -618,11 +623,13 @@ class LinkLine(QWidget):
 
 
 class FlowLayout(QLayout):
-    """Left to right, and on to the next line when the width runs out."""
+    """Left to right, and on to the next line when the width runs out. With `fill`, what is
+    left of a line goes to its items, the same to each."""
 
-    def __init__(self, spacing: int = 6) -> None:
+    def __init__(self, spacing: int = 6, fill: bool = False) -> None:
         super().__init__()
         self._items: list = []
+        self._fill = fill
         self.setContentsMargins(0, 0, 0, 0)
         self.setSpacing(spacing)
 
@@ -678,8 +685,14 @@ class FlowLayout(QLayout):
         y = rect.y()
         for line in lines:
             height = max((item.sizeHint().height() for _, item in line), default=0)
-            for x, item in line if place else ():
+            over = rect.width() - sum(item.sizeHint().width() for _, item in line) \
+                - self.spacing() * (len(line) - 1)
+            for i, (x, item) in enumerate(line if place else ()):
                 size = item.sizeHint()
+                if self._fill and over > 0:
+                    x += over * i // len(line)
+                    size.setWidth(size.width() + over * (i + 1) // len(line)
+                                  - over * i // len(line))
                 item.setGeometry(QRect(QPoint(rect.x() + x, y + (height - size.height()) // 2),
                                        size))
             y += height + self.spacing()
@@ -990,6 +1003,9 @@ class CategoryCard(QFrame):
         self.waiting.setText(
             "" if compared else
             "First prices saved. Changes appear after the next crawl." if points else
+            (f"At most {stat.too_few} in stock at one shop, an index needs {stat.needs}."
+             if stat.at_shops > 1 else f"{stat.too_few} in stock, an index needs {stat.needs}.")
+            if stat.too_few is not None else
             "Prices saved. Changes appear once two crawls are complete." if stat.priced else
             "No prices yet.")
         for figure in (self.value, self.since):
@@ -1019,7 +1035,7 @@ class CategoryCard(QFrame):
         elif points:
             tip = f"{about}\nIt began on {started}; the first change comes with the next crawl."
         else:
-            least = countries.get(countries.on_pages()).min_matched
+            least = stat.needs
             tip = (f"{about}\nIt begins with the first complete crawl that prices at least "
                    f"{ {5: 'five', 10: 'ten'}.get(least, least)} products here.")
         self.value.setToolTip(tip)

@@ -39,7 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from . import classify, countries, partnumbers, scrape
+from . import classify, partnumbers, scrape
 from .catalog import CATEGORIES
 from .db import ASSIGNED, BY_RULE, IGNORED, SHIPPED, WAITING, Database, yours
 
@@ -199,11 +199,15 @@ def notice(db: Database) -> str:
 
 
 # -- making the file ---------------------------------------------------------
+def _hidden() -> set:
+    return {shop.key for shop in scrape.shops() if shop.hidden}
+
+
 def collect(conn: sqlite3.Connection, before: Shipped) -> Tuple[Shipped, List[str], int]:
     """The decisions that hold in a database: yours, and shipped ones you left alone.
     Never a product you typed in yourself, nor what the rules placed, unless they needed
     its part number for it (_by_part_number). An entry in `before` whose product isn't in
-    this database is kept. Nothing of a shop in a country the app doesn't show. Also the products renamed since they were decided on, and how
+    this database is kept. Nothing of a hidden shop (scrape.offered). Also the products renamed since they were decided on, and how
     many entries were only kept."""
     columns = {r[1] for r in conn.execute("PRAGMA table_info(products)")}
     extra = ", ".join(c if c in columns else f"NULL AS {c}" for c in ("decided_by", "decided_name"))
@@ -212,10 +216,10 @@ def collect(conn: sqlite3.Connection, before: Shipped) -> Tuple[Shipped, List[st
                           f"review_reason, {extra} FROM products WHERE shop_id IS NOT NULL")
     names = [d[0] for d in cursor.description]
     shops: Dict[str, Dict[str, Decision]] = {}
-    renamed, here = [], set()
+    renamed, here, hidden = [], set(), _hidden()
     for row in [dict(zip(names, values)) for values in cursor]:
         here.add((row["shop"], row["shop_id"]))
-        if row["custom"] or countries.of_shop(row["shop"]) not in (None, *countries.shown()):
+        if row["custom"] or row["shop"] in hidden:
             continue
         if not (yours(row) or row["decided_by"] == SHIPPED):
             where = by_number(row)
@@ -293,7 +297,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     conn = sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         after, renamed, kept = collect(conn, before)
-        waiting = sum(countries.of_shop(shop) in (None, *countries.shown()) for (shop,) in
+        waiting = sum(shop not in _hidden() for (shop,) in
                       conn.execute("SELECT shop FROM products WHERE active != 0 AND "
                                    "category='unclassified' AND status='listed' AND "
                                    "(reviewed IS NULL OR reviewed='waiting')"))

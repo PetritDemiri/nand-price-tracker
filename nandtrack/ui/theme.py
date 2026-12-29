@@ -175,6 +175,31 @@ QMenu::separator {{ background: {c['line']}; height: 1px; margin: 4px 2px; }}
 }}
 #WordMark {{ font-size: 17px; font-weight: 700; letter-spacing: 0.2px; }}
 #WordMarkSub {{ color: {c['ink_faint']}; font-size: 11.5px; }}
+/* The switch between countries: a frame of the window's own background, and what is chosen
+   as in a row of ranges. No bold there either: the words would move. */
+#CountryFrame {{
+    background: {c['bg']};
+    border: 1px solid {c['line']};
+    border-radius: 8px;
+}}
+#NavRail QPushButton#Country {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: {c['ink']};
+    padding: 4px 7px;
+    text-align: center;
+    font-size: 12px;
+    font-weight: 400;
+}}
+#NavRail QPushButton#Country:hover {{ border-color: {c['line']}; }}
+#NavRail QPushButton#Country:checked {{
+    background: {c['select']};
+    color: {c['ink']};
+    border-color: {c['focus']};
+}}
+#NavRail QCheckBox {{ font-size: 12px; color: {c['ink_dim']}; }}
+#NavRail QCheckBox:disabled {{ color: {c['ink_off']}; }}
 #NavGroup {{ color: {c['ink_faint']}; font-size: 11.5px; padding: 14px 14px 4px 17px; }}
 
 /* ---- the strip that says something once ---- */
@@ -205,6 +230,7 @@ QMenu::separator {{ background: {c['line']}; height: 1px; margin: 4px 2px; }}
 #CardTitle {{ color: {c['ink_dim']}; font-size: 12.5px; }}
 #CardValue {{ font-family: {NUM_FONT}; font-size: 26px; font-weight: 600; }}
 #CardFoot {{ color: {c['ink_faint']}; font-size: 11.5px; }}
+#GroupHeading {{ font-weight: 600; padding-top: 4px; }}
 #CardNote {{ color: {c['ink']}; font-size: 11.5px; }}
 #Warning {{ color: {c['rise']}; font-size: 11.5px; }}
 #DangerText {{ color: {c['danger_ink']}; font-weight: 600; }}

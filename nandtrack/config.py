@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Optional
+from dataclasses import asdict, dataclass, field, replace
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from . import countries, scrape
@@ -60,9 +60,12 @@ class Settings:
     # from when there was only one; see tracks().
     discovery: bool = False
     shops: Dict[str, bool] = field(default_factory=dict)
-    # Shops of a country the app doesn't show yet, crawled all the same: their old prices
-    # can't be had later. By key, e.g. ["anhoch"]. Only this file has it, not Settings.
+    # Shops the app doesn't offer yet (scrape.offered), crawled all the same: their old prices
+    # can't be had later. By key. Only this file has it, not Settings. Once the app offers a
+    # shop, being named here counts as switched on, until you switch it yourself.
     collect_unseen: List[str] = field(default_factory=list)
+    country: str = ""                    # chosen in the sidebar: see country_shown()
+    show_in_euro: bool = False           # prices in another currency: see shown_money()
     default_chart_mode: str = "price"    # price | percent
     log_scale: bool = False
     in_stock_only: bool = False          # the categories' tables; no figure follows it
@@ -118,7 +121,12 @@ class Settings:
 
     # -- shops ------------------------------------------------------------
     def tracks(self, shop: str) -> bool:
-        return self.discovery if shop == FIRST_SHOP else bool(self.shops.get(shop))
+        if shop == FIRST_SHOP:
+            return self.discovery
+        return bool(self.shops.get(shop, shop in self._collected()))
+
+    def _collected(self) -> List[str]:
+        return self.collect_unseen if isinstance(self.collect_unseen, list) else []
 
     def track(self, shop: str, on: bool) -> None:
         if shop == FIRST_SHOP:
@@ -127,19 +135,30 @@ class Settings:
             self.shops[shop] = on
 
     def tracked_shops(self) -> List[str]:
-        """Keys of the shops switched on, in crawling order: of the countries shown."""
-        return [s.key for s in scrape.shops(*countries.shown()) if self.tracks(s.key)]
+        """Keys of the shops switched on, in crawling order."""
+        return [s.key for s in scrape.offered() if self.tracks(s.key)]
 
     def unseen_shops(self) -> List[str]:
-        """Keys of the shops to crawl without a word of it anywhere but in the log. One of a
-        country that is shown is not among them: that has its own switch in Settings."""
-        wanted = self.collect_unseen if isinstance(self.collect_unseen, list) else []
-        return [s.key for s in scrape.shops()
-                if s.key in wanted and s.country not in countries.shown()]
+        """Keys of the shops to crawl without a word of it anywhere but in the log. One that
+        is offered is not among them: that has its own switch in Settings."""
+        return [s.key for s in scrape.shops() if s.hidden and s.key in self._collected()]
 
-    def shops_label(self) -> str:
-        """The shops switched on, by name; the first shop's while none is."""
-        shops = scrape.shops(*countries.shown())
+    def shown_countries(self) -> Tuple[str, ...]:
+        """The countries the app shows: each with a shop switched on, or the first alone
+        while none is. The watchlist, the alerts and the review are of all of them."""
+        on = {countries.of_shop(shop) for shop in self.tracked_shops()}
+        return tuple(c for c in countries.every() if c in on) or (countries.first(),)
+
+    def country_shown(self) -> str:
+        """The one whose figures the dashboard and the categories show: the one chosen in
+        the sidebar, for as long as it is among those shown."""
+        shown = self.shown_countries()
+        return self.country if self.country in shown else shown[0]
+
+    def shops_label(self, *country: str) -> str:
+        """The shops switched on, by name, of these countries or of all; the first there is
+        while none is."""
+        shops = scrape.offered(*country)
         names = [s.name for s in shops if self.tracks(s.key)] or [shops[0].name]
         return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
 
@@ -148,14 +167,17 @@ class Settings:
     def symbol(self) -> str:
         return CURRENCIES.get(self.currency, "\u20ac")
 
-    def money_for(self, country: str) -> Callable[..., str]:
-        """money(value, decimals=2) -> how this country's prices are written; a dash for
-        none. The symbol chosen here is for a currency that takes one (countries.json)."""
+    def money_for(self, country: str) -> countries.Money:
+        """How this country's prices are written, in its own currency. The symbol chosen
+        here is for a currency that takes one (countries.json)."""
         currency = countries.get(country).currency
+        return countries.Money(currency, self.symbol if currency.symbol_in_settings else None)
 
-        def money(value: Optional[float], decimals: int = 2) -> str:
-            return "\u2014" if value is None else currency.write(value, decimals, self.symbol)
-        return money
+    def shown_money(self, country: str) -> countries.Money:
+        """The same for a table, a card or a chart, which "Show in euro" is for. Never for
+        an export or an alert: what those say is what is on file."""
+        money = self.money_for(country)
+        return replace(money, rate=money.currency.per_euro) if self.show_in_euro else money
 
     def currency_of(self, country: str) -> str:
         """What a file calls the currency of this country's prices."""

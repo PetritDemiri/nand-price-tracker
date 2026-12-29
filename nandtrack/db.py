@@ -351,12 +351,17 @@ class Database:
         return conn
 
     def _from(self, country: str, p: str = "") -> str:
-        """The condition that a row of `products` is from this country. Its shops first, as
-        that settles nearly every row; the + keeps SQLite from looking them up (see whose)."""
+        """The condition that a row of `products` is from this country, and not of a hidden
+        shop (scrape.offered). Its shops first, as that settles nearly every row; the + keeps
+        SQLite from looking them up (see whose)."""
         code = countries.get(country).code
-        shops = ", ".join("'" + shop.replace("'", "''") + "'"
-                          for shop, where in scrape.shop_countries().items() if where == code)
-        return f"(+{p}shop IN ({shops}) OR {whose(self._has_country, p)} = '{code}')"
+
+        def listed(keys) -> str:
+            return ", ".join("'" + key.replace("'", "''") + "'" for key in keys)
+        hidden = listed(s.key for s in scrape.shops() if s.hidden)
+        seen = f"COALESCE({p}shop, '') NOT IN ({hidden}) AND " if hidden else ""
+        shops = listed(shop for shop, where in scrape.shop_countries().items() if where == code)
+        return f"({seen}(+{p}shop IN ({shops}) OR {whose(self._has_country, p)} = '{code}'))"
 
     def changes(self) -> Tuple[int, int]:
         """Different after any write: by another connection, by this one."""
@@ -1196,14 +1201,16 @@ class Database:
 
     # -- what complete crawls recorded --------------------------------------
     def complete_crawls(self, country: str) -> List[Tuple[str, str]]:
-        """(shop, stamp) of every finished, complete crawl of this country's shops,
-        oldest first."""
+        """(shop, stamp) of every finished, complete crawl of this country's shops but the
+        hidden ones, oldest first."""
         country, first = countries.get(country).code, countries.first()
+        hidden = {s.key for s in scrape.shops() if s.hidden}
         return [(shop, stamp) for shop, stamp, complete in self.conn.execute(
             "SELECT shop, stamp, complete FROM crawls WHERE state='done' AND complete != 0 "
             "ORDER BY stamp")
             # A shop the app doesn't know any more: told by its mark, as in whose().
-            if (countries.of_shop(shop) or (first if complete == 1 else None)) == country]
+            if (countries.of_shop(shop) or (first if complete == 1 else None)) == country
+            and shop not in hidden]
 
     def crawl_prices(self, shop: str, stamp: str, categories: Sequence[str]) -> dict:
         """category -> {product_id: price} for what one crawl of a shop found in stock.

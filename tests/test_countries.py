@@ -1,8 +1,8 @@
 """Countries: every price belongs to one, and two never meet.
 
-The app shows Kosovo alone for now. A made-up shop in North Macedonia, with prices in
-denars and the same part numbers, stands in for the ones to come, and an invented
-third country for whatever comes after.
+A made-up shop in North Macedonia has the names and part numbers of Kosovo's and its prices
+in denars, and an invented third country stands for whatever comes after. How you choose
+between them is in test_switch.py.
 
 Offline. Run from the project root:
     python -m unittest discover -s tests -t .
@@ -118,9 +118,6 @@ class CountryTests(ElsewhereCase):
                          ["Kosovo", "North Macedonia"])
         with self.assertRaises(ValueError):
             countries.get("AL")
-
-    def test_only_the_first_is_shown_for_now(self) -> None:
-        self.assertEqual((countries.shown(), countries.on_pages()), (("XK",), "XK"))
 
     def test_how_money_is_written(self) -> None:
         euro, denar = (countries.get(c).currency for c in ("XK", "MK"))
@@ -471,6 +468,19 @@ class TwoCountriesTests(TwoCountries):
         with self.assertRaises(TypeError):
             partnumbers.of(self.db, None)
 
+    def test_a_kit_written_the_other_way_is_in_the_bill(self) -> None:
+        self.fill("foleja", 1.0)
+        self.fill(SKOPJE, 60.0)
+        kosovo = analytics.memory_bill(self.db, "XK").total
+        cheap = self.product(SKOPJE, 800, "DIMM 32GB DDR5 6000MHz Kingston Fury Beast CL30 "
+                                          "EXPO Kit (2x16)")
+        self.crawl(SKOPJE, NOW + timedelta(minutes=1), {
+            cheap: 10.0, **{int(p["id"]): 9000.0 for p in self.db.products("MK")
+                            if p["shop"] == SKOPJE and p["id"] != cheap}})
+        bill = analytics.memory_bill(self.db, "MK")
+        self.assertIn(cheap, [line.product_id for line in bill.lines])
+        self.assertEqual(analytics.memory_bill(self.db, "XK").total, kosovo)
+
     def test_an_alert_fires_in_its_own_country(self) -> None:
         self.fill("foleja", 1.0)
         self.fill(SKOPJE, 60.0)
@@ -571,6 +581,7 @@ class MoneyTests(TwoCountries):
         self.assertEqual([denars(20980.0), denars(20980.0, 0), denars(None)],
                          ["20,980 den", "20,980 den", "\u2014"])
         self.settings.currency = "CHF"               # Settings' symbol is for euros only
+        euros, denars = map(self.settings.money_for, ("XK", "MK"))
         self.assertEqual((euros(80), denars(80)), ("CHF 80.00", "80 den"))
 
     def test_a_file_says_whose_money_it_is(self) -> None:
@@ -599,37 +610,42 @@ class MoneyTests(TwoCountries):
 class PagesTests(TwoCountries, WindowTest):
     """Every page, with both countries in the database."""
     MORE = ("bitola",)
+    crawled = ("gjirafa50", "foleja", SKOPJE)
 
     def setUp(self) -> None:
         WindowTest.setUp(self)                       # nothing asks the internet
         self.db.close()
         TwoCountries.setUp(self)
-        for shop in ("gjirafa50", "foleja", SKOPJE):
+        for shop in self.crawled:
             self.settings.track(shop, True)
         self.fill("foleja", 1.0)
         self.fill(SKOPJE, 60.0)
 
     def show(self, *shown: str):
-        """The window, while these countries are shown."""
-        patch = mock.patch.object(countries, "shown", lambda: shown)
-        patch.start()
-        self.addCleanup(patch.stop)
+        """The window with the shops of these countries on, and the first of them chosen."""
+        for shop in scrape.offered():
+            self.settings.track(shop.key, shop.country in shown
+                                and shop.key in self.crawled)
+        self.settings.country = shown[0]
+        self.assertEqual(set(self.settings.shown_countries()), set(shown))
         return self.window()
 
     def pages(self, *shown: str) -> dict:
         """page -> all it says, while these countries are shown."""
-        with mock.patch.object(countries, "shown", lambda: shown):
-            window = self.window()
-            said = {}
-            for key in PAGES:
-                window.show_view(key)
-                self.assertEqual(window.pages.current(), key)
-                said[key] = _all_items(window.stack.currentWidget())
-            self.delete_widgets()
+        window = self.show(*shown)
+        said = {}
+        for key in PAGES:
+            window.show_view(key)
+            self.assertEqual(window.pages.current(), window.pages.name(key))
+            said[key] = _all_items(window.stack.currentWidget())
+        self.delete_widgets()
+        # Settings offers every country's shops, whichever are on.
+        said["settings"] = [text for text in said["settings"] if not re.search(
+            "Track what|^(Kosovo|North Macedonia|Ruritania)$|crawl|Reads", text)]
         return said
 
     def test_kosovo_alone_shows_nothing_of_the_other(self) -> None:
-        for page, said in self.pages(*countries.shown()).items():
+        for page, said in self.pages("XK").items():
             for text in said:
                 self.assertNotRegex(text, r"\bden\b|Skopje|Macedonia", page)
             if page not in ("ram_sodimm", "sata_ssd"):           # which are empty here
@@ -648,7 +664,8 @@ class PagesTests(TwoCountries, WindowTest):
         for page in ("watchlist", "review", "settings"):
             text = "\n".join(said[page])
             for whose in ("\u20ac\\d", r"\d den\b", "Skopje", "Foleja"):
-                self.assertRegex(text, whose, page)
+                if page != "settings" or "den" in whose or "\u20ac" in whose:
+                    self.assertRegex(text, whose, page)
         self.assertNotIn("7,800 den", said["ram"])       # a category is one country's
 
     def one_each(self):
@@ -667,22 +684,9 @@ class PagesTests(TwoCountries, WindowTest):
         self.assertEqual(sorted(view.model.texts(4)), ["100 den", "\u20ac100.00"])
         self.assertEqual(sorted(view.model.text(s, 4) for s in view.model.rows),
                          ["100 den", "\u20ac100.00"])
-        # Neither is the cheaper one.
+        # Neither is the cheaper one of its country.
         self.assertIn("cheapest available: \u20ac100.00 \u00b7 Foleja and 100 den \u00b7 Skopje",
                       view.summary.text())
-
-    def test_a_chart_has_one_currency(self) -> None:
-        view, (here, there) = self.one_each()
-        order = [s.id for s in view.model.rows]
-        for rows, money in (([order.index(here)], "\u20ac5.00"), ([order.index(there)], "5 den")):
-            view._select_rows(rows)
-            self.assertEqual(view.chart._money(5.0), money)
-            self.assertNotIn("one currency", view.empty_note.text())
-        with mock.patch.object(view, "_selected_ids", return_value=[here, there]):
-            view._on_selection()
-        self.assertEqual((list(view.chart._series), view.chart._money(5.0)),
-                         (["Of foleja"], "\u20ac5.00"))
-        self.assertIn("Only products from Kosovo", view.empty_note.text())
 
     def test_an_alert_is_set_and_told_in_its_own(self) -> None:
         view, (_, there) = self.one_each()
@@ -713,24 +717,29 @@ class PagesTests(TwoCountries, WindowTest):
             self.crawl("bitola", NOW - timedelta(days=days), dict.fromkeys(ids, 9000.0))
         board = self.show("MK").stack.currentWidget()
         self.assertEqual(board.index_title.text(),
-                         "Every category\u2019s price index across North Macedonia")
+                         "Price index across North Macedonia")
         board._show_back = True
         board._fill_movers()
         said = "\n".join(_all_items(board.movers))
         self.assertRegex(said, r"Old price [\d,]+ den")
         self.assertNotIn("\u20ac", said)
 
-    def test_only_shops_of_what_is_shown_are_crawled_and_named(self) -> None:
+    def test_what_is_shown_follows_from_the_shops_switched_on(self) -> None:
         from nandtrack.ui.add_product import AddProductDialog
         self.assertTrue(self.settings.tracks(SKOPJE))
+        for shop in self.settings.tracked_shops()[2:]:
+            self.settings.track(shop, False)
         self.assertEqual(self.settings.tracked_shops(), ["gjirafa50", "foleja"])
-        self.assertEqual(self.settings.shops_label(), "Gjirafa50 and Foleja")
+        self.assertEqual(self.settings.shops_label("XK"), "Gjirafa50 and Foleja")
         self.assertNotIn("Skopje", "".join(_all_items(AddProductDialog(self.db, self.settings))))
-        with mock.patch.object(countries, "shown", lambda: ("MK",)):
-            self.assertEqual(self.settings.tracked_shops(), [SKOPJE])
-            self.assertEqual(self.settings.shops_label(), "Skopje")
-            self.settings.track(SKOPJE, False)
-            self.assertEqual(self.settings.shops_label(), "Anhoch")     # the first there is
+        for shop in ("gjirafa50", "foleja"):
+            self.settings.track(shop, False)
+        self.settings.track(SKOPJE, True)
+        self.assertEqual(self.settings.shown_countries(), ("MK",))
+        self.assertEqual(self.settings.shops_label("MK"), "Skopje")
+        self.settings.track(SKOPJE, False)
+        self.assertEqual(self.settings.shown_countries(), ("XK",))
+        self.assertEqual(self.settings.shops_label("MK"), "Anhoch")     # the first there is
 
 
 class OwnProductTests(ElsewhereDb):
@@ -832,19 +841,22 @@ class AddProductTests(WindowTest, ElsewhereDb):
     def test_it_is_from_the_country_shown(self) -> None:
         self.assertEqual(self.added("One"), [("XK", 1)])
         self.assertEqual(self.added("Two", "https://shop.example/x"), [("XK", 1)])
-        with mock.patch.object(countries, "shown", lambda: ("MK",)):
-            self.assertEqual(self.added("Three"), [("MK", 2)])
+        self.settings.track(SKOPJE, True)
+        self.settings.country = "MK"
+        self.assertEqual(self.added("Three"), [("MK", 2)])
 
     def test_or_from_its_shops(self) -> None:
-        with mock.patch.object(countries, "shown", lambda: ("XK", "MK")):
-            self.assertEqual(self.added("One", f"https://{SKOPJE}.example/x"), [("MK", 2)])
-            self.assertEqual(self.added("Two", "https://www.foleja.com/x"), [("XK", 1)])
+        for shop in ("foleja", SKOPJE):
+            self.settings.track(shop, True)
+        self.assertEqual(self.added("One", f"https://{SKOPJE}.example/x"), [("MK", 2)])
+        self.assertEqual(self.added("Two", "https://www.foleja.com/x"), [("XK", 1)])
 
     def test_a_shop_that_is_not_shown_is_said(self) -> None:
         """Added, it would be gone from sight at once."""
         dialog = self.dialog("One", f"https://{SKOPJE}.example/x")
         self.assertFalse(dialog._ok.isEnabled())
         self.assertIn("a shop in North Macedonia", dialog.preview.text())
+        self.assertIn("Turn on Anhoch or Skopje in Settings", dialog.preview.text())
         self.assertEqual(self.added("One", f"https://{SKOPJE}.example/x"), [])
         dialog.live_group.setChecked(False)          # no page after all
         self.assertTrue(dialog._ok.isEnabled())
@@ -854,6 +866,7 @@ class ThirdCountryTests(PagesTests):
     """Everything above once more, with a country nobody wrote a line of code for: two
     entries in countries.json and the rules files of its shops."""
     STRELSAU = "strelsau"
+    crawled = (*PagesTests.crawled, STRELSAU, "zenda")
 
     def more_rules(self) -> None:
         path = self.rules / countries.FILE
@@ -868,7 +881,6 @@ class ThirdCountryTests(PagesTests):
     def setUp(self) -> None:
         super().setUp()
         for shop in (self.STRELSAU, "zenda"):
-            self.settings.track(shop, True)
             self.fill(shop, 0.5)
 
     def test_figures_and_money(self) -> None:
@@ -945,7 +957,7 @@ class NoCountryInTheCodeTests(unittest.TestCase):
 
 class EverythingGoesTests(ElsewhereDb):
     def test_delete_all_data_counts_every_country(self) -> None:
-        """Also one that isn't shown: it all goes."""
+        """Also one with no shop on: it all goes."""
         self.crawl("foleja", NOW, {self.product("foleja", 1): 80.0})
         kosovo = self.db.tally()
         there = self.product(SKOPJE, 1)
@@ -954,7 +966,7 @@ class EverythingGoesTests(ElsewhereDb):
         self.db.add_alert(there, "both", 5, 20980.0)
         self.db.upsert_product(dict(UpgradeTests.OWN, sku="own", country="MK"))
         self.db.set_ignored([self.product(SKOPJE, 2, category="unclassified")])
-        self.assertEqual(countries.shown(), ("XK",))
+        self.assertEqual(Settings().shown_countries(), ("XK",))
         now = self.db.tally()
         self.assertEqual({k: now[k] - kosovo[k] for k in kosovo if k != "first_price"},
                          {"prices": 1, "products": 3, "priced": 1, "crawls": 1, "watched": 1,

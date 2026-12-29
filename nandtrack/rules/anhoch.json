@@ -8,6 +8,7 @@
   "currency": "MKD",
   "numbers": "1.234,56",
   "schema": 1,
+  "domains": ["anhoch.com"],
   "base_url": "https://www.anhoch.com/",
   "headers": {"Accept": "application/json"},
   "delay_seconds": [2.0, 3.0],
@@ -24,9 +25,74 @@
     "selling_price is what a visitor pays: a special price if there is one. No product had one",
     "on 2026-12-28, so the price before it is not read until one shows what it looks like.",
     "Prices include VAT, says the shop's page.",
-    "There are no 'product' rules and no 'domains': its product pages are never read, as the",
-    "names say enough."
+    "Its product pages (3 saved 2026-12-29) hold the same data as the lists, in an attribute of",
+    "<product-show>. They are read only for what you star or add yourself, like any shop's.",
+    "The number there is the one in the lists, so a product you add is tied to its listing."
   ],
+
+  "product": {
+    "fields": {
+      "name": {
+        "select": "h1",
+        "type": "text",
+        "missing": "fail",
+        "source": "page heading"
+      },
+      "price": {
+        "select": "product-show",
+        "attr": ":product",
+        "regex": "\"selling_price\":\\{\"amount\":\"?([\\d.]+)",
+        "numbers": "1,234.56",
+        "type": "price",
+        "missing": "fail",
+        "check": {"equals": "offer", "on_fail": "fail"},
+        "source": "what a visitor pays, as in the lists"
+      },
+      "offer": {
+        "select": "meta[property='product:price:amount']",
+        "attr": "content",
+        "numbers": "1,234.56",
+        "type": "price",
+        "missing": "fail",
+        "source": "the same, for search engines: 3 of 3 equal"
+      },
+      "currency": {
+        "select": "meta[property='product:price:currency']",
+        "attr": "content",
+        "type": "enum",
+        "map": {"MKD": "MKD"},
+        "missing": "fail",
+        "source": "a price in anything else is not one of this country's"
+      },
+      "stock": {
+        "select": "product-show",
+        "attr": ":product",
+        "regex": "\"is_in_stock\":(true|false)",
+        "type": "enum",
+        "map": {
+          "true": "in_stock",
+          "false": "out_of_stock"
+        },
+        "missing": "warn",
+        "source": "as in the lists"
+      },
+      "url": {
+        "select": "meta[property='og:url']",
+        "attr": "content",
+        "type": "url",
+        "missing": "fail",
+        "source": "page head"
+      },
+      "id": {
+        "select": "product-show",
+        "attr": ":product",
+        "regex": "^\\{\"id\":(\\d+)",
+        "type": "text",
+        "missing": "warn",
+        "source": "the shop's own number, as in the lists"
+      }
+    }
+  },
 
   "listing": {
     "format": "json",

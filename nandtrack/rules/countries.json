@@ -10,15 +10,20 @@
     "  what it starts as; the symbol chosen in Settings goes in its place.",
     "limit: a price this high was misread. About the same value in every currency.",
     "numbers: '1,234.56' or '1.234,56': the mark between thousands, and before the cents.",
+    "per_euro: how many of it make a euro, for \"Show in euro\". A fixed rate, near the one the",
+    "  denar has been held at since 1995, and only for the screen: nothing is stored, exported",
+    "  or compared with an alert in anything but the shop's own currency. Without one, that",
+    "  isn't offered. euro: which of the currencies it is.",
     "min_matched: products two crawls must have in common before the index moves by them.",
     "",
     "Prices are stored as the shop gave them, without their currency: it is the shop's.",
     "So a shop's currency can never change, or its history would mean something else."
   ],
   "first": "XK",
+  "euro": "EUR",
   "currencies": {
     "EUR": {"before": "€", "symbol_in_settings": true, "decimals": 2, "limit": 100000},
-    "MKD": {"after": " den", "decimals": 0, "limit": 6000000}
+    "MKD": {"after": " den", "decimals": 0, "limit": 6000000, "per_euro": 61.5}
   },
   "countries": {
     "XK": {"name": "Kosovo", "currency": "EUR", "numbers": "1,234.56", "min_matched": 10},

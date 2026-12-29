@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout,
                                QLabel, QMainWindow, QMenu, QPushButton,
@@ -22,6 +22,7 @@ from ..fetcher import OFFLINE_RETRY_SECONDS, FetchController, spell
 from ..paths import data_dir
 from .banner import NoticeBar, OfflineBanner, moment
 from .category import CategoryView
+from .country import CountrySwitch
 from .dashboard import Dashboard
 from .delete_data import DeleteDataDialog, link_refused
 from .dialogs import MessageBox
@@ -32,7 +33,7 @@ from .place import SMALLEST, WANTED, fit, smallest
 from .review import ReviewView
 from .settings_view import SettingsView
 from .theme import palette, stylesheet
-from .widgets import ElidedLabel, paint_dot, scrolling_page, without_shadow
+from .widgets import ElidedLabel, NoteLabel, paint_dot, scrolling_page, without_shadow
 
 
 log = logging.getLogger(__name__)
@@ -137,25 +138,10 @@ class MainWindow(QMainWindow):
         self.status_strip = self._build_status()
         outer.addWidget(self.status_strip)
 
-        self.dashboard = Dashboard(self.db, self.settings)
-        self.dashboard.open_category.connect(self.show_view)
-        self.dashboard.open_product.connect(self._open_product)
-        self.dashboard.start_tracking.connect(self._start_tracking)
-        self.dashboard.saved.connect(self.flash)
-        self._register("dashboard", self.dashboard)
-
-        for key in CATEGORY_ORDER:
-            view = CategoryView(self.db, self.settings, key)
-            view.alert_created.connect(self.flash)
-            view.recategorised.connect(self._on_reviewed)
-            view.touched.connect(self.pages.touched)
-            self._register(key, view)
-
-        watchlist = CategoryView(self.db, self.settings, None)
-        watchlist.alert_created.connect(self.flash)
-        watchlist.recategorised.connect(self._on_reviewed)
-        watchlist.touched.connect(self.pages.touched)
-        self._register("watchlist", watchlist)
+        self.dashboards: Dict[str, Dashboard] = {}       # one for each country with pages
+        self._make_pages(countries.first())
+        self.dashboard = self.dashboards[countries.first()]
+        self._add_category_view(None)
 
         self.review = ReviewView(self.db, self.settings)
         self.review.changed.connect(self._on_reviewed)
@@ -169,8 +155,65 @@ class MainWindow(QMainWindow):
         self.settings_view.crawl_requested.connect(self._crawl_now)
         self.settings_view.delete_requested.connect(self._delete_all_data)
         self._register("settings", self.settings_view)
+        self._follow_countries()
 
         self.setCentralWidget(central)
+
+    def _make_pages(self, country: str) -> None:
+        """The dashboard and the categories of a country."""
+        board = self.dashboards[country] = Dashboard(self.db, self.settings, country)
+        board.open_category.connect(self.show_view)
+        board.open_product.connect(self._open_product)
+        board.start_tracking.connect(self._start_tracking)
+        board.saved.connect(self.flash)
+        self._register("dashboard", board, country)
+        for key in CATEGORY_ORDER:
+            self._add_category_view(key, country)
+
+    def _add_category_view(self, category: Optional[str], country: str = "") -> None:
+        view = CategoryView(self.db, self.settings, category, country)
+        view.alert_created.connect(self.flash)
+        view.recategorised.connect(self._on_reviewed)
+        view.touched.connect(self.pages.touched)
+        self._register(category or "watchlist", view, country)
+
+    # -- countries --------------------------------------------------------
+    def _follow_countries(self) -> None:
+        """The sidebar and the pages for the countries shown now: which those are follows
+        from the shops switched on. One that is new gets its pages here."""
+        shown, chosen = self.settings.shown_countries(), self.settings.country_shown()
+        for country in shown:
+            if country not in self.dashboards:
+                self._make_pages(country)
+                if self.centralWidget():         # else the window is gone through as a whole
+                    for page in self.pages.of(country):
+                        focus_by_tab(page)
+        self.pages.choose(chosen, shown)
+        self.switch.offer(shown)
+        self.switch.show_chosen(chosen, self.settings.show_in_euro)
+        self._name_shops()
+
+    def show_country(self, code: str) -> None:
+        """Show this one's dashboard and categories. The page and all that the sidebar says
+        of it change together; a page that is of every country stays."""
+        if code == self.settings.country_shown():
+            return
+        self.settings.country = code
+        self.settings.save()
+        self.pages.choose(code, self.settings.shown_countries())
+        button = self.pages.button()
+        if self.pages.name(button) != self.pages.current():
+            self.pages.show(button)
+        self.switch.show_chosen(code, self.settings.show_in_euro)
+        self._name_shops()
+        for kind in (QEvent.Type.LayoutRequest, QEvent.Type.UpdateLater):
+            QCoreApplication.sendPostedEvents(None, kind)   # or the tick box is a frame late
+
+    def _show_in_euro(self, on: bool) -> None:
+        self.settings.show_in_euro = on
+        self.settings.save()
+        self.pages.finish(self.pages.current())
+        self.pages.prepare_soon()
 
     def _build_nav(self) -> QWidget:
         rail = QFrame()
@@ -188,12 +231,14 @@ class MainWindow(QMainWindow):
         brand.setSpacing(1)
         mark = QLabel(APP_NAME)
         mark.setObjectName("WordMark")
-        self.shops_text = QLabel()
+        self.shops_text = NoteLabel()                # takes turns, like its countries
         self.shops_text.setObjectName("WordMarkSub")
-        self.shops_text.setWordWrap(True)
-        self._name_shops()
+        self.switch = CountrySwitch()
+        self.switch.chosen.connect(self.show_country)
+        self.switch.euro.connect(self._show_in_euro)
         brand.addWidget(mark)
         brand.addWidget(self.shops_text)
+        brand.addWidget(self.switch)
         layout.addLayout(brand)
 
         self._group = QButtonGroup(self)
@@ -217,10 +262,14 @@ class MainWindow(QMainWindow):
         return rail
 
     def _name_shops(self) -> None:
-        """The window and the sidebar name the shops switched on."""
-        shops = self.settings.shops_label()
-        self.setWindowTitle(f"{APP_NAME} \u2014 {APP_TAGLINE} from {shops}")
-        self.shops_text.setText(f"real prices from {shops}")
+        """The window and the sidebar name the shops switched on, in the country shown."""
+        def said(country: str) -> str:
+            return f"real prices from {self.settings.shops_label(country)}"
+        chosen = self.settings.country_shown()
+        self.setWindowTitle(f"{APP_NAME} \u2014 {APP_TAGLINE} from "
+                            f"{self.settings.shops_label(chosen)}")
+        self.shops_text.keep_room_for([said(c) for c in self.settings.shown_countries()])
+        self.shops_text.setText(said(chosen))
 
     def _nav_label(self, text: str) -> QLabel:
         label = QLabel(text)
@@ -293,9 +342,8 @@ class MainWindow(QMainWindow):
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
 
-    def _register(self, key: str, widget: QWidget) -> None:
-        self._views[key] = widget
-        self.pages.add(key, widget)
+    def _register(self, key: str, widget: QWidget, country: str = "") -> None:
+        self._views[self.pages.add(key, widget, country)] = widget
 
     # -- navigation -------------------------------------------------------
     def show_view(self, key: str) -> None:
@@ -306,7 +354,7 @@ class MainWindow(QMainWindow):
         row = self.db.product(product_id)
         if not row:
             return
-        view = self._views.get(row["category"])
+        view = self._views.get(self.pages.name(row["category"]))
         if isinstance(view, CategoryView):
             self.pages.show(row["category"], lambda: view.select_product(product_id))
 
@@ -330,7 +378,8 @@ class MainWindow(QMainWindow):
     def _start_tracking(self) -> None:
         """The first-run panel's Start: switch discovery on and crawl now."""
         self.settings_view.set_discovery(True)
-        self.dashboard.refresh()
+        for board in self.dashboards.values():
+            board.refresh()
         self._crawl_now()
         if self._offline_since is None:
             self.flash(f"Crawling {self.settings.shops_label()} - progress shows in the "
@@ -339,7 +388,9 @@ class MainWindow(QMainWindow):
     def _on_crawl_progress(self, shop: str, text: str) -> None:
         self._crawling = shop
         self._crawl_progress = text
-        self.dashboard.set_crawl_progress(text)
+        for country, board in self.dashboards.items():
+            board.set_crawl_progress(
+                text if shop in (s.name for s in scrape.shops(country)) else "")
         self._update_status()
 
     def _on_connection(self, lost_at: str) -> None:
@@ -376,7 +427,8 @@ class MainWindow(QMainWindow):
 
     def _last_price(self) -> Optional[datetime]:
         """When a shop of any country shown last reported a price."""
-        return max(filter(None, map(self.db.last_ts, countries.shown())), default=None)
+        return max(filter(None, map(self.db.last_ts, self.settings.shown_countries())),
+                   default=None)
 
     def _price_age(self) -> str:
         """How old the prices on screen are: when each shop's latest crawl read them."""
@@ -480,7 +532,7 @@ class MainWindow(QMainWindow):
         self.pages.touched()                     # the figures it changed
 
     def _update_review_count(self) -> None:
-        waiting = sum(map(self.db.review_count, countries.shown()))
+        waiting = sum(map(self.db.review_count, self.settings.shown_countries()))
         button = self._buttons.get("review")
         if button:
             button.setText(f"To review ({waiting:,})" if waiting else "To review")
@@ -497,7 +549,8 @@ class MainWindow(QMainWindow):
         else:
             self.banner.failed(datetime.now(timezone.utc))
         self._crawl_progress = ""
-        self.dashboard.set_crawl_progress("")
+        for board in self.dashboards.values():
+            board.set_crawl_progress("")
         self._source_label = source_label
         self._set_status("error" if error else "ok", error)
         self.settings_view.refresh_index_status()    # a failed fetch shows there
@@ -511,7 +564,7 @@ class MainWindow(QMainWindow):
         self._check_alerts()
 
     def _check_alerts(self) -> None:
-        for hit in [hit for country in countries.shown()
+        for hit in [hit for country in self.settings.shown_countries()
                     for hit in alerts.evaluate(self.db, country)]:
             message = hit.body(self.settings.money_for(hit.country))
             self.flash(message)
@@ -586,7 +639,8 @@ class MainWindow(QMainWindow):
     def _on_settings_changed(self) -> None:
         self.fetcher.apply_settings(self.settings.poll_seconds, self.settings.use_live_sources)
         self.pages.touched()
-        self._name_shops()
+        self._follow_countries()
+        self._update_review_count()
         self._check_delisting()
 
     # -- theming ----------------------------------------------------------

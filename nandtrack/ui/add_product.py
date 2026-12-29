@@ -34,11 +34,12 @@ class AddProductDialog(FittingDialog):
     """Returns a product id through `created_id` once accepted."""
 
     def __init__(self, db: Database, settings, category: Optional[str] = None,
-                 parent: Optional[QWidget] = None) -> None:
+                 parent: Optional[QWidget] = None, country: str = "") -> None:
         super().__init__(parent, 480, (11, 11, 11, 11), 12, resizable=True)
         self.db = db
         self.settings = settings
         self.created_id: Optional[int] = None
+        self.country = country or settings.country_shown()       # of the page it was opened on
 
         self.setWindowTitle("Add a product")
         layout = self.page
@@ -98,7 +99,8 @@ class AddProductDialog(FittingDialog):
         self.live_group.toggled.connect(lambda _: self._update_preview())
         live_form.addRow("Product page", self.url)
         live_form.addRow("Price element", self.selector)
-        known = " or ".join(s.name for s in scrape.shops(*countries.shown()))
+        *others, last = [s.name for s in scrape.offered(*settings.shown_countries())]
+        known = f"{', '.join(others)} or {last}" if others else last
         live_hint = QLabel("Saved into sources.json. Leave the price element empty for a "
                            f"{known} page: the app knows "
                            "how to read those. Turn on live "
@@ -160,7 +162,7 @@ class AddProductDialog(FittingDialog):
         """Where it is sold: where the shop is whose page it is, if the app knows that."""
         page = self.url.text().strip() if self.live_group.isChecked() else ""
         shop = scrape.adapter_for_url(page) if page else None
-        return countries.of_shop(shop) or countries.on_pages()
+        return countries.of_shop(shop) or self.country
 
     def _update_preview(self) -> None:
         values = self._values()
@@ -169,9 +171,11 @@ class AddProductDialog(FittingDialog):
             problem = "Give it a name first."
         elif self.db.sku_exists(values["sku"]):
             problem = f"The short id \u201c{values['sku']}\u201d is already taken. Change it."
-        elif values["country"] not in countries.shown():
+        elif values["country"] not in self.settings.shown_countries():
+            shops = " or ".join(s.name for s in scrape.offered(values["country"]))
             problem = ("That page is from a shop in "
-                       f"{countries.get(values['country']).name}, which the app doesn't show.")
+                       f"{countries.get(values['country']).name}, which the app doesn't show."
+                       + (f" Turn on {shops} in Settings first." if shops else ""))
         self._ok.setEnabled(not problem)
         if problem:
             self.preview.setText(problem)
@@ -185,7 +189,7 @@ class AddProductDialog(FittingDialog):
     def _accept(self) -> None:
         values = self._values()
         if not values["name"] or self.db.sku_exists(values["sku"]) \
-                or values["country"] not in countries.shown():
+                or values["country"] not in self.settings.shown_countries():
             return
         self.db.upsert_product(values)
         row = self.db.conn.execute(

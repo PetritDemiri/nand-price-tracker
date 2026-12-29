@@ -102,6 +102,7 @@ class Series:
     thin: Optional[Sequence[float]] = None                      # a thin line's dash pattern
     shown: bool = True                                          # see show_series
     lead: str = ""                                              # before the label, never cut
+    money: Optional[Callable[..., str]] = None                  # else set_money_formatter's
 
 
 @dataclass
@@ -121,6 +122,7 @@ class _Prepared:
     bold: bool = False
     thin: Optional[Sequence[float]] = None
     shown: bool = True
+    money: Optional[Callable[..., str]] = None
 
     def reference(self) -> Optional[float]:
         """What percent mode measures from: the baseline, else the first value."""
@@ -607,8 +609,9 @@ class PriceChart(QWidget):
 
     def set_value_label(self, text: str) -> None:
         """What the y axis measures in price mode (an index, on the dashboard)."""
-        self._value_label = text
-        self._relabel_axis()
+        if text != self._value_label:
+            self._value_label = text
+            self._relabel_axis()
 
     def _relabel_axis(self) -> None:
         c = palette(self._theme)
@@ -674,6 +677,7 @@ class PriceChart(QWidget):
                 bold=s.bold,
                 thin=s.thin,
                 shown=s.shown,
+                money=s.money,
             )
         return prepared
 
@@ -932,7 +936,7 @@ class PriceChart(QWidget):
             if self._mode == "percent" and ref:
                 shown = prefix + f"{(value - ref) / ref * 100.0:+.1f}%"
             else:
-                shown = prefix + self._money(value)
+                shown = prefix + (s.money or self._money)(value)
             if near and s.stock[idx] is False:
                 shown += "  out of stock"
             if not near:

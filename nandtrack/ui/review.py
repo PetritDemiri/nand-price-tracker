@@ -22,7 +22,8 @@ from ..catalog import CATEGORIES, CATEGORY_ORDER
 from .widgets import DropDown, SortHeader, fit_columns, num_font, scrolling_page
 
 WAITING, SET_ASIDE = "waiting", "set_aside"
-COLUMNS = ["Product", "Shop", "Why it is here", "Price"]
+COLUMNS = ["Product", "Shop", "Why it is here", "Price", "Country"]
+COUNTRY = 4                              # the last, but shown beside the shop; see refresh()
 TABLE_MIN_HEIGHT = 240                   # in a lower window the page scrolls instead
 
 # Reasons name categories by key ("looks like ram or ram_sodimm ..."); show labels.
@@ -35,12 +36,16 @@ def readable(reason: Optional[str]) -> str:
     return _KEYS.sub(lambda m: CATEGORIES[m.group(1)]["label"], reason)
 
 
+def _country_name(row) -> str:
+    return countries.get(countries.of_product(row)).name
+
+
 class PriceItem(QTableWidgetItem):
     """Sorts by the price itself: as text, €1,008.50 comes before €95.50."""
 
-    def __init__(self, text: str, price: Optional[float]) -> None:
+    def __init__(self, text: str, price: Optional[float], per_euro: float = 0.0) -> None:
         super().__init__(text)
-        self.price = price or 0.0
+        self.price = (price or 0.0) / (per_euro or 1.0)     # denars and euros by their worth
 
     def __lt__(self, other) -> bool:
         return self.price < other.price
@@ -137,6 +142,8 @@ class ReviewView(QWidget):
         header.setSectionResizeMode(1, QHeaderView.Fixed)          # see fit_columns
         header.setSectionResizeMode(2, QHeaderView.Interactive)
         header.setSectionResizeMode(3, QHeaderView.Fixed)
+        header.setSectionResizeMode(COUNTRY, QHeaderView.Fixed)
+        header.moveSection(COUNTRY, 2)
         self.table.setColumnWidth(2, 420)
         self.table.setMinimumHeight(TABLE_MIN_HEIGHT)
         root.addWidget(self.table, 1)
@@ -155,12 +162,14 @@ class ReviewView(QWidget):
         return self.which.currentData() == SET_ASIDE
 
     def _listed(self, ignored: bool) -> List:
-        return [row for country in countries.shown()
+        return [row for country in self.settings.shown_countries()
                 for row in self.db.review_list(country, ignored=ignored)]
 
     def refresh(self) -> None:
+        shown = self.settings.shown_countries()
+        self.table.setColumnHidden(COUNTRY, len(shown) < 2)      # it would say the same everywhere
         self._rows = self._listed(self._set_aside_mode())
-        waiting = sum(map(self.db.review_count, countries.shown()))
+        waiting = sum(map(self.db.review_count, shown))
         aside = len(self._rows if self._set_aside_mode() else self._listed(True))
         self.summary.setText(f"{waiting:,} waiting · {aside:,} set aside")
         self.aside_btn.setText("Bring back" if self._set_aside_mode() else "Set aside")
@@ -173,10 +182,11 @@ class ReviewView(QWidget):
         rows = [r for r in self._rows
                 if not text or text in r["name"].lower()
                 or text in scrape.shop_name(r["shop"]).lower()
-                or text in readable(r["review_reason"]).lower()]
+                or text in readable(r["review_reason"]).lower()
+                or not self.table.isColumnHidden(COUNTRY) and text in _country_name(r).lower()]
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
-        money = {c: self.settings.money_for(c) for c in countries.shown()}
+        money = {c: self.settings.shown_money(c) for c in self.settings.shown_countries()}
         for i, row in enumerate(rows):
             name = QTableWidgetItem(row["name"])
             name.setData(Qt.UserRole, int(row["id"]))
@@ -186,13 +196,15 @@ class ReviewView(QWidget):
             why = readable(row["review_reason"])
             reason = QTableWidgetItem(why)
             reason.setToolTip(why)
-            price = PriceItem(money[countries.of_product(row)](row["price"]) if row["price"] else "—", row["price"])
+            its = money[countries.of_product(row)]
+            price = PriceItem(its(row["price"] or None), row["price"], its.currency.per_euro)
             price.setFont(num_font(10))
             price.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            for col, item in enumerate((name, shop, reason, price)):
+            country = QTableWidgetItem(_country_name(row))
+            for col, item in enumerate((name, shop, reason, price, country)):
                 self.table.setItem(i, col, item)
         self.table.horizontalHeader().switch_on()
-        fit_columns(self.table, (1, 3))
+        fit_columns(self.table, (1, 3, COUNTRY))
         self._sync_buttons()
 
     def _selected(self) -> List[int]:
